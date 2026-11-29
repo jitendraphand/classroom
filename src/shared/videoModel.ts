@@ -11,4 +11,6 @@ export type VideoCell = {
 export type VideoModel = {
   slots: SlotCount;
   cells: VideoCell[];
+  /** Student-video page from the server: the window shows ‹ n/m › when there is more than one. */
+  page?: { page: number; pages: number; total: number } | null;
 };

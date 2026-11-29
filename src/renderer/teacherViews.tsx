@@ -13,6 +13,7 @@ import { focusLabel, isFocusAlert } from '../shared/session';
 import { filterMessages, filterPeople, normalizeQuery } from '../shared/web/peopleSearch';
 import { ROSTER_PAGE, rosterWindow } from '../shared/web/rosterWindow';
 import { ICONS, type IconName } from './icons';
+import { rosterMicState, type RosterMicState } from '../shared/web/speakingRules';
 import { avatarHue, initials, scopeBadge } from './people';
 
 export type Send = (action: TeacherAction) => void;
@@ -38,7 +39,15 @@ export function Avatar({ name, small }: { name: string; small?: boolean }) {
   );
 }
 
-function IconBtn(props: { label: string; tone?: 'plain' | 'warn' | 'on'; pressed?: boolean; onClick: () => void; children: ReactNode }) {
+function IconBtn(props: {
+  label: string;
+  tone?: 'plain' | 'warn' | 'on' | 'danger' | 'armed' | RosterMicState;
+  pressed?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   const tone = props.tone && props.tone !== 'plain' ? ` roster-icon-btn-${props.tone}` : '';
   return (
     <button
@@ -47,6 +56,9 @@ function IconBtn(props: { label: string; tone?: 'plain' | 'warn' | 'on'; pressed
       title={props.label}
       aria-label={props.label}
       aria-pressed={props.pressed}
+      disabled={props.disabled}
+      data-testid={props.testId}
+      style={props.disabled ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
       onClick={props.onClick}
     >
       {props.children}
@@ -68,122 +80,31 @@ function formatTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export function RosterView({ snap, send, showLayout = false }: { snap: PanelSnapshot; send: Send; showLayout?: boolean }) {
+export function RosterView({ snap, send }: { snap: PanelSnapshot; send: Send; showLayout?: boolean }) {
   const [query, setQuery] = useState('');
   // Large classes: a page of rows at a time (shared lib/rosterWindow; search finds anyone).
   const [limit, setLimit] = useState(ROSTER_PAGE);
-  const [waitLimit, setWaitLimit] = useState(ROSTER_PAGE);
-  useEffect(() => {
-    setLimit(ROSTER_PAGE);
-    setWaitLimit(ROSTER_PAGE);
-  }, [query]);
+  useEffect(() => setLimit(ROSTER_PAGE), [query]);
+  // Raised hands first (earliest first), then by name, like the website.
   const students = useMemo(() => sortRoster(snap.admitted.filter((p) => p.role === 'STUDENT')), [snap.admitted]);
+  const handRank = useMemo(() => {
+    const m = new Map<string, number>();
+    students.filter((p) => p.handRaised).forEach((p, i) => m.set(p.id, i + 1));
+    return m;
+  }, [students]);
   const matched = useMemo(() => filterPeople(students, query), [students, query]);
   const win = rosterWindow(matched, limit);
   const shown = win.shown;
-  const waitWin = rosterWindow(filterPeople(snap.waiting, query), waitLimit);
-  const waiting = waitWin.shown;
-  const waitingOn = snap.hud.waitingRoomOn;
-  // Students may draw on a shared screen or on the shared whiteboard.
-  const sharing = snap.hud.sharing || !!snap.hud.whiteboardOn;
-  const holder = snap.hud.drawHolderName;
+  // Students annotate the whiteboard only (Nov 26): the pen works while it is open.
+  const wbOpen = !!snap.hud.whiteboardOn;
+  const micLive = useMemo(() => new Set(snap.micLive ?? []), [snap.micLive]);
   return (
     <div className="roster-view">
-      {snap.waiting.length > 0 && (
-        <div className="waiting-block">
-          <div className="waiting-head">
-            <h3>Waiting ({snap.waiting.length})</h3>
-            {snap.waiting.length > 1 && (
-              <button
-                type="button"
-                className="roster-admit-all"
-                onClick={() => send({ type: 'admit-all' })}
-                aria-label={`Admit all ${snap.waiting.length} waiting students`}
-                title="Admit everyone waiting"
-              >
-                <Icon name="userPlus" size={12} />
-                All
-              </button>
-            )}
-          </div>
-          <ul className="roster-list waiting-list">
-            {waiting.map((p) => (
-              <li key={p.id} className="roster-row" title={rosterLabel(p)}>
-                <Avatar name={p.displayName} small />
-                <span className="roster-name">{p.displayName}</span>
-                {p.gradeDivision && <span className="roster-meta">{p.gradeDivision}</span>}
-                {p.late && <span className="roster-chip roster-chip-red">Late</span>}
-                <span className="roster-actions">
-                  <IconBtn label={`Admit ${p.displayName}`} tone="warn" onClick={() => send({ type: 'admit', id: p.id })}>
-                    <Icon name="userPlus" />
-                  </IconBtn>
-                </span>
-              </li>
-            ))}
-            {waitWin.hidden > 0 && (
-              <li>
-                <button type="button" className="roster-more" onClick={() => setWaitLimit((n) => n + ROSTER_PAGE)}>
-                  Show {waitWin.next} more ({waitWin.hidden} not shown; search finds anyone)
-                </button>
-              </li>
-            )}
-          </ul>
-        </div>
-      )}
       <div className="roster-tools">
         <button type="button" className="btn sm warn" onClick={() => send({ type: 'mute-all', muted: true })}>
           Mute all
         </button>
-        {showLayout && (
-          <div className="seg" role="group" aria-label="Videos on screen">
-            {([2, 4, 6] as const).map((n) => (
-              <button
-                key={n}
-                className={'sym texty' + (snap.hud.layout === n ? ' on' : '')}
-                type="button"
-                title={`Show ${n} videos, including you`}
-                aria-label={`Show ${n} videos, including you`}
-                aria-pressed={snap.hud.layout === n}
-                onClick={() => send({ type: 'layout', slots: n })}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-        )}
-        <button
-          type="button"
-          role="switch"
-          aria-checked={waitingOn}
-          className={'waiting-toggle ' + (waitingOn ? 'is-on' : 'is-off')}
-          onClick={() => send({ type: 'waiting-room', on: !waitingOn })}
-          aria-label={waitingOn ? 'Waiting room on. Turn off to let students in directly' : 'Waiting room off. Turn on to admit students yourself'}
-          title={
-            waitingOn
-              ? 'Waiting room on: you admit each student. Click to turn off (admits everyone waiting).'
-              : 'Waiting room off: students enter directly, muted. Click to turn on.'
-          }
-        >
-          <Icon name="door" size={13} />
-          <span>{waitingOn ? 'Waiting room' : 'Direct entry'}</span>
-        </button>
       </div>
-      {sharing && (holder || snap.hud.drawStrokes > 0) && (
-        <div className="draw-strip" role="status">
-          <Icon name="pen" size={13} />
-          <span className="draw-strip-text">{holder ? `${holder} ${holder.includes(', ') ? 'are' : 'is'} drawing` : 'Student drawing on screen'}</span>
-          {snap.hud.drawStrokes > 0 && (
-            <button type="button" className="roster-chip" onClick={() => send({ type: 'draw-clear' })}>
-              Clear drawing
-            </button>
-          )}
-          {holder && (
-            <button type="button" className="roster-chip roster-chip-red" onClick={() => send({ type: 'draw-revoke' })}>
-              Revoke
-            </button>
-          )}
-        </div>
-      )}
       {(snap.micQueue?.length ?? 0) > 0 && (
         <div className="mic-queue" data-testid="mic-queue">
           <h3 className="mic-queue-title">Speaking queue</h3>
@@ -225,12 +146,20 @@ export function RosterView({ snap, send, showLayout = false }: { snap: PanelSnap
         {students.length === 0 && (
           <li className="empty-state compact">
             <p className="empty-title">No students yet</p>
-            <p className="hint">Admitted students will show up in this roster.</p>
+            <p className="hint">Students show up here as they join.</p>
           </li>
         )}
         {students.length > 0 && shown.length === 0 && <li className="roster-none">No student matches “{query.trim()}”.</li>}
         {shown.map((p) => (
-          <RosterRow key={p.id} p={p} send={send} sharing={sharing} spotlit={snap.spotlight?.participantId === p.id} />
+          <RosterRow
+            key={p.id}
+            p={p}
+            send={send}
+            wbOpen={wbOpen}
+            micLive={micLive.has(p.livekitIdentity)}
+            handRank={handRank.get(p.id) ?? 0}
+            spotlit={snap.spotlight?.participantId === p.id}
+          />
         ))}
         {win.hidden > 0 && (
           <li>
@@ -244,62 +173,102 @@ export function RosterView({ snap, send, showLayout = false }: { snap: PanelSnap
   );
 }
 
-/** Unmute a student who raised a hand, then lower the hand (one click to give the floor). */
-function letSpeak(send: Send, id: string): void {
-  send({ type: 'mute-one', id, muted: false });
-  send({ type: 'lower-hand', id });
+/** Two taps within this long remove a student (the first arms the button). */
+export const REMOVE_ARM_MS = 4000;
+
+function RemoveButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), REMOVE_ARM_MS);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <IconBtn
+      label={armed ? `Click again to remove ${name} from the class` : `Remove ${name} from the class`}
+      tone={armed ? 'armed' : 'danger'}
+      testId={armed ? 'roster-remove-armed' : 'roster-remove'}
+      onClick={() => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        onRemove();
+      }}
+    >
+      <Icon name="userMinus" />
+    </IconBtn>
+  );
 }
 
-function RosterRow({ p, send, sharing, spotlit = false }: { p: AdmittedPerson; send: Send; sharing: boolean; spotlit?: boolean }) {
+function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+
+function RosterRow({
+  p,
+  send,
+  wbOpen,
+  micLive,
+  handRank,
+  spotlit = false,
+}: {
+  p: AdmittedPerson;
+  send: Send;
+  wbOpen: boolean;
+  micLive: boolean;
+  handRank: number;
+  spotlit?: boolean;
+}) {
   const raised = p.handRaised;
-  const focus = focusLabel(p.focus);
+  const focus = focusLabel(p.focus, p.focusIphone);
+  // Three mic states (web lib/speakingRules): locked · allowed (mic off) · live.
+  const mic = rosterMicState({ name: p.displayName, mutedByTeacher: p.mutedByTeacher, micLive, camOn: p.camOn });
   return (
-    <li className={'roster-row' + (raised || p.drawRequested || p.drawing ? ' roster-row-raised' : '')} title={rosterLabel(p)}>
-      {(p.drawing || p.drawRequested) && (
-        <span
-          className={'roster-hand' + (p.drawing ? ' is-drawing' : '')}
-          title={p.drawing ? 'Drawing on your screen' : 'Asks to draw'}
-          aria-label={p.drawing ? 'Drawing on your screen' : 'Asks to draw'}
-        >
+    <li className={'roster-row' + (raised || p.drawing ? ' roster-row-raised' : '')} title={rosterLabel(p)}>
+      {p.drawing && (
+        <span className="roster-hand is-drawing" title="Annotating the whiteboard" aria-label="Annotating the whiteboard">
           <Icon name="pen" size={13} />
         </span>
       )}
       {raised && (
-        <span className="roster-hand" title="Hand raised" aria-label="Hand raised">
-          <Icon name="hand" size={13} />
+        <span className="roster-hand-badge" data-testid="roster-hand" title={`Hand raised (${ordinal(handRank || 1)})`} aria-label={`Hand raised, ${ordinal(handRank || 1)}`}>
+          <Icon name="hand" size={12} />
+          {handRank || ''}
         </span>
       )}
       <Avatar name={p.displayName} small />
-      <span className="roster-name">{p.displayName}</span>
-      {p.gradeDivision && <span className="roster-meta">{p.gradeDivision}</span>}
-      {focus && (
-        <span className={'roster-chip' + (isFocusAlert(p.focus) ? ' roster-chip-warn' : '')} title={focus}>
-          {focus}
+      {/* Name with its status labels underneath, so the row icons always fit. */}
+      <span className="roster-main">
+        <span className="roster-name" title={p.displayName}>
+          {p.displayName}
         </span>
-      )}
-      {p.late && <span className="roster-chip roster-chip-red">Late</span>}
-      {p.reconnecting && (
-        <span className="roster-chip roster-chip-warn" title="Connection dropped; waiting for them to come back">
-          Reconnecting
-        </span>
-      )}
+        {(focus || p.reconnecting || p.late) && (
+          <span className="roster-chips">
+            {focus && (
+              <span className={'roster-chip' + (isFocusAlert(p.focus) ? ' roster-chip-warn' : '')} title={focus}>
+                {focus}
+              </span>
+            )}
+            {p.reconnecting && (
+              <span className="roster-chip roster-chip-warn" title="Connection dropped; waiting for them to come back">
+                Reconnecting
+              </span>
+            )}
+            {p.late && <span className="roster-chip roster-chip-red">Late</span>}
+          </span>
+        )}
+      </span>
       <span className="roster-actions">
-        <button
-          type="button"
-          className={'roster-chip' + (spotlit ? ' roster-chip-warn' : '')}
-          data-testid="spotlight"
-          title={spotlit ? `Stop showing ${p.displayName}'s camera to the class` : `Show ${p.displayName}'s camera to the class`}
-          onClick={() => send({ type: 'spotlight', id: spotlit ? null : p.id })}
-        >
-          {spotlit ? 'Stop spotlight' : 'Spotlight'}
-        </button>
         <IconBtn
-          label={p.mutedByTeacher ? `Unmute ${p.displayName}` : `Mute ${p.displayName}`}
-          tone={p.mutedByTeacher ? 'warn' : 'plain'}
-          pressed={p.mutedByTeacher}
-          onClick={() => send({ type: 'mute-one', id: p.id, muted: !p.mutedByTeacher })}
+          label={mic.label}
+          tone={mic.state}
+          pressed={mic.state !== 'locked'}
+          disabled={mic.disabled}
+          testId={`roster-mic-${mic.state}`}
+          onClick={() => send({ type: 'mute-one', id: p.id, muted: mic.action === 'mute' })}
         >
-          <Icon name={p.mutedByTeacher ? 'micOff' : 'mic'} />
+          <Icon name={mic.state === 'locked' ? 'micLock' : mic.state === 'allowed' ? 'micOff' : 'mic'} />
         </IconBtn>
         <IconBtn
           label={p.pinned ? `Unpin ${p.displayName}'s video` : `Pin ${p.displayName}'s video`}
@@ -309,50 +278,33 @@ function RosterRow({ p, send, sharing, spotlit = false }: { p: AdmittedPerson; s
         >
           <Icon name="pin" size={13} />
         </IconBtn>
-        {raised && p.mutedByTeacher && (
-          // Giving the floor in one click: unmute, then lower the hand (web "Let … speak").
-          <button
-            type="button"
-            className="roster-chip roster-chip-warn"
-            data-testid="let-speak"
-            title={`Unmute ${p.displayName} and lower their hand`}
-            onClick={() => letSpeak(send, p.id)}
-          >
-            Let speak
-          </button>
-        )}
         {raised && (
           <IconBtn label={`Lower ${p.displayName}'s hand`} tone="warn" onClick={() => send({ type: 'lower-hand', id: p.id })}>
             <Icon name="handDown" />
           </IconBtn>
         )}
-        {p.drawing ? (
-          <button type="button" className="roster-chip roster-chip-red" onClick={() => send({ type: 'draw-revoke', id: p.id })}>
-            Revoke
-          </button>
-        ) : p.drawRequested ? (
-          <>
-            <button
-              type="button"
-              className="roster-chip roster-chip-warn"
-              disabled={!sharing}
-              data-testid="draw-allow"
-              title={sharing ? `Let ${p.displayName} draw` : 'Share your screen or the whiteboard first'}
-              onClick={() => send({ type: 'draw-allow', id: p.id })}
-            >
-              Allow
-            </button>
-            <button
-              type="button"
-              className="roster-chip"
-              data-testid="draw-deny"
-              title={`Decline ${p.displayName}'s request to draw`}
-              onClick={() => send({ type: 'draw-revoke', id: p.id })}
-            >
-              Deny
-            </button>
-          </>
-        ) : null}
+        {/* Annotation is the teacher's choice: students cannot ask (web, Nov 27). */}
+        <IconBtn
+          label={p.drawing ? `Stop ${p.displayName} annotating` : wbOpen ? `Let ${p.displayName} annotate the whiteboard` : 'Open the whiteboard to let students annotate'}
+          tone={p.drawing ? 'on' : 'plain'}
+          pressed={p.drawing}
+          disabled={!p.drawing && !wbOpen}
+          testId="roster-annotate"
+          onClick={() => send(p.drawing ? { type: 'draw-revoke', id: p.id } : { type: 'draw-allow', id: p.id })}
+        >
+          <Icon name="pen" size={13} />
+        </IconBtn>
+        <IconBtn
+          label={spotlit ? `Stop spotlight on ${p.displayName}` : `Spotlight ${p.displayName} (shown large to the class)`}
+          tone={spotlit ? 'on' : 'plain'}
+          pressed={spotlit}
+          testId="spotlight"
+          onClick={() => send({ type: 'spotlight', id: spotlit ? null : p.id })}
+        >
+          <Icon name="star" size={13} />
+        </IconBtn>
+        {/* Last on the row, as a symbol, two clicks. */}
+        <RemoveButton name={p.displayName} onRemove={() => send({ type: 'remove', id: p.id })} />
       </span>
     </li>
   );
@@ -433,17 +385,6 @@ export function ChatView({ snap, send }: { snap: PanelSnapshot; send: Send }) {
                 >
                   {h.displayName}
                 </button>
-                {h.mutedByTeacher && (
-                  <button
-                    type="button"
-                    className="chat-hand-speak"
-                    onClick={() => letSpeak(send, h.id)}
-                    aria-label={`Let ${h.displayName} speak`}
-                    title="Unmute and lower the hand"
-                  >
-                    Let speak
-                  </button>
-                )}
                 <button
                   type="button"
                   className="chat-hand-lower"

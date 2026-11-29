@@ -19,6 +19,8 @@ export type WbMeeting = {
   subscribe: (cb: () => void) => () => void;
   send: (action: TeacherAction) => void;
   togglePanel: (kind: 'chat' | 'roster' | 'devices') => void;
+  /** Pictures and PDF pages for this class (upload + local URLs). */
+  assets?: import('./wbAssets').WbAssets;
 };
 
 type BoardApi = { mount: (session: WhiteboardSession, identity: string, onSend: (ops: Op[]) => void, onClose: () => void, meeting?: WbMeeting, onLaser?: (pts: number[]) => void) => void };

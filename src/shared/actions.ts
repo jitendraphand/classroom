@@ -3,7 +3,7 @@
  * Structured-cloneable: no tracks, no functions.
  */
 
-import type { AdmittedPerson, ChatMessage, MicQueueEntry, SpotlightInfo, WaitingPerson } from './apiModel';
+import type { AdmittedPerson, ChatMessage, MicQueueEntry, SpotlightInfo } from './apiModel';
 import type { CaptureMode, ShareKind } from './capture';
 import type { SlotCount } from './classLogic';
 
@@ -23,15 +23,13 @@ export type HudState = {
   videosOn: boolean;
   /** Whiteboard window open (vector board sent to students). */
   whiteboardOn?: boolean;
-  waitingRoomOn: boolean;
   layout: SlotCount;
   classLabel: string;
-  waitingCount: number;
   hands: number;
   focusAlerts: number;
   unread: number;
-  oldestWaitingId: string | null;
-  oldestWaitingName: string | null;
+  /** Student-video page from the server (lib/videoPages): turn it with 'video-page'. */
+  videoPage?: { page: number; pages: number; total: number } | null;
   /** Share Video mode (30 fps, motion) and whether it still follows auto-detect. */
   videoMode: boolean;
   videoModeAuto: boolean;
@@ -40,10 +38,8 @@ export type HudState = {
   /** Computer sound is being sent with the share, and whether it follows Video mode ('auto'). */
   shareAudio: boolean;
   shareAudioAuto: boolean;
-  /** Students asking to draw on the share, the one drawing now, and strokes on screen. */
-  drawRequests: number;
+  /** Students annotating the whiteboard now. */
   drawHolderName: string | null;
-  drawStrokes: number;
   /** Latest one-line notice from the class (errors, auto video mode, draw requests). */
   notice: string;
 };
@@ -53,7 +49,8 @@ export type DeviceInfo = { id: string; label: string; kind: 'audioinput' | 'vide
 export type PanelSnapshot = {
   hud: HudState;
   admitted: AdmittedPerson[];
-  waiting: WaitingPerson[];
+  /** LiveKit identities whose microphone is on now (roster mic: allowed vs live). */
+  micLive?: string[];
   messages: ChatMessage[];
   chatTo: string;
   meId: string | null;
@@ -80,11 +77,9 @@ export type TeacherAction =
   | { type: 'toggle-share-audio' }
   | { type: 'draw-allow'; id: string }
   | { type: 'draw-revoke'; id?: string }
-  | { type: 'draw-clear' }
-  | { type: 'admit'; id: string }
-  | { type: 'admit-all' }
+  | { type: 'remove'; id: string }
+  | { type: 'video-page'; delta: number }
   | { type: 'spotlight'; id: string | null }
-  | { type: 'waiting-room'; on: boolean }
   | { type: 'mute-all'; muted: boolean }
   | { type: 'mute-one'; id: string; muted: boolean }
   | { type: 'pin'; id: string; pinned: boolean }
@@ -119,15 +114,13 @@ export function isTeacherAction(v: unknown): v is TeacherAction {
     case 'toggle-video-mode':
     case 'toggle-low-power':
     case 'toggle-share-audio':
-    case 'draw-clear':
-    case 'admit-all':
     case 'mark-chat-read':
     case 'leave':
     case 'end':
     case 'show-main':
     case 'open-share':
       return true;
-    case 'admit':
+    case 'remove':
     case 'lower-hand':
     case 'draw-allow':
       return typeof a.id === 'string' && a.id.length > 0;
@@ -138,8 +131,8 @@ export function isTeacherAction(v: unknown): v is TeacherAction {
       return typeof a.deviceId === 'string';
     case 'set-voice':
       return (a.noise === 'standard' || a.noise === 'enhanced' || a.noise === 'strong') && typeof a.focus === 'boolean';
-    case 'waiting-room':
-      return typeof a.on === 'boolean';
+    case 'video-page':
+      return a.delta === 1 || a.delta === -1;
     case 'mute-all':
       return typeof a.muted === 'boolean';
     case 'mute-one':

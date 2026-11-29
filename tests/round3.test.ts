@@ -48,7 +48,8 @@ test('erase and clear flow overlay/tools → main → class window → /draw', (
   assert.match(cs, /createEraseBatcher/);
   assert.match(cs, /edit\.clear[\s\S]*action: 'clear'/);
   const tools = src('renderer/tools.tsx');
-  assert.match(tools, /Clear student drawings/);
+  // Students draw on the whiteboard only (server, Nov 26): no student marks on a share to clear.
+  assert.doesNotMatch(tools, /Clear student drawings/);
   assert.match(tools, /Clear all/);
 });
 

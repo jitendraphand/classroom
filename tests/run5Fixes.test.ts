@@ -20,7 +20,8 @@ test('item 1-2: home bar starts whiteboard sharing; Board removed from the share
 
 test('item 3: grouped share toolbar; flyout grows the window without moving the bar', () => {
   const tools = src('renderer/tools.tsx');
-  for (const id of ['atb-g-draw', 'atb-g-erase', 'atb-g-color', 'atb-g-meeting', 'atb-g-share', 'atb-g-perm']) assert.ok(tools.includes(id), id);
+  for (const id of ['atb-g-draw', 'atb-g-erase', 'atb-g-color']) assert.ok(tools.includes(id), id);
+  for (const id of ['atb-g-meeting', 'atb-g-share', 'atb-g-perm']) assert.ok(!tools.includes(id), `${id} repeats the share toolbar`);
   const bar = { x: 400, y: 100, width: 520, height: 54 };
   const below = flyoutBounds('horizontal', bar, 60, 300, area);
   assert.equal(below.side, 'after');
@@ -36,17 +37,19 @@ test('item 3: grouped share toolbar; flyout grows the window without moving the 
   assert.match(src('main/main.ts'), /ipc\.on\('annotate-tools-flyout'/);
 });
 
-test('item 4-5: whiteboard window has a right meeting bar with draw allow/deny; roster Allow works in whiteboard mode', () => {
+test('item 4-5: whiteboard window has the web meeting bar; the roster pen lets students annotate', () => {
   const wb = src('renderer/whiteboard.tsx');
-  for (const id of ['wbm-mic', 'wbm-cam', 'wbm-chat', 'wbm-people', 'wbm-admit', 'wbm-draw-allow', 'wbm-draw-deny', 'wbm-mute-all', 'wbm-stop', 'wbm-end']) assert.ok(wb.includes(id), id);
+  for (const id of ['wbm-mic', 'wbm-cam', 'wbm-chat', 'wbm-people', 'wbm-videos', 'wbm-stop']) assert.ok(wb.includes(id), id);
+  // Nov 29: no admit, draw requests, Mute all or End on this bar.
+  for (const id of ['wbm-admit', 'wbm-draw-allow', 'wbm-draw-deny', 'wbm-mute-all', 'wbm-end']) assert.ok(!wb.includes(id), id);
   assert.match(wb, /hideStop=\{!!meeting\}/);
   const views = src('renderer/teacherViews.tsx');
-  assert.match(views, /const sharing = snap\.hud\.sharing \|\| !!snap\.hud\.whiteboardOn;/);
-  assert.match(views, /data-testid="draw-deny"/);
+  assert.match(views, /const wbOpen = !!snap\.hud\.whiteboardOn;/);
+  assert.match(views, /testId="roster-annotate"/);
   const cs = src('renderer/classSession.ts');
   assert.match(cs, /return this\.sharing \|\| !!this\.whiteboard;/, 'videos float during the whiteboard');
   assert.match(src('main/main.ts'), /name === 'classroom-whiteboard' && !child\.isDestroyed\(\)\) child\.maximize\(\)/);
-  assert.match(src('renderer/videos.tsx'), /videos-min/);
+  assert.match(src('renderer/videos.tsx'), /videos-close/);
 });
 
 test('item 7: share audio never includes the app\'s own output by default', () => {

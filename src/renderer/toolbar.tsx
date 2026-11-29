@@ -3,9 +3,12 @@ installErrorReporter('toolbar');
 /**
  * Share controls: the same buttons, order, icons and labels as the website's
  * share HUD (TeacherShareHud): Live · mic · camera · videos · Video | chat ·
- * hands · roster · admit · annotate | Stop. Annotation tools live in their own
- * window (tools.tsx). This window is excluded from capture (see
- * WINDOW_CAPTURE_DECISIONS in shared/capture.ts).
+ * roster | Stop, plus what only this app can do: microphone / camera
+ * settings, Eco, computer sound and Annotate (on / off). Raised hands are the
+ * roster button's badge (no separate hands button, Nov 29). The annotation
+ * tools window (tools.tsx) holds only drawing tools: no button is on both.
+ * This window is excluded from capture (see WINDOW_CAPTURE_DECISIONS in
+ * shared/capture.ts).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -32,8 +35,7 @@ function Toolbar({ hud }: { hud: HudState }) {
     if (!r) return;
     desktop().resizeToolbar(Math.ceil(r.width), Math.ceil(r.height));
   });
-  const waiting = hud.waitingCount;
-  const admitLabel = waiting > 1 ? `Admit all ${waiting} waiting` : waiting === 1 && hud.oldestWaitingName ? `Admit ${hud.oldestWaitingName}` : 'Nobody waiting';
+  const rosterBits = [hud.hands ? `${hud.hands} raised ${hud.hands === 1 ? 'hand' : 'hands'}` : '', hud.focusAlerts ? `${hud.focusAlerts} left fullscreen` : ''].filter(Boolean).join(', ');
   const videoTitle = hud.videoMode
     ? 'Video mode on: smooth 30 fps with sound for a playing video. Click for sharp slides/text.'
     : 'Playing a video? Video mode sends smooth 30 fps and your computer sound (slides and text get slightly softer).';
@@ -66,6 +68,17 @@ function Toolbar({ hud }: { hud: HudState }) {
           title={hud.camOn ? 'Turn camera off' : 'Turn camera on'}
         >
           <Icon name={hud.camOn ? 'cam' : 'camOff'} />
+        </button>
+        <button
+          type="button"
+          className="tsh-btn"
+          data-testid="tsh-devices"
+          onClick={() => desktop().togglePanel('devices')}
+          aria-label="Microphone, camera and noise removal"
+          title="Microphone, camera and noise removal"
+        >
+          <Icon name="mic" />
+          <span aria-hidden="true" style={{ fontSize: 10, marginLeft: -2 }}>⚙</span>
         </button>
         <button
           type="button"
@@ -124,39 +137,18 @@ function Toolbar({ hud }: { hud: HudState }) {
         <button
           type="button"
           className="tsh-btn"
+          data-testid="tsh-roster"
           onClick={() => desktop().togglePanel('roster')}
-          aria-label="Raised hands"
-          title="Raised hands (listed first in the roster)"
-        >
-          <Icon name="hand" />
-          <Count n={hud.hands} />
-        </button>
-        <button
-          type="button"
-          className="tsh-btn"
-          onClick={() => desktop().togglePanel('roster')}
-          aria-label={[hud.drawRequests ? `${hud.drawRequests} asking to draw` : '', hud.focusAlerts ? `${hud.focusAlerts} left fullscreen` : ''].filter(Boolean).join(', ') ? `Roster (${[hud.drawRequests ? `${hud.drawRequests} asking to draw` : '', hud.focusAlerts ? `${hud.focusAlerts} left fullscreen` : ''].filter(Boolean).join(', ')})` : 'Roster'}
-          title={hud.drawRequests ? `Roster: ${hud.drawRequests} asking to draw` : 'Roster'}
+          aria-label={rosterBits ? `Roster (${rosterBits})` : 'Roster'}
+          title={rosterBits ? `Roster: ${rosterBits} (raised hands are listed first)` : 'Roster'}
         >
           <Icon name="people" />
-          <Count n={waiting} />
+          <Count n={hud.hands} />
           {hud.focusAlerts > 0 ? (
             <span className="tsh-count tsh-focus" data-testid="tsh-focus-alert" title={`${hud.focusAlerts} left fullscreen`} style={{ background: '#dc2626', color: '#fff', left: -4, right: 'auto' }}>
               ⛶{hud.focusAlerts}
             </span>
           ) : null}
-          {hud.drawRequests > 0 ? <span className="tsh-pen-dot" aria-hidden="true" /> : null}
-        </button>
-        {/* Always present (fixed width), like the website: nothing appears or disappears on its own. */}
-        <button
-          type="button"
-          className={waiting > 0 ? 'tsh-btn tsh-icon is-warn' : 'tsh-btn tsh-icon'}
-          disabled={waiting === 0}
-          onClick={() => (waiting > 1 ? send({ type: 'admit-all' }) : hud.oldestWaitingId && send({ type: 'admit', id: hud.oldestWaitingId }))}
-          aria-label={admitLabel}
-          title={admitLabel}
-        >
-          <Icon name="userPlus" />
         </button>
         {hud.sharing ? (
           <button

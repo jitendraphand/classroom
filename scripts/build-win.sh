@@ -12,7 +12,9 @@ npm run build
 # clean step deletes main.js. Installers are built in release/, then copied.
 rm -f dist/ClassroomTeacher-setup.exe dist/ClassroomTeacher-portable.exe dist/ClassroomTeacher-setup.exe.blockmap
 
-if command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1; then
+# A Wine outside /usr/bin (e.g. a portable WoW64 build): WINE_BIN=/path/to/wine
+REAL_WINE="${WINE_BIN:-$(command -v wine || command -v wine64 || true)}"
+if [ -n "$REAL_WINE" ]; then
   # Wine cannot commit rcedit's resource update. signAndEditExecutable stays
   # on. This directory is first on PATH so the rcedit call is applied with
   # resedit; NSIS and every other wine command still reach /usr/bin/wine.
@@ -28,7 +30,7 @@ for a in "\$@"; do
       ;;
   esac
 done
-exec /usr/bin/wine "\$@"
+exec "$REAL_WINE" "\$@"
 EOF
   chmod +x "$shim_dir/wine"
   PATH="$shim_dir:$PATH"

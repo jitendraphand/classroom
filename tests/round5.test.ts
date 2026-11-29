@@ -56,7 +56,9 @@ test('annotate toolbar: grouped tools, shortcuts in tooltips, docks both ways', 
   assert.ok(h.width > h.height && v.height > v.width);
   assert.equal(parseOrient('junk'), 'horizontal');
   const ui = src('renderer/tools.tsx');
-  for (const s of ['<FlyoutBar', 'Clear student drawings', 'Clear all marks', 'Stop annotating', 'Dock vertically', 'on={tool === id}']) assert.ok(ui.includes(s), s);
+  for (const s of ['<FlyoutBar', 'Clear all marks', 'Dock vertically', 'on={tool === id}']) assert.ok(ui.includes(s), s);
+  // Nothing on this bar repeats the share toolbar (Nov 29), Stop annotating included.
+  for (const s of ['Stop annotating', 'toggle-mic', 'toggle-cam', "togglePanel('chat')", "togglePanel('roster')", 'toggle-videos', 'stop-share', 'toggle-share-audio', 'toggle-video-mode']) assert.ok(!ui.includes(s), `repeats ${s}`);
   const main = src('main/main.ts');
   assert.match(main, /ipc\.on\('annotate-tools-orient'/);
   assert.match(main, /protectExcludedWindow\(win, 'annotate-tools'\)/);

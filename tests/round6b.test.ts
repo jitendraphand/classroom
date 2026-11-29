@@ -14,7 +14,6 @@ test('B2: End class is not ignored right after Stop sharing (no stale HUD check 
 
 test('B3: fullscreen-exit alert on the share toolbar, annotate tools and whiteboard meeting bar', () => {
   assert.match(src('src/renderer/toolbar.tsx'), /tsh-focus-alert/);
-  assert.match(src('src/renderer/tools.tsx'), /hud\.focusAlerts/);
   assert.match(src('src/renderer/whiteboard.tsx'), /danger: hud\.focusAlerts > 0/);
 });
 
@@ -25,7 +24,8 @@ test('B4: one warm spare camera and only frame-ready students rotate in', () => 
   const has = new Set(['b']);
   assert.deepEqual(readyPool(['a', 'b', 'c'], (id) => has.has(id), ['a']), ['a', 'b'], 'shown one stays, c (no frame yet) waits');
   assert.deepEqual(readyPool(['c'], () => false, []), ['c'], 'never empty when someone is live');
-  assert.match(src('src/renderer/classSession.ts'), /maxVisibleVideos: sampleCapForLayout\(/);
+  // Nov 29: the server pages the cameras; only as many as are on screen are sampled (web studentCapForSlots).
+  assert.match(src('src/renderer/classSession.ts'), /maxVisibleVideos: cap/);
 });
 
 test('B5: roster name keeps room next to chips', () => {
@@ -58,8 +58,9 @@ test('adaptive capture: smoothed CPU, visible indicator, sampling logged', () =>
   assert.match(src('src/main/main.ts'), /\[capture\] cpu sample/);
 });
 
-test('whiteboard mode: videos window has 2/4/6, minimise, and is resizable', () => {
+test('whiteboard mode: videos window has the 2/4/6 button, pages, close, and is resizable', () => {
   const v = src('src/renderer/videos.tsx');
-  assert.match(v, /videos-layout-\$\{n\}/);
+  for (const id of ['videos-slots', 'videos-prev', 'videos-next', 'videos-close']) assert.ok(v.includes(id), id);
+  assert.doesNotMatch(v, /videos-min/);
   assert.match(src('src/main/main.ts'), /name === 'classroom-videos', \/\/ videos: drag-resize/);
 });

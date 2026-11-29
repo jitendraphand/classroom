@@ -52,6 +52,12 @@ export type ClassroomBridge = {
   logout: () => Promise<{ ok: boolean }>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   api: (method: string, path: string, body?: unknown) => Promise<{ status: number; data: unknown }>;
+  /** Binary request (pictures): POST bytes, or GET an image back as bytes. */
+  apiBytes?: (method: 'GET' | 'POST', path: string, body?: Uint8Array, contentType?: string) => Promise<{ status: number; data: unknown; bytes?: Uint8Array; type?: string }>;
+  /** Still JPEG of the shared monitor (slide snapshots for Audio-only students). */
+  shareSnapshot?: (crop?: { x: number; y: number; w: number; h: number } | null) => Promise<Uint8Array | null>;
+  /** Start with Windows: read (no argument) or set. */
+  loginItem?: (set?: boolean) => Promise<{ on: boolean; supported: boolean }>;
   listSources: () => Promise<SourceInfo[]>;
   prepareCapture: (source: { id: string; displayId: string; name: string; kind: 'screen' | 'window' }) => Promise<boolean>;
   capturePlan: () => Promise<CapturePlan>;

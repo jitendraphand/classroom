@@ -788,3 +788,35 @@ html:has(body.tools), body.tools { background: #0d1219; overflow: hidden; }
 .roster-more:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+/* Roster (Nov 29, same as the website): name with its status chips underneath,
+   numbered raised-hand badge, three-state mic, Remove last in red. */
+.roster-row { flex-wrap: nowrap; }
+.roster-main { display: flex; flex: 1 1 auto; min-width: 6rem; flex-direction: column; gap: 2px; }
+.roster-main .roster-name { flex: none; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+.roster-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.roster-actions { display: inline-flex; flex: none; gap: 2px; align-items: center; }
+.roster-hand-badge { display: inline-flex; flex: none; align-items: center; gap: 2px; border-radius: 999px; background: #fbbf24; color: #0b0f16; padding: 2px 6px; font-size: 10px; font-weight: 800; line-height: 1; }
+.roster-icon-btn-locked { background: rgba(100, 116, 139, 0.15); color: #94a3b8; }
+.roster-icon-btn-locked:hover { background: rgba(100, 116, 139, 0.25); }
+.roster-icon-btn-allowed { background: rgba(245, 158, 11, 0.15); color: #fcd34d; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.5); }
+.roster-icon-btn-allowed:hover { background: rgba(245, 158, 11, 0.25); }
+.roster-icon-btn-live { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+.roster-icon-btn-live:hover { background: rgba(16, 185, 129, 0.3); }
+.roster-icon-btn-danger { color: #fca5a5; }
+.roster-icon-btn-danger:hover { background: rgba(239, 68, 68, 0.2); color: #fecaca; }
+.roster-icon-btn-armed { background: #dc2626; color: #fff; }
+.roster-icon-btn-armed:hover { background: #ef4444; color: #fff; }
+
+/* Leave / End menu on the class window's bar (one button, like the website). */
+.leave-menu { position: fixed; z-index: 200; display: flex; flex-direction: column; gap: 4px; min-width: 220px; padding: 6px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: #111827; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+.leave-menu button { text-align: left; }
+
+/* Student videos on the class home: count and page arrows above the grid. */
+.film-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px; font-size: 11px; font-weight: 600; color: #e2e8f0; }
+.film-head .pager { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.film-head .pager button { height: 24px; min-width: 24px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(30, 41, 59, 0.8); color: #e2e8f0; cursor: pointer; font-weight: 700; }
+
+/* Raised hands over the class window (website "Let … speak" strip). */
+.hands-toast { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 150; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 12px; border: 1px solid rgba(251, 191, 36, 0.4); background: rgba(40, 30, 8, 0.95); color: #fde68a; font-size: 12px; }
+.hands-toast[hidden] { display: none; }

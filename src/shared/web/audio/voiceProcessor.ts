@@ -23,10 +23,12 @@ import { createLocalAudioTrack, type AudioProcessorOptions, type LocalAudioTrack
 import { MIC_CAPTURE } from '../audioPolicy';
 import {
   VOICE_SETTINGS_KEY,
+  isMobileOs,
   needsGraph,
   parseVoiceSettings,
   planLabel,
   planVoice,
+  voiceDelayEstimateMs,
   type VoiceEnv,
   type VoicePlan,
   type VoiceSettings,
@@ -95,7 +97,7 @@ export function onVoiceSettings(fn: () => void): () => void {
 let env: VoiceEnv | null = null;
 export function detectVoiceEnv(): VoiceEnv {
   if (env) return env;
-  if (typeof window === 'undefined') return { worklet: false, wasm: false, cores: 2, phone: false };
+  if (typeof window === 'undefined') return { worklet: false, wasm: false, cores: 2, phone: false, mobile: false };
   const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   let phone = false;
   try {
@@ -108,6 +110,7 @@ export function detectVoiceEnv(): VoiceEnv {
     wasm: typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function',
     cores: navigator.hardwareConcurrency || 2,
     phone,
+    mobile: isMobileOs(navigator.userAgent || '', navigator.maxTouchPoints || 0),
   };
   return env;
 }
@@ -125,6 +128,12 @@ function setStatus(s: VoiceStatus): void {
   status = s;
   statusListeners.forEach((fn) => fn());
 }
+/** How much the processed microphone currently lags the camera (ms; 0 = plain mic). See lib/videoDelay. */
+let activeVoiceDelayMs = 0;
+export function voiceDelayMs(): number {
+  return activeVoiceDelayMs;
+}
+
 export function voiceStatus(): VoiceStatus | null {
   return status;
 }
@@ -179,6 +188,16 @@ let generation = 0;
 /** Changes when the mic should be republished (settings changed, or clean-up became possible). */
 export function voiceKey(isTeacher: boolean): string {
   return `${JSON.stringify(voiceSettings(isTeacher))}#${generation}`;
+}
+
+/**
+ * Republish the microphone with the full clean-up chain (and the browser's
+ * own suppression if it was turned off for the denoiser). Used after another
+ * processor (share-audio ducking) replaced the voice chain on the live mic.
+ */
+export function requestVoiceRepublish(): void {
+  generation++;
+  settingsListeners.forEach((fn) => fn());
 }
 
 async function running(c: AudioContext, ms = 800): Promise<boolean> {
@@ -412,10 +431,20 @@ export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?:
   const plan = currentVoicePlan(isTeacher);
   const pick = device?.deviceId ? { deviceId: device.deviceId } : {};
   const plain = (note?: string) => {
+    activeVoiceDelayMs = 0;
     setStatus({ label: 'Browser noise suppression', active: false, note });
     return createLocalAudioTrack({ ...MIC_CAPTURE, ...pick });
   };
-  if (!needsGraph(plan)) return plain(detectVoiceEnv().worklet ? undefined : 'This browser cannot run enhanced noise removal.');
+  if (!needsGraph(plan)) {
+    const e = detectVoiceEnv();
+    return plain(
+      e.mobile
+        ? "Phones and tablets use the device's own echo cancellation and noise suppression."
+        : e.worklet
+          ? undefined
+          : 'This browser cannot run enhanced noise removal.'
+    );
+  }
   const c = audioCtx();
   if (!c) return plain('This browser cannot run enhanced noise removal.');
   if (plan.denoiser && c.sampleRate !== 48000) return plain('Enhanced noise removal needs 48 kHz audio on this device.');
@@ -436,6 +465,7 @@ export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?:
     if (fellBack) return;
     fellBack = true;
     console.warn('voice processing off:', why);
+    activeVoiceDelayMs = 0;
     try {
       if (track.getProcessor()) await track.stopProcessor();
       // Captured without the browser's suppression: ask for it again.
@@ -448,6 +478,7 @@ export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?:
   try {
     track.setAudioContext(c);
     await track.setProcessor(new VoiceProcessor(plan, model, (why) => void fallBack(why)));
+    activeVoiceDelayMs = voiceDelayEstimateMs(plan);
     setStatus({ label: planLabel(plan), active: true });
   } catch (e) {
     await fallBack(e instanceof Error ? e.message : 'could not start');

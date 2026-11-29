@@ -180,6 +180,8 @@ export type ClassChoice = {
   startLabel: string;
   endLabel: string;
   opensAt: string | null;
+  /** Start time (ISO), for the "class starting soon" reminder. */
+  scheduledStart: string | null;
   coveredBy: string | null;
   substituteFor: string | null;
   extra: boolean;
@@ -289,6 +291,7 @@ export function parseSchedule(data: unknown): ParsedSchedule {
       startLabel: String(c.startLabel ?? ''),
       endLabel: String(c.endLabel ?? ''),
       opensAt: typeof c.opensAt === 'string' ? c.opensAt : null,
+      scheduledStart: typeof c.start === 'string' ? c.start : null,
       coveredBy: covered,
       substituteFor: sub,
       extra: c.extra === true,
@@ -367,6 +370,10 @@ export type AdmittedPerson = {
   drawing: boolean;
   /** Server presence: dropped off LiveKit and may come back (web roster 'Reconnecting'). */
   reconnecting?: boolean;
+  /** Camera on (the student's report): the teacher may only allow the mic of these. */
+  camOn?: boolean;
+  /** Fullscreen status came from an iPhone (no fullscreen there). */
+  focusIphone?: boolean;
 };
 
 export type WaitingPerson = { id: string; displayName: string; createdAt: string | null; gradeDivision: string | null; late: boolean };
@@ -402,7 +409,23 @@ export type RoomSnapshot = {
   micLimit: number;
   /** The class session running in this room (teacher state `classInfo`); the after-class summary reads its attendance. */
   classSessionId: string | null;
+  /** Student-video page (server lib/videoPages): pins, then this page in roster order. */
+  videoPage: VideoPageInfo | null;
 };
+
+export type VideoPageInfo = { page: number; pages: number; total: number; order: string[] };
+
+function parseVideoPage(raw: unknown): VideoPageInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, Math.floor(x)) : 0);
+  return {
+    page: n(v.page),
+    pages: Math.max(1, n(v.pages)),
+    total: n(v.total),
+    order: Array.isArray(v.order) ? v.order.filter((x): x is string => typeof x === 'string') : [],
+  };
+}
 
 export function parseRoomState(data: unknown): RoomSnapshot | null {
   if (!data || typeof data !== 'object') return null;
@@ -432,6 +455,8 @@ export function parseRoomState(data: unknown): RoomSnapshot | null {
       drawRequestedAt: typeof p.drawRequestedAt === 'number' ? p.drawRequestedAt : null,
       drawing: p.drawing === true,
       reconnecting: p.reconnecting === true,
+      camOn: p.camOn === true,
+      focusIphone: p.focusIphone === true,
     };
   });
   const waiting: WaitingPerson[] = waitingRaw.map((item) => {
@@ -475,6 +500,7 @@ export function parseRoomState(data: unknown): RoomSnapshot | null {
     micQueue: Array.isArray(d.micQueue) ? d.micQueue.map(parseMicQueueEntry).filter((q): q is MicQueueEntry => !!q) : [],
     micLimit: typeof d.micLimit === 'number' && Number.isFinite(d.micLimit) ? d.micLimit : 0,
     classSessionId: classSessionIdOf(d.classInfo),
+    videoPage: parseVideoPage(d.videoPage),
   };
 }
 

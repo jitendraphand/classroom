@@ -81,3 +81,10 @@ for (const [from, to] of [
   ['gtcrn.wasm', 'gtcrn.wasm'],
 ]) fs.copyFileSync(path.join(ns, from), path.join(audioOut, to));
 console.log('bundled dist/');
+
+// Whiteboard PDF import (web lib/whiteboard/pdfImport): pdf.js worker, served from /pdfjs.
+const pdfWorker = 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs';
+if (fs.existsSync(pdfWorker)) {
+  fs.mkdirSync('dist/renderer/pdfjs', { recursive: true });
+  fs.copyFileSync(pdfWorker, 'dist/renderer/pdfjs/pdf.worker.min.mjs');
+}

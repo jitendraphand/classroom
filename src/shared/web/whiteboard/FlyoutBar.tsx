@@ -7,8 +7,10 @@
  * closes (grace period), tap/click toggles and pins. Escape or a press
  * outside closes. See flyout.ts for the rules.
  */
-import { useCallback, useEffect, useReducer, useRef, type CSSProperties, type ReactNode } from 'react';
-import { FLYOUT_CLOSED, HOVER_CLOSE_MS, flyoutReduce, hoverOpenDelay, type FlyoutEvent, type FlyoutState } from './flyout';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { FLYOUT_CLOSED, HOVER_CLOSE_MS, fitFlyout, flyoutReduce, hoverOpenDelay, type FlyoutEvent, type FlyoutState } from './flyout';
+
+const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 export function useFlyout() {
   const [state, dispatch] = useReducer(flyoutReduce, FLYOUT_CLOSED);
@@ -179,6 +181,30 @@ export function FlyoutBar({
     const a = anchor.getBoundingClientRect(), r = rootEl.getBoundingClientRect();
     return vertical ? a.top - r.top : a.left - r.left;
   })();
+  // Keep the open options on screen (Nov 29: on phones a menu for a low button
+  // ran off the bottom, a wide one off the side). Measured after each open.
+  const flyRef = useRef<HTMLDivElement | null>(null);
+  const [fit, setFit] = useState<{ along: number; maxAlong: number; maxAcross: number } | null>(null);
+  const activeId = active?.id ?? null;
+  useIsoLayoutEffect(() => {
+    const el = flyRef.current;
+    if (!activeId || !el || !rootEl) {
+      setFit(null);
+      return;
+    }
+    const win = el.ownerDocument.defaultView ?? window;
+    const root = rootEl.getBoundingClientRect();
+    const fly = el.getBoundingClientRect();
+    const next = fitFlyout({
+      vertical,
+      side,
+      want: anchorOffset - 8,
+      root: { x: root.left, y: root.top, w: root.width, h: root.height },
+      fly: { w: fly.width, h: fly.height },
+      viewport: { w: win.innerWidth, h: win.innerHeight },
+    });
+    setFit((cur) => (cur && cur.along === next.along && cur.maxAlong === next.maxAlong && cur.maxAcross === next.maxAcross ? cur : next));
+  }, [activeId, anchorOffset, vertical, side, rootEl]);
   // Second line: absolutely placed next to the bar, lined up with its group button.
   const flyStyle: CSSProperties = {
     position: 'absolute',
@@ -192,12 +218,13 @@ export function FlyoutBar({
     border: '1px solid rgba(255,255,255,0.14)',
     borderRadius: 12,
     boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-    maxHeight: vertical ? 'calc(100% - 8px)' : undefined,
-    maxWidth: vertical ? undefined : 'calc(100vw - 16px)',
+    maxHeight: vertical ? (fit ? fit.maxAlong : 'calc(100% - 8px)') : fit?.maxAcross,
+    maxWidth: vertical ? fit?.maxAcross : fit ? fit.maxAlong : 'calc(100vw - 16px)',
     overflow: 'auto',
+    overscrollBehavior: 'contain',
     ...(vertical
-      ? { top: Math.max(4, anchorOffset - 8), [side === 'after' ? 'left' : 'right']: '100%', [side === 'after' ? 'marginLeft' : 'marginRight']: 6 }
-      : { left: Math.max(4, anchorOffset - 8), [side === 'after' ? 'top' : 'bottom']: '100%', [side === 'after' ? 'marginTop' : 'marginBottom']: 6 }),
+      ? { top: fit ? fit.along : Math.max(4, anchorOffset - 8), [side === 'after' ? 'left' : 'right']: '100%', [side === 'after' ? 'marginLeft' : 'marginRight']: 6 }
+      : { left: fit ? fit.along : Math.max(4, anchorOffset - 8), [side === 'after' ? 'top' : 'bottom']: '100%', [side === 'after' ? 'marginTop' : 'marginBottom']: 6 }),
   };
   return (
     <div
@@ -267,7 +294,7 @@ export function FlyoutBar({
       </div>
       {tail}
       {active && (
-        <div role="group" aria-label={active.label} data-flyout-open={active.id} style={flyStyle} {...f.optionProps} onClick={() => f.pick()}>
+        <div ref={flyRef} role="group" aria-label={active.label} data-flyout-open={active.id} style={flyStyle} {...f.optionProps} onClick={() => f.pick()}>
           {active.content}
         </div>
       )}

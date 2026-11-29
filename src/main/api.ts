@@ -82,6 +82,37 @@ export class ClassroomApi {
     console.log(`[api] ${verb} ${path} ${res.status}`);
     return { status: res.status, data };
   }
+
+  /**
+   * Binary request: POST image bytes (whiteboard pictures, PDF pages) or GET
+   * a picture back. Same path rules and cookie handling as call(); bodies and
+   * answers are never logged.
+   */
+  async bytes(method: 'GET' | 'POST', path: string, body?: Uint8Array, contentType?: string): Promise<{ status: number; data: unknown; bytes?: Uint8Array; type?: string }> {
+    if (!isSafeApiPath(path)) return { status: 400, data: { error: 'Path not allowed' } };
+    if (body && body.byteLength > 8 * 1024 * 1024) return { status: 413, data: { error: 'Too large' } };
+    const headers: Record<string, string> = { Accept: method === 'GET' ? 'image/*' : 'application/json' };
+    if (body) headers['Content-Type'] = /^image\/(png|jpeg|webp)$/.test(contentType || '') ? contentType! : 'application/octet-stream';
+    const cookie = this.config.current.cookie;
+    if (cookie) headers.Cookie = cookie;
+    let res: Response;
+    try {
+      res = await fetch(`${this.server()}${path}`, { method, headers, body: body ? Buffer.from(body) : undefined });
+    } catch (err) {
+      return { status: 0, data: { error: err instanceof Error ? err.message : 'Network error' } };
+    }
+    console.log(`[api] ${method} ${path} ${res.status} (binary)`);
+    const type = res.headers.get('content-type') || '';
+    if (method === 'GET' && res.ok && type.startsWith('image/')) return { status: res.status, data: null, bytes: new Uint8Array(await res.arrayBuffer()), type };
+    const text = await res.text();
+    let data: unknown = null;
+    try {
+      data = text ? (JSON.parse(text) as unknown) : null;
+    } catch {
+      data = { error: 'Unexpected response' };
+    }
+    return { status: res.status, data };
+  }
 }
 
 export function errorMessage(data: unknown, fallback: string): string {

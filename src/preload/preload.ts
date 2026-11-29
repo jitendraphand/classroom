@@ -17,6 +17,9 @@ if (ownPage) contextBridge.exposeInMainWorld('classroom', {
   changePassword: (currentPassword: string, newPassword: string) =>
     ipcRenderer.invoke('change-password', currentPassword, newPassword),
   api: (method: string, path: string, body?: unknown) => ipcRenderer.invoke('api', method, path, body),
+  apiBytes: (method: string, path: string, body?: Uint8Array, contentType?: string) => ipcRenderer.invoke('api-bytes', method, path, body, contentType),
+  shareSnapshot: (crop?: unknown) => ipcRenderer.invoke('share-snapshot', crop),
+  loginItem: (set?: boolean) => ipcRenderer.invoke('login-item', set),
   listSources: () => ipcRenderer.invoke('list-sources'),
   prepareCapture: (source: unknown) => ipcRenderer.invoke('prepare-capture', source),
   capturePlan: () => ipcRenderer.invoke('capture-plan'),

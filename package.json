@@ -1,7 +1,7 @@
 {
   "name": "classroom-teacher",
   "productName": "Classroom Teacher",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Windows teacher desktop app for Classroom",
   "author": "Classroom",
@@ -24,6 +24,7 @@
     "esbuild": "0.25.10",
     "fflate": "0.8.3",
     "livekit-client": "2.22.3",
+    "pdfjs-dist": "^6.4.299",
     "react": "^19.1.1",
     "react-dom": "^19.1.1",
     "tsx": "4.20.5",

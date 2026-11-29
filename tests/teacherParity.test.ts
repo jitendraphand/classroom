@@ -17,6 +17,7 @@ const base: ClassChoice = {
   note: null,
   startLabel: '09:00',
   endLabel: '09:40',
+  scheduledStart: null,
   opensAt: null,
   coveredBy: null,
   substituteFor: null,

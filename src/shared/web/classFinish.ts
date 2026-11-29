@@ -22,7 +22,7 @@ export function finishCopy(r: FinishReason): { title: string; body: string } {
     case 'replaced':
       return { title: 'You joined from another device', body: 'This class is open on your other device, so this one was disconnected. You can close this tab.' };
     case 'removed':
-      return { title: 'You were removed from the class', body: 'Your teacher removed you from this class. You can close this tab.' };
+      return { title: 'You were removed from the class', body: 'Your teacher removed you from this class. You can join again while it is still on.' };
     case 'left':
       return { title: 'You left the class', body: 'You can rejoin while the class is still on, or close this tab.' };
     default:
@@ -31,7 +31,16 @@ export function finishCopy(r: FinishReason): { title: string; body: string } {
 }
 
 /** The "class ended" screen (teacher: finished screen after End class, instead of jumping to the dashboard). */
-export function classEndedCopy(isTeacher: boolean): { title: string; body: string } {
+export function classEndedCopy(
+  isTeacher: boolean,
+  endedBy?: 'teacher' | 'admin' | null
+): { title: string; body: string } {
+  if (isTeacher && endedBy === 'admin') {
+    return {
+      title: 'Class ended by admin',
+      body: 'An administrator ended this class for everyone and attendance is saved. You can go back to your dashboard.',
+    };
+  }
   return isTeacher
     ? { title: 'Class finished', body: 'The class has ended for everyone and attendance is saved. You can go back to your dashboard.' }
     : { title: 'Class ended', body: 'Your teacher has ended this class. You can leave this page.' };

@@ -7,6 +7,8 @@
 
 import { cropFractions, type SidecarRequest } from '../shared/sidecar';
 import { WindowsWhiteboard } from './whiteboardHost';
+import { createWbAssets } from './wbAssets';
+import { ShareSnapshots } from './shareSnapshots';
 import { MEDIA_PREFS_KEY, parseMediaPrefs, serializeMediaPrefs } from '../shared/mediaPrefs';
 import { LOW_POWER_KEY, capEncodingFps, parseLowPower, shareFps, tileProfile } from '../shared/lowPower';
 /** B6: how long the 'joined from another device' notice stays up. */
@@ -30,7 +32,6 @@ import {
 } from 'livekit-client';
 import type { ChromeBounds, DeviceInfo, PanelSnapshot } from '../shared/actions';
 import {
-  admitFailureNotice,
   chatPollSuffix,
   chatPollMs,
   mergeMessages,
@@ -58,7 +59,11 @@ import {
 } from '../shared/capture';
 import { VIDEO_MODE_OFF, type VideoModeState } from '../shared/videoMode';
 import { AudioRegistry } from '../shared/web/audioPolicy';
-import { createVoiceTrack, onVoiceStatus, saveVoiceSettings, voiceSettings, voiceStatus } from '../shared/web/audio/voiceProcessor';
+import { createVoiceTrack, onVoiceStatus, saveVoiceSettings, voiceDelayMs, voiceSettings, voiceStatus } from '../shared/web/audio/voiceProcessor';
+import { delayedVideoTrack } from '../shared/web/videoDelay';
+
+/** Camera and microphone publish under this one stream name (web SelectivePublisher AV_STREAM). */
+export const AV_STREAM = 'av';
 import { DUCK_IDLE, HEADPHONES_HINT, MicDuckProcessor, duckStep, trackLevelMeter, type DuckState } from '../shared/web/micDuck';
 import { SHARE_AUDIO_ECHO_WARNING, desktopLoopbackConstraints, toggleShareAudio, wantShareAudio, type ShareAudioChoice } from '../shared/shareAudio';
 import { DRAW_TOPIC, applyPacket, decodePacket, isDrawColor, validStrokeId, type Stroke } from '../shared/web/drawLogic';
@@ -72,10 +77,8 @@ import { drawIdentitySet, routeLivePacket } from '../shared/livePackets';
 import {
   liveStudentPool,
   orderedPins,
-  selectStudentTiles,
   sortRoster,
   studentCapForLayout,
-  sampleCapForLayout,
   readyPool,
   fillStudentSlots,
   presentStudents,
@@ -86,7 +89,6 @@ import {
 } from '../shared/classLogic';
 import { ShareMirror, type MirrorPainter } from './videoMirror';
 import { attentionEvents, countFocusAlerts, decideHandoff, endedSessionCopy, isEndedReason, settledShareNotice } from '../shared/session';
-import { oldestWaiting } from '../shared/waiting';
 import { desktop } from './bridge';
 import { cropTrack, type CropHandle } from './cropTrack';
 
@@ -111,9 +113,9 @@ export type ClassView = {
   captureMode: CapturePlan['mode'];
   captureLabel: string;
   captureDetail: string;
-  waitingRoomOn: boolean;
   layout: SlotCount;
-  waiting: RoomSnapshot['waiting'];
+  /** Student-video page (server lib/videoPages). */
+  videoPage: { page: number; pages: number; total: number } | null;
   roster: AdmittedPerson[];
   messages: ChatMessage[];
   chatTo: string;
@@ -129,7 +131,6 @@ export type ClassView = {
   /** Student allowed to draw now, and the drawing on the share. */
   drawHolder: RoomSnapshot['drawHolder'];
   drawStrokes: number;
-  drawRequests: number;
   devices: DeviceInfo[];
   micId: string;
   camId: string;
@@ -191,6 +192,10 @@ export class ClassController {
   private room: Room | null = null;
   private code = '';
   private gen = 0;
+  /** Slide snapshots for Audio-only students while sharing (shareSnapshots.ts). */
+  private readonly snapshots = new ShareSnapshots((m, s, b) => this.roomApi(m, s, b));
+  /** Raw camera under the lip-sync delayed track (stopped with it). */
+  private camSource: MediaStreamTrack | null = null;
   private snap: RoomSnapshot | null = null;
   /** draw-allow pushes seen since the last /state (identity → on). */
   private drawAllowPushes = new Map<string, boolean>();
@@ -296,10 +301,6 @@ export class ClassController {
   private inkRect = { x: 0, y: 0, w: 1, h: 1 };
   private shareEpoch = 0;
   private chain: Promise<void> = Promise.resolve();
-  private mosaic: string[] = [];
-  private lastTick = 0;
-  private rotationTick = 0;
-  private rotationTimer = 0;
   private cameraTimer = 0;
   private readonly mirror = new ShareMirror(
     () => this.videosPainter(),
@@ -312,10 +313,7 @@ export class ClassController {
   private videoTimer = 0;
   private drawStrokes: Stroke[] = [];
   private drawLoadSeq = 0;
-  private prevDrawRequests = new Set<string>();
   private speakingId: string | null = null;
-  private sticky = new Set<string>();
-  private pinTimes = new Map<string, number>();
   private dockHost: HTMLElement | null = null;
   private videosWin: Window | null = null;
   private videosGrid: HTMLElement | null = null;
@@ -426,9 +424,8 @@ export class ClassController {
       captureMode: this.opts.plan.mode,
       captureLabel: this.opts.plan.label,
       captureDetail: this.opts.plan.detail,
-      waitingRoomOn: this.snap ? this.snap.waitingRoomOn : true,
       layout: this.opts.layout,
-      waiting: this.snap?.waiting ?? [],
+      videoPage: this.snap?.videoPage ? { page: this.snap.videoPage.page, pages: this.snap.videoPage.pages, total: this.snap.videoPage.total } : null,
       roster: students,
       messages: this.messages,
       chatTo: this.chatTo,
@@ -440,7 +437,6 @@ export class ClassController {
       videoModeAuto: this.videoMode.auto,
       drawHolder: this.snap?.drawHolder ?? null,
       drawStrokes: this.drawStrokes.length,
-      drawRequests: this.snap?.drawRequestCount ?? 0,
       devices: this.devices,
       micId: this.opts.micId,
       camId: this.opts.camId,
@@ -562,12 +558,8 @@ export class ClassController {
     if (this.micOn) await this.enqueue(() => this.syncMic());
     if (this.camOn) void this.enqueue(async () => { await this.syncCam(); this.emit(); });
     await this.refreshDevices();
-    await this.roomApi('PATCH', '/settings', { maxVisibleVideos: sampleCapForLayout(this.opts.layout) });
-    this.rotationTimer = window.setInterval(() => {
-      this.rotationTick += 1;
-      this.ensureStudentCameras();
-      this.emit();
-    }, 8000);
+    this.sentCap = 0;
+    this.syncSampleCap();
     this.cameraTimer = window.setInterval(() => this.ensureStudentCameras(), 3000);
     this.ensureStudentCameras();
     void this.loops(gen);
@@ -713,22 +705,13 @@ export class ClassController {
       case 'draw-revoke':
         void this.drawAction(typeof action.id === 'string' ? { action: 'revoke', participantId: action.id } : { action: 'revoke' });
         return;
-      case 'draw-clear':
-        void this.drawAction({ action: 'clear' });
-        return;
       case 'layout':
         if (action.slots === 2 || action.slots === 4 || action.slots === 6) {
           this.opts.layout = action.slots;
           void desktop().saveLayout(action.slots);
-          void this.roomApi('PATCH', '/settings', { maxVisibleVideos: sampleCapForLayout(action.slots) });
+          this.syncSampleCap();
           this.emit();
         }
-        return;
-      case 'waiting-room':
-        void this.roomApi('PATCH', '/settings', { waitingRoomOn: action.on === true }).then(() => {
-          this.notice = action.on ? 'Waiting room on: you admit each student.' : 'Waiting room off: students enter directly (muted).';
-          void this.pollState();
-        });
         return;
       case 'mute-all':
         void this.roomApi('POST', '/mute', { all: true, muted: action.muted === true }).then((res) => {
@@ -738,7 +721,11 @@ export class ClassController {
         return;
       case 'mute-one':
         if (typeof action.id === 'string') {
-          void this.roomApi('POST', '/mute', { participantId: action.id, muted: action.muted === true }).then(() => this.pollState());
+          void this.roomApi('POST', '/mute', { participantId: action.id, muted: action.muted === true }).then((res) => {
+            // 409: a student may only be allowed to unmute with their camera on (web, Nov 25).
+            if (res && res.status >= 400) this.notice = errorText(res.data, 'Could not change the microphone.');
+            void this.pollState();
+          });
         }
         return;
       case 'pin':
@@ -751,11 +738,11 @@ export class ClassController {
       case 'lower-hand':
         if (typeof action.id === 'string') void this.roomApi('POST', '/hand', { participantId: action.id, raised: false }).then(() => this.pollState());
         return;
-      case 'admit':
-        if (typeof action.id === 'string') void this.admit({ participantIds: [action.id] });
+      case 'remove':
+        if (typeof action.id === 'string') void this.removeStudent(action.id);
         return;
-      case 'admit-all':
-        void this.admit({ all: true });
+      case 'video-page':
+        if (action.delta === 1 || action.delta === -1) void this.turnVideoPage(action.delta);
         return;
       case 'spotlight':
         if (action.id === null || typeof action.id === 'string') void this.setSpotlight(action.id);
@@ -921,6 +908,7 @@ export class ClassController {
       this.sharing = true;
       this.shareStopped = false;
       this.lastShare = input;
+      this.startSnapshots();
       this.videoMode = { ...VIDEO_MODE_OFF };
       void desktop().annotationOpen(this.shareDisplayId || input.source.displayId);
       this.shareKind = input.kind;
@@ -1033,6 +1021,7 @@ export class ClassController {
     this.sharing = true;
     this.shareStopped = false;
     this.lastShare = input;
+    this.startSnapshots();
     if (backup) this.notice = 'Sharing with the backup capture (Windows.Graphics.Capture did not start). Classroom windows may show as black boxes to students.';
     else if (this.notice.startsWith('Windows.Graphics.Capture did not start')) this.notice = '';
     if (this.lowPower) void this.applyVideoMode(false);
@@ -1271,6 +1260,7 @@ export class ClassController {
     void this.syncDuck();
     this.syncPanelReport();
     this.chatTo = resolveChatRecipient(this.chatTo === 'all' ? 'all' : this.chatTo, this.studentIds());
+    this.syncSampleCap();
     this.lastCells = this.computeCells();
     this.ensureStudentCameras();
     this.host.onView(this.view());
@@ -1339,8 +1329,6 @@ export class ClassController {
   private async stopRoom(): Promise<void> {
     if (this.whiteboard) this.closeWhiteboard(false);
     this.gen += 1;
-    if (this.rotationTimer) window.clearInterval(this.rotationTimer);
-    this.rotationTimer = 0;
     if (this.cameraTimer) window.clearInterval(this.cameraTimer);
     this.cameraTimer = 0;
     this.mirror.stop();
@@ -1361,6 +1349,7 @@ export class ClassController {
     const room = this.room;
     this.room = null;
     this.sharing = false;
+    this.snapshots.stop();
     this.annotateOn = false;
     this.pushHud();
     if (room) {
@@ -1437,27 +1426,19 @@ export class ClassController {
 
   private onSpeakers(speakers: Participant[]): void {
     const students = this.studentIdentities();
-    const visible = new Set(this.snap?.visibleIdentities ?? []);
     let top: string | null = null;
-    for (const s of speakers) {
-      if (s.isLocal || isHidden(s.identity) || !students.has(s.identity)) continue;
-      if (this.micMuted(s)) {
-        this.sticky.delete(s.identity);
-        continue;
-      }
-      this.sticky.add(s.identity);
-      if (!top) top = s.identity;
-      if (!visible.has(s.identity)) this.postSpeakPin(s.identity, true);
+    for (const sp of speakers) {
+      if (sp.isLocal || isHidden(sp.identity) || !students.has(sp.identity) || this.micMuted(sp)) continue;
+      top = sp.identity;
+      break;
     }
+    if (top === this.speakingId) return;
     this.speakingId = top;
     this.emit();
   }
 
   private onMuted(source: Track.Source, participant: Participant): void {
     if (source !== Track.Source.Microphone) return;
-    if (!this.studentIdentities().has(participant.identity)) return;
-    this.sticky.delete(participant.identity);
-    this.postSpeakPin(participant.identity, false);
     if (this.speakingId === participant.identity) this.speakingId = null;
     this.emit();
   }
@@ -1468,13 +1449,12 @@ export class ClassController {
     return !pub || pub.isMuted;
   }
 
-  private postSpeakPin(identity: string, pinned: boolean): void {
-    if (pinned) {
-      const last = this.pinTimes.get(identity) ?? 0;
-      if (Date.now() - last < 2000) return;
-    }
-    this.pinTimes.set(identity, Date.now());
-    void this.roomApi('POST', '/sample/pin', { identity, pinned });
+  /** LiveKit identities with their microphone on now (roster: allowed vs live). */
+  private micLiveIdentities(): string[] {
+    if (!this.room) return [];
+    const out: string[] = [];
+    for (const p of this.room.remoteParticipants.values()) if (!isHidden(p.identity) && !this.micMuted(p)) out.push(p.identity);
+    return out.sort();
   }
 
   private studentIdentities(): Set<string> {
@@ -1513,7 +1493,6 @@ export class ClassController {
     if (!this.room) return;
     const students = this.studentIdentities();
     const stage = new Set<string>();
-    for (const id of this.mosaic) stage.add(id);
     for (const cell of this.lastCells) {
       if (cell.key !== '__self__' && !cell.key.startsWith('blank-')) stage.add(cell.key);
     }
@@ -1556,7 +1535,7 @@ export class ClassController {
 
   private computeCells(): { key: string; label: string }[] {
     const pool = this.publishingPool();
-    const cap = studentCapForLayout(this.opts.layout);
+    const cap = studentCapForLayout(this.slots);
     const pins = orderedPins(
       (this.snap?.admitted ?? [])
         .filter((p) => p.role === 'STUDENT' && p.pinned)
@@ -1564,19 +1543,13 @@ export class ClassController {
       pool,
       cap
     );
-    const sticky = [...this.sticky].filter((id) => pool.includes(id));
-    const picked = selectStudentTiles({
-      pool,
-      teacherPins: pins,
-      speakingId: this.speakingId,
-      sticky,
-      prevMosaic: this.mosaic,
-      rotationTick: this.rotationTick,
-      lastTick: this.lastTick,
-      studentSlots: cap,
-    });
-    this.mosaic = picked.mosaic;
-    this.lastTick = picked.lastTick;
+    // Tile order = the server's page order (teacher pins, then this page in
+    // roster order; web lib/videoPages). Nothing rotates on the client: a tile
+    // changes only when the teacher turns the page or a student on this page
+    // joins, leaves or turns their camera on / off.
+    const serverOrder = (this.snap?.videoPage?.order ?? []).filter((id) => pool.includes(id) && !pins.includes(id));
+    const rest = pool.filter((id) => !pins.includes(id) && !serverOrder.includes(id)).sort((a, b) => this.nameOf(a).localeCompare(this.nameOf(b), undefined, { numeric: true }));
+    const picked = { tiles: [...pins, ...serverOrder, ...rest].slice(0, cap) };
     const live = new Set(pool);
     // Students who left (no longer in the LiveKit room) never take a "camera off" tile.
     const inRoom = new Set(this.room ? [...this.room.remoteParticipants.keys()] : []);
@@ -1584,7 +1557,7 @@ export class ClassController {
     const visible = (this.snap?.visibleIdentities ?? []).filter((id) => admitted.has(id) && !live.has(id));
     const others = [...admitted].filter((id) => !live.has(id) && !visible.includes(id));
     const students = fillStudentSlots(picked.tiles, [...visible, ...others], cap);
-    return visibleCells(students, this.opts.layout).map((key) => ({
+    return visibleCells(students, this.slots).map((key) => ({
       key,
       label: key === '__self__' ? 'You' : live.has(key) ? this.nameOf(key) : `${this.nameOf(key)} · camera off`,
     }));
@@ -1596,6 +1569,27 @@ export class ClassController {
       this.room?.remoteParticipants.get(identity)?.name ||
       'Student'
     );
+  }
+
+  /**
+   * Tiles on screen, the teacher's own included: the class home fills with up
+   * to 6 (web Nov 27); a share or the whiteboard uses the floating window's
+   * 2 / 4 / 6.
+   */
+  private get slots(): SlotCount {
+    return this.floatingVideos ? this.opts.layout : 6;
+  }
+
+  private sentCap = 0;
+  /** The server samples only as many student cameras as are on screen (web studentCapForSlots). */
+  private syncSampleCap(): void {
+    if (!this.room || !this.code) return;
+    const cap = Math.min(6, Math.max(1, this.slots - 1));
+    if (cap === this.sentCap) return;
+    this.sentCap = cap;
+    void this.roomApi('PATCH', '/settings', { maxVisibleVideos: cap }).then((res) => {
+      if (!res || res.status >= 400) this.sentCap = 0;
+    });
   }
 
   /** Students' videos float in their own window while the stage is a share or the whiteboard. */
@@ -1666,6 +1660,7 @@ export class ClassController {
         },
         send: (a) => this.handle(a),
         togglePanel: (k) => desktop().togglePanel(k),
+        assets: createWbAssets(this.code),
       }
     );
     this.whiteboard = wb;
@@ -1704,7 +1699,8 @@ export class ClassController {
 
   private tileModel(cells: { key: string; label: string }[]): VideoModel {
     return {
-      slots: this.opts.layout,
+      slots: this.slots,
+      page: this.snap?.videoPage ? { page: this.snap.videoPage.page, pages: this.snap.videoPage.pages, total: this.snap.videoPage.total } : null,
       cells: cells.map((cell) => this.cellMeta(cell)),
     };
   }
@@ -1751,7 +1747,7 @@ export class ClassController {
 
   /** Same 2/4/6 arrangement and 16:9 tiles as the floating Student videos window, centred. */
   private sizeDock(host: HTMLElement): void {
-    const t = dockTileSize({ w: host.clientWidth, h: host.clientHeight }, this.opts.layout);
+    const t = dockTileSize({ w: host.clientWidth, h: host.clientHeight }, this.slots);
     host.style.gridTemplateColumns = `repeat(${t.cols}, ${t.tileW}px)`;
     host.style.gridTemplateRows = `repeat(${t.rows}, ${t.tileH}px)`;
     host.style.justifyContent = 'center';
@@ -1759,7 +1755,7 @@ export class ClassController {
     if (!this.dockObserver || (this.dockObserver as unknown as { host?: HTMLElement }).host !== host) {
       this.dockObserver?.disconnect();
       const obs = new ResizeObserver(() => {
-        const n = dockTileSize({ w: host.clientWidth, h: host.clientHeight }, this.opts.layout);
+        const n = dockTileSize({ w: host.clientWidth, h: host.clientHeight }, this.slots);
         host.style.gridTemplateColumns = `repeat(${n.cols}, ${n.tileW}px)`;
         host.style.gridTemplateRows = `repeat(${n.rows}, ${n.tileH}px)`;
       });
@@ -1783,7 +1779,7 @@ export class ClassController {
       }
     }
     const doc = host.ownerDocument;
-    const spec = videoGrid(this.opts.layout, where);
+    const spec = videoGrid(this.slots, where);
     if (where === 'dock') {
       this.sizeDock(host);
     } else {
@@ -1928,6 +1924,10 @@ export class ClassController {
       audioPreset: AudioPresets.speech,
       dtx: true,
       red: true,
+      // Lip sync (web Nov 29): camera and mic share one stream name, so the
+      // students' browsers play them as one synchronised pair (needs the
+      // server's LiveKit `room.sync_streams: true`).
+      stream: AV_STREAM,
     });
     this.micTrack = track;
     this.emit();
@@ -1956,7 +1956,11 @@ export class ClassController {
       media?.stop();
       return;
     }
-    const track = new LocalVideoTrack(media, undefined, true);
+    // Lip sync: the voice chain (noise removal) delays the mic a little; delay
+    // the camera by the same amount so students see and hear the same moment.
+    const delayed = delayedVideoTrack(media, voiceDelayMs);
+    this.camSource = delayed ? media : null;
+    const track = new LocalVideoTrack(delayed ?? media, undefined, true);
     const layers = cam.layers.map((l) => new VideoPreset(l.width, l.height, l.maxBitrate, l.maxFramerate));
     try {
       await this.room.localParticipant.publishTrack(track, {
@@ -1964,10 +1968,13 @@ export class ClassController {
         simulcast: cam.simulcast,
         videoEncoding: { maxBitrate: cam.encoding.maxBitrate, maxFramerate: cam.encoding.maxFramerate },
         videoSimulcastLayers: layers.length ? layers : undefined,
+        stream: AV_STREAM,
       });
     } catch (err) {
       console.warn('camera', err);
       track.stop();
+      this.camSource?.stop();
+      this.camSource = null;
       this.camOn = false;
       this.notice = 'Could not start the camera.';
       this.emit();
@@ -1987,6 +1994,9 @@ export class ClassController {
     const track = this.camTrack;
     this.camTrack = null;
     if (track) await this.stopPublished(track);
+    // The camera itself, under the lip-sync delay.
+    this.camSource?.stop();
+    this.camSource = null;
     this.attach('__self__', null);
   }
 
@@ -2049,10 +2059,15 @@ export class ClassController {
     }
   }
 
+  private startSnapshots(): void {
+    this.snapshots.start(() => (this.lastShare ? cropFractions(this.lastShare.region, this.lastShare.display) : null));
+  }
+
   private async stopShare(): Promise<void> {
     if (!this.sharing && !this.screenTrack && !this.shareRaw) return;
     this.shareEpoch += 1;
     this.sharing = false;
+    this.snapshots.stop();
     this.showStudentVideos = false;
     this.shareKind = null;
     this.annotateOn = false;
@@ -2331,7 +2346,6 @@ export class ClassController {
     this.snap = snap;
     if (snap.classSessionId) this.classSessionId = snap.classSessionId;
     this.drawAllowPushes.clear();
-    this.noteDrawRequests(snap);
     if (!this.clearedStaleStage && snap.stageMode === 'screen' && !this.sharing) {
       this.clearedStaleStage = true;
       void this.roomApi('POST', '/stage', { mode: 'idle' });
@@ -2352,20 +2366,9 @@ export class ClassController {
     this.emit();
   }
 
-  /** Like the web: "X asks to draw on your screen. Allow in the roster." */
-  private noteDrawRequests(snap: RoomSnapshot): void {
-    const now = new Set(snap.admitted.filter((p) => p.drawRequested).map((p) => p.id));
-    for (const p of snap.admitted) {
-      if (!p.drawRequested || this.prevDrawRequests.has(p.id)) continue;
-      this.notice = `${p.displayName} asks to draw on your screen. Allow in People.`;
-      desktop().notify('Asks to draw', `${p.displayName} asks to draw on your screen`);
-    }
-    if (!now.size && this.notice.includes(' asks to draw on your screen.')) this.notice = '';
-    this.prevDrawRequests = now;
-  }
-
   private noteAttention(): void {
-    const waiting = this.snap?.waiting ?? [];
+    // No waiting room (Nov 28): students enter directly.
+    const waiting: RoomSnapshot['waiting'] = [];
     const students = (this.snap?.admitted ?? []).filter((p) => p.role === 'STUDENT');
     if (!this.attentionReady) {
       this.prevWaiting = waiting;
@@ -2387,18 +2390,25 @@ export class ClassController {
     this.prevStudents = students;
     this.prevMessages = this.messages;
     for (const event of events) {
-      if (event.type === 'waiting') desktop().notify('Student waiting', `${event.name} is in the waiting room`);
-      else if (event.type === 'hand') desktop().notify('Hand raised', `${event.name} raised a hand`);
+      if (event.type === 'hand') desktop().notify('Hand raised', `${event.name} raised a hand`);
       else if (event.type === 'focus') desktop().notify(event.label, event.name);
-      else desktop().notify(`Message from ${event.name}`, event.text);
+      else if (event.type === 'message') desktop().notify(`Message from ${event.name}`, event.text);
     }
   }
 
-  private async admit(body: { participantIds: string[] } | { all: true }): Promise<void> {
-    const res = await this.roomApi('POST', '/admit', body);
-    const full = res ? admitFailureNotice(res.status, res.data) : null;
-    if (full) {
-      this.notice = full;
+  /** Remove a student from the class (two clicks in the roster). They can join again from the school app. */
+  private async removeStudent(participantId: string): Promise<void> {
+    const res = await this.roomApi('POST', '/leave', { participantId });
+    this.notice = res && res.status < 400 ? 'Student removed from the class. They can join again from the school app.' : errorText(res?.data, 'Could not remove the student. Please retry.');
+    this.emit();
+    await this.pollState();
+  }
+
+  /** Next / previous page of student videos (server lib/videoPages). */
+  private async turnVideoPage(delta: 1 | -1): Promise<void> {
+    const res = await this.roomApi('POST', '/video-page', { delta });
+    if (!res || res.status >= 400) {
+      this.notice = 'Could not change the page of student videos. Please retry.';
       this.emit();
     }
     await this.pollState();
@@ -2456,7 +2466,6 @@ export class ClassController {
   /** What the floating panels and the class window's roster / chat render. */
   panelSnapshot(): PanelSnapshot {
     const students = (this.snap?.admitted ?? []).filter((p) => p.role === 'STUDENT');
-    const oldest = oldestWaiting(this.snap?.waiting ?? []);
     return {
       hud: {
         inClass: !this.ended && !this.handoff,
@@ -2470,27 +2479,22 @@ export class ClassController {
         annotateOn: this.annotateOn,
         videosOn: !!this.videosWin && !this.videosWin.closed,
         whiteboardOn: !!this.whiteboard,
-        waitingRoomOn: this.snap ? this.snap.waitingRoomOn : true,
         layout: this.opts.layout,
         classLabel: this.snap?.classLabel || this.code,
-        waitingCount: this.snap?.waiting.length ?? 0,
         hands: students.filter((s) => s.handRaised).length,
         focusAlerts: countFocusAlerts(students),
         unread: unreadCount(this.messages, this.lastRead, this.snap?.meId ?? null),
-        oldestWaitingId: oldest?.id ?? null,
-        oldestWaitingName: oldest?.displayName ?? null,
+        videoPage: this.snap?.videoPage ? { page: this.snap.videoPage.page, pages: this.snap.videoPage.pages, total: this.snap.videoPage.total } : null,
         videoMode: this.videoMode.on,
         videoModeAuto: this.videoMode.auto,
         lowPower: this.lowPower,
         shareAudio: this.viaSidecar ? this.sidecarAudio : !!this.screenAudio,
         shareAudioAuto: this.audioChoice === 'auto',
-        drawRequests: this.snap?.drawRequestCount ?? 0,
         drawHolderName: drawHolderNames(this.snap),
-        drawStrokes: this.drawStrokes.length,
         notice: this.notice,
       },
       admitted: this.snap?.admitted ?? [],
-      waiting: this.snap?.waiting ?? [],
+      micLive: this.micLiveIdentities(),
       messages: this.messages.slice(-100),
       chatTo: this.chatTo,
       meId: this.snap?.meId ?? null,

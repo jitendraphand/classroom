@@ -38,6 +38,7 @@ import {
   net,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
   protocol,
   safeStorage,
   screen,
@@ -48,6 +49,7 @@ import {
 } from 'electron';
 import { ClassroomApi, errorMessage, type StoredConfig } from './api';
 import { trayIcons, windowIcon } from './icon';
+import { attentionText, badgeBitmap, otherDisplay } from '../shared/desktopExtras';
 import { isTeacherAction, type PanelSnapshot, type TeacherAction } from '../shared/actions';
 import { DEFAULT_HOTKEYS, DEFAULT_SERVER, isAppPageUrl, migrateHotkeys, openCookie, sealCookie, type CookieCodec } from '../shared/apiModel';
 import {
@@ -160,6 +162,8 @@ let plan: CapturePlan = capturePlan(null);
 let mainWindow: Win | null = null;
 let toolbar: Win | null = null;
 let tray: Tray | null = null;
+/** Electron display id of the monitor being shared (slide snapshots); null when not sharing. */
+let snapshotDisplayId: string | null = null;
 let lastSnap: PanelSnapshot | null = null;
 let pendingSource: { id: string; displayId: string; name: string; kind: string } | null = null;
 let classActive = false;
@@ -1489,13 +1493,65 @@ function registerHotkeys(): void {
 function trayTooltip(): string {
   const hud = lastSnap?.hud;
   if (!hud?.inClass) return 'Classroom Teacher';
-  return `Classroom Teacher — ${hud.classLabel || 'In class'} — ${hud.waitingCount} waiting, ${hud.hands} hands, ${hud.unread} new`;
+  return `Classroom Teacher — ${hud.classLabel || 'In class'} — ${hud.hands} hands, ${hud.unread} new`;
+}
+
+/** The class window was moved to another monitor for a share (restored after). */
+let movedForShare: { bounds: Electron.Rectangle; maximized: boolean } | null = null;
+
+/** Back from a share: the class window returns to where it was before. */
+function returnFromShare(): void {
+  if (!movedForShare || !mainWindow || mainWindow.isDestroyed()) return;
+  const was = movedForShare;
+  movedForShare = null;
+  mainWindow.setBounds(was.bounds);
+  if (was.maximized) mainWindow.maximize();
+}
+
+/** Screen and PC stay awake while a class is open (Nov 29). */
+let awakeId: number | null = null;
+function keepAwake(on: boolean): void {
+  if (on && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  if (!on && awakeId !== null) {
+    if (powerSaveBlocker.isStarted(awakeId)) powerSaveBlocker.stop(awakeId);
+    awakeId = null;
+  }
+}
+
+/**
+ * Taskbar alerts (Nov 29): the taskbar button flashes and shows a red dot
+ * while the class window is not in front and something needs the teacher
+ * (raised hands, messages, fullscreen alerts). Cleared when it gets focus.
+ */
+let badgeImage: Electron.NativeImage | null = null;
+function flashTaskbar(): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isFocused()) return;
+  mainWindow.flashFrame(true);
+  updateTaskbarBadge();
+}
+
+function updateTaskbarBadge(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const hud = lastSnap?.hud;
+  const text = hud?.inClass ? attentionText(hud) : '';
+  if (!text || mainWindow.isFocused()) {
+    mainWindow.setOverlayIcon(null, '');
+    return;
+  }
+  badgeImage ??= nativeImage.createFromBitmap(Buffer.from(badgeBitmap(16)), { width: 16, height: 16 });
+  mainWindow.setOverlayIcon(badgeImage, text);
+}
+
+function clearTaskbarBadge(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.flashFrame(false);
+  mainWindow.setOverlayIcon(null, '');
 }
 
 function refreshTray(): void {
   if (!tray) return;
   const hud = lastSnap?.hud;
-  const attention = !!hud && (hud.waitingCount > 0 || hud.hands > 0 || hud.unread > 0 || hud.focusAlerts > 0);
+  const attention = !!hud && (hud.hands > 0 || hud.unread > 0 || hud.focusAlerts > 0);
   const icons = trayIcons(iconDir());
   tray.setImage(attention ? icons.alert : icons.normal);
   tray.setToolTip(trayTooltip().slice(0, 120));
@@ -2093,6 +2149,11 @@ function installIpc(): void {
     if (typeof method !== 'string' || typeof apiPath !== 'string') return { status: 400, data: { error: 'Bad request' } };
     return api.call(method, apiPath, body === undefined ? undefined : body);
   });
+  ipc.handle('api-bytes', async (_e, method: unknown, apiPath: unknown, body: unknown, contentType: unknown) => {
+    if ((method !== 'GET' && method !== 'POST') || typeof apiPath !== 'string') return { status: 400, data: { error: 'Bad request' } };
+    const bytes = body instanceof Uint8Array ? body : undefined;
+    return api.bytes(method, apiPath, bytes, typeof contentType === 'string' ? contentType : undefined);
+  });
 
   // Opens only the download link the server advertised (https, checked in shared/update.ts).
   ipc.handle('open-download', async () => {
@@ -2257,6 +2318,7 @@ function installIpc(): void {
     if (result.monitor && result.monitor.w > 0 && result.monitor.h > 0) testMonitor = result.monitor;
     const fallbackDisplay = typeof body.displayId === 'string' ? body.displayId : '';
     const displayId = displayIdForCapturedMonitor(result.monitor, fallbackDisplay);
+    snapshotDisplayId = displayId;
     const capturedDisplay = screen.getAllDisplays().find((d) => String(d.id) === displayId);
     if (capturedDisplay && capturedDisplay.scaleFactor > 0) inkScale = capturedDisplay.scaleFactor;
     const line = `[capture] publishing Windows.Graphics.Capture native ${result.width}x${result.height} source=${result.source} display=${displayId} cursor=${result.cursor} borderOff=${result.borderOff} controlProtected=${protectedOk} mask=false`;
@@ -2278,7 +2340,39 @@ function installIpc(): void {
     };
   });
 
+  /**
+   * Slide snapshot for students in "Audio only" (web lib/slideSnapshot): a
+   * still of the shared monitor as JPEG, at most 1280 px. Windows leaves the
+   * capture-excluded classroom windows out of it, as from the live share;
+   * the annotation overlay is in it. `crop` (fractions) is a region share.
+   */
+  ipc.handle('share-snapshot', async (_e, crop: unknown) => {
+    if (!snapshotDisplayId) return null;
+    try {
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1920, height: 1080 } });
+      const src = sources.find((x) => x.display_id === snapshotDisplayId) ?? (sources.length === 1 ? sources[0] : undefined);
+      if (!src || src.thumbnail.isEmpty()) return null;
+      let img = src.thumbnail;
+      const c = crop && typeof crop === 'object' ? (crop as { x?: unknown; y?: unknown; w?: unknown; h?: unknown }) : null;
+      if (c && [c.x, c.y, c.w, c.h].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+        const size = img.getSize();
+        const x = Math.round((c.x as number) * size.width);
+        const y = Math.round((c.y as number) * size.height);
+        const w = Math.max(16, Math.round((c.w as number) * size.width));
+        const h = Math.max(16, Math.round((c.h as number) * size.height));
+        img = img.crop({ x, y, width: Math.min(w, size.width - x), height: Math.min(h, size.height - y) });
+      }
+      const size = img.getSize();
+      const k = Math.min(1, 1280 / Math.max(size.width, size.height));
+      if (k < 1) img = img.resize({ width: Math.round(size.width * k), height: Math.round(size.height * k), quality: 'good' });
+      return new Uint8Array(img.toJPEG(62));
+    } catch {
+      return null;
+    }
+  });
+
   ipc.handle('stop-wgc', async () => {
+    snapshotDisplayId = null;
     supervisor.disarm();
     captureTarget = null;
     inkLayer = null;
@@ -2529,9 +2623,11 @@ function installIpc(): void {
     lastSnap = next;
     for (const win of chrome.values()) sendHud(win);
     refreshTray();
+    updateTaskbarBadge();
     if (next.hud?.sharing && !wasSharing) showToolbar();
     if (wasSharing && next.hud && !next.hud.sharing) {
       hideShareChrome();
+      returnFromShare();
       restoreMain();
     }
   });
@@ -2557,11 +2653,36 @@ function installIpc(): void {
 
   ipc.on('minimize-main', () => {
     showToolbar();
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      // Two monitors (Nov 29): share one, keep the class window (roster,
+      // chat) open on the other instead of minimising it. It is excluded
+      // from capture either way.
+      const other = otherDisplay(screen.getAllDisplays(), snapshotDisplayId);
+      if (other) {
+        movedForShare = { bounds: mainWindow.getBounds(), maximized: mainWindow.isMaximized() };
+        if (mainWindow.isMaximized()) mainWindow.unmaximize();
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.setBounds(other.workArea);
+        mainWindow.showInactive();
+      } else {
+        mainWindow.minimize();
+      }
+    }
     publishBounds();
   });
 
-  ipc.on('restore-main', () => restoreMain());
+  ipc.on('restore-main', () => {
+    returnFromShare();
+    restoreMain();
+  });
+
+  ipc.handle('login-item', (_e, set: unknown) => {
+    // Start with Windows (Nov 29): opens minimised to the tray at sign-in.
+    // The portable exe registers its own path (not the temp unpack folder).
+    const exe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    if (typeof set === 'boolean') app.setLoginItemSettings({ openAtLogin: set, path: exe, args: ['--hidden'] });
+    return { on: app.getLoginItemSettings({ path: exe, args: ['--hidden'] }).openAtLogin, supported: process.platform === 'win32' };
+  });
 
   ipc.on('notify', (_event, title: unknown, body: unknown) => {
     if (typeof title !== 'string' || typeof body !== 'string') return;
@@ -2576,10 +2697,13 @@ function installIpc(): void {
     }
     alerted = true;
     refreshTray();
+    flashTaskbar();
   });
 
   ipc.on('class-active', (_event, on: unknown) => {
     classActive = on === true;
+    keepAwake(classActive);
+    if (!classActive) clearTaskbarBadge();
     registerHotkeys();
     rebuildTrayMenu();
     refreshTray();
@@ -2641,11 +2765,16 @@ function createMainWindow(): void {
   mainWindow.once('ready-to-show', () => {
     if (!mainWindow) return;
     protectExcludedWindow(mainWindow, 'main');
-    mainWindow.show();
+    // Started with Windows: wait in the taskbar / tray instead of popping up.
+    if (process.argv.includes('--hidden')) {
+      mainWindow.showInactive();
+      mainWindow.minimize();
+    } else mainWindow.show();
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+  mainWindow.on('focus', () => clearTaskbarBadge());
   for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) mainWindow.on(ev as 'show', reportPanels);
   mainWindow.webContents.on('did-finish-load', reportPanels);
   void mainWindow.loadURL('app://classroom/engine.html');

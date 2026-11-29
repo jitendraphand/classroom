@@ -1,12 +1,10 @@
 import { installErrorReporter } from './errorReporter';
 installErrorReporter('engine');
 import type { BootInfo, DisplayInfo, SourceInfo, TeacherAction } from '../shared/actions';
+import { adhocCampuses, adhocDivisions, adhocGrades, adhocProblem } from '../shared/web/adhocForm';
 import {
-  adhocBody,
-  campusesOf,
   classStartLabel,
   classStatus,
-  gradeOptionLabel,
   parseSchedule,
   passwordProblem,
   type ClassChoice,
@@ -17,6 +15,7 @@ import { endedSessionCopy, isEndedReason } from '../shared/session';
 import { classSummaryFacts, type ClassSummaryRow } from '../shared/web/classFinish';
 import { formatDate, formatTime } from '../shared/web/timeFormat';
 import { updateText, type UpdateNotice } from '../shared/update';
+import { dueReminders } from '../shared/desktopExtras';
 import { isFocusAlert } from '../shared/session';
 import type { SlotCount } from '../shared/classLogic';
 import { createElement } from 'react';
@@ -292,7 +291,20 @@ async function showHome(): Promise<void> {
     if (boot) boot.me = null;
     showLogin('');
   });
-  actions.append(pw, out);
+  // Start with Windows (Nov 29): the app waits minimised, ready for class reminders.
+  const startup = el('label', 'check startup-check');
+  const startupBox = el('input');
+  startupBox.type = 'checkbox';
+  startupBox.id = 'start-with-windows';
+  startup.append(startupBox, document.createTextNode(' Start with Windows'));
+  startup.title = 'Open Classroom Teacher (minimised) when you sign in to Windows, with a reminder before each class';
+  startup.hidden = true;
+  void api.loginItem?.().then((st) => {
+    startup.hidden = !st.supported;
+    startupBox.checked = st.on;
+  });
+  startupBox.addEventListener('change', () => void api.loginItem?.(startupBox.checked).then((st) => (startupBox.checked = st.on)));
+  actions.append(startup, pw, out);
   paintUpdate(boot?.update ?? null);
   const homeErr = document.getElementById('home-err')!;
   const res = await api.api('GET', '/api/teacher/schedule');
@@ -306,6 +318,7 @@ async function showHome(): Promise<void> {
   }
   const schedule = parseSchedule(res.data);
   schoolTz = schedule.timezone || undefined;
+  noteReminders(schedule.classes);
   const tz = document.getElementById('home-tz');
   if (tz) {
     const zone = schedule.timezone ? `Times are school time (${schedule.timezone}). ` : '';
@@ -327,7 +340,7 @@ async function showHome(): Promise<void> {
   const later = schedule.classes.filter((c) => c.date !== schedule.today && c.mine);
   const todayCard = card(
     'Today',
-    `${fmtDate(schedule.today)}${schedule.earlyMinutes != null ? ` · the waiting room opens ${schedule.earlyMinutes} min before each class` : ''}`
+    `${fmtDate(schedule.today)}${schedule.earlyMinutes != null ? ` · students can join ${schedule.earlyMinutes} min before each class` : ''}`
   );
   if (!today.length) todayCard.body.append(el('p', 'hint', 'No timetabled classes today. You can start an ad-hoc class below.'));
   else {
@@ -421,19 +434,24 @@ function adHocForm(grades: GradeChoice[], gradesConfigured: boolean, err: HTMLEl
     box.body.append(el('p', 'hint', 'No grades are assigned to you yet. Ask the school administrator.'));
     return box.root;
   }
-  const state = { campus: '', grade: '', divisions: [] as string[], all: false, extra: '' };
+  // Same order as the website (Nov 25): grade first, then any combination of
+  // the campuses assigned for it, then the divisions offered in every chosen
+  // campus. No camera-count choice at start (Nov 29): the video window's
+  // 2 / 4 / 6 button sets it in class.
+  const state = { grade: '', campuses: [] as string[], divisions: [] as string[], all: false, extra: '' };
   const form = el('form', 'adhoc-form');
   const grid = el('div', 'adhoc-grid');
-  const campus = el('select');
-  campus.id = 'adhoc-campus';
-  campus.setAttribute('aria-label', 'Campus');
   const grade = el('select');
   grade.id = 'adhoc-grade';
   const subject = el('input');
   subject.id = 'adhoc-subject';
   subject.maxLength = 80;
   subject.placeholder = 'e.g. Revision';
-  grid.append(field('Campus', 'adhoc-campus', campus), field('Grade', 'adhoc-grade', grade), field('Subject / title', 'adhoc-subject', subject));
+  grid.append(field('Grade', 'adhoc-grade', grade), field('Subject / title', 'adhoc-subject', subject));
+  const campusFs = el('fieldset', 'adhoc-divs');
+  campusFs.append(el('legend', '', 'Campuses'));
+  const campusRow = el('div', 'div-checks');
+  campusFs.append(campusRow);
   const fs = el('fieldset', 'adhoc-divs');
   fs.append(el('legend', '', 'Divisions'));
   const divRow = el('div', 'div-checks');
@@ -442,30 +460,8 @@ function adHocForm(grades: GradeChoice[], gradesConfigured: boolean, err: HTMLEl
   extra.setAttribute('aria-label', 'Divisions');
   extra.addEventListener('input', () => (state.extra = extra.value));
   fs.append(divRow, extra);
-  const max = el('input');
-  max.id = 'adhoc-max';
-  max.type = 'number';
-  max.min = '1';
-  max.max = '6';
-  max.value = String(Math.min(6, Math.max(1, boot ? boot.layout - 1 : 3)));
-  const maxField = field('Student cameras on your screen', 'adhoc-max', max);
-  maxField.classList.add('narrow');
-  maxField.append(el('p', 'hint', 'How many students you see at once (1–6). The others take turns in these places.'));
-  const go = el('button', 'btn primary', 'Start ad-hoc class');
+  const go = el('button', 'btn primary', 'Start extra class');
   go.type = 'submit';
-  const campuses = campusesOf(grades);
-  for (const c of campuses) {
-    const opt = el('option', '', c || '—');
-    opt.value = c;
-    campus.append(opt);
-  }
-  const choice = () => grades.find((g) => g.campus === state.campus && g.grade === state.grade);
-  // Tick the first division by default (Start used to do nothing visible with every box unticked).
-  const defaultDivisions = () => {
-    const first = choice()?.divisions?.[0]?.name;
-    return first ? [first] : [];
-  };
-  // Validation / start errors right next to the Start button, not only at the page top.
   const formErr = el('p', 'err form-error');
   formErr.setAttribute('role', 'alert');
   formErr.hidden = true;
@@ -473,92 +469,102 @@ function adHocForm(grades: GradeChoice[], gradesConfigured: boolean, err: HTMLEl
     formErr.textContent = msg;
     formErr.hidden = !msg;
   };
+  for (const g of adhocGrades(grades)) {
+    const opt = el('option', '', g.label);
+    opt.value = g.grade;
+    grade.append(opt);
+  }
+  const check = (label: string, checked: boolean, disabled: boolean, onChange: (on: boolean) => void) => {
+    const lab = el('label', 'check');
+    const input = el('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.disabled = disabled;
+    input.addEventListener('change', () => {
+      showErr('');
+      onChange(input.checked);
+    });
+    lab.append(input, document.createTextNode(label));
+    return lab;
+  };
   const paintDivs = () => {
-    const g = choice();
+    const choice = adhocDivisions(grades, state.grade, state.campuses);
+    // Drop divisions no longer offered in every chosen campus; tick the first by default.
+    state.divisions = state.divisions.filter((d) => choice.divisions.some((x) => x.name === d));
+    if (!choice.whole) state.all = false;
+    if (!state.divisions.length && !state.all && !state.extra && choice.divisions[0]) state.divisions = [choice.divisions[0].name];
     divRow.replaceChildren();
-    for (const d of g?.divisions ?? []) {
-      const lab = el('label', 'check');
-      const box = el('input');
-      box.type = 'checkbox';
-      box.disabled = state.all;
-      box.checked = state.divisions.includes(d.name);
-      box.addEventListener('change', () => {
-        showErr('');
-        state.divisions = box.checked ? [...state.divisions, d.name] : state.divisions.filter((x) => x !== d.name);
-      });
-      lab.append(box, document.createTextNode(`${state.grade}-${d.label}`));
-      divRow.append(lab);
+    for (const d of choice.divisions) {
+      divRow.append(
+        check(`${state.grade}-${d.label}`, state.divisions.includes(d.name), state.all, (on) => {
+          state.divisions = on ? [...state.divisions, d.name] : state.divisions.filter((x) => x !== d.name);
+        })
+      );
     }
-    if (g?.whole) {
-      const lab = el('label', 'check');
-      const box = el('input');
-      box.type = 'checkbox';
-      box.checked = state.all;
-      box.addEventListener('change', () => {
-        state.all = box.checked;
-        paintDivs();
-      });
-      lab.append(box, document.createTextNode(`All divisions of grade ${state.grade}`));
-      divRow.append(lab);
+    if (choice.whole) {
+      divRow.append(
+        check(`All divisions of grade ${state.grade}`, state.all, false, (on) => {
+          state.all = on;
+          paintDivs();
+        })
+      );
     }
-    extra.hidden = !(g?.whole && !gradesConfigured && !state.all);
+    if (!state.campuses.length) divRow.append(el('span', 'hint', 'Choose a campus first.'));
+    extra.hidden = !(choice.whole && !gradesConfigured && !state.all);
   };
-  const fillGrades = () => {
-    grade.replaceChildren();
-    const list = grades.filter((g) => g.campus === state.campus);
-    for (const g of list) {
-      const opt = el('option', '', gradeOptionLabel(g));
-      opt.value = g.grade;
-      grade.append(opt);
+  const paintCampuses = () => {
+    const list = adhocCampuses(grades, state.grade);
+    state.campuses = state.campuses.filter((c) => list.some((x) => x.campus === c));
+    // One campus for this grade: pick it. Several: the teacher ticks them.
+    if (!state.campuses.length && list.length === 1) state.campuses = [list[0]!.campus];
+    campusRow.replaceChildren();
+    for (const c of list) {
+      campusRow.append(
+        check(c.label || c.campus || '—', state.campuses.includes(c.campus), false, (on) => {
+          state.campuses = on ? [...state.campuses, c.campus] : state.campuses.filter((x) => x !== c.campus);
+          paintDivs();
+        })
+      );
     }
-    state.grade = list[0]?.grade ?? '';
-    grade.value = state.grade;
-    state.divisions = defaultDivisions();
+    campusFs.hidden = list.length < 2;
+    paintDivs();
+  };
+  const pickGrade = (g: string) => {
+    state.grade = g;
+    state.campuses = [];
+    state.divisions = [];
     state.all = false;
     state.extra = '';
     extra.value = '';
-    paintDivs();
+    paintCampuses();
   };
-  state.campus = campuses[0] ?? '';
-  campus.value = state.campus;
-  campus.addEventListener('change', () => {
-    state.campus = campus.value;
-    fillGrades();
-  });
-  grade.addEventListener('change', () => {
-    state.grade = grade.value;
-    state.divisions = defaultDivisions();
-    state.all = false;
-    state.extra = '';
-    extra.value = '';
-    paintDivs();
-  });
-  fillGrades();
+  grade.addEventListener('change', () => pickGrade(grade.value));
+  pickGrade(grade.value);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     err.textContent = '';
-    const g = choice();
-    const built = adhocBody({
-      ...state,
-      subject: subject.value,
-      freeTextExtra: !!g?.whole && !gradesConfigured,
-    });
-    if ('error' in built) {
-      showErr(built.error);
-      return;
-    }
-    showErr('');
-    const maxVisible = Math.min(6, Math.max(1, Math.round(Number(max.value)) || 3));
+    const extraDivs = (!extra.hidden ? state.extra : '')
+      .split(/[,\s]+/)
+      .map((d) => d.trim())
+      .filter(Boolean);
+    const divisions = [...state.divisions.filter((d) => d !== '*'), ...extraDivs];
+    const problem = adhocProblem({ campuses: state.campuses, grade: state.grade, all: state.all, divisions });
+    showErr(problem ?? '');
+    if (problem) return;
+    const subj = subject.value.trim();
     go.disabled = true;
     go.textContent = 'Starting…';
-    void startClass({ ...built.body, maxVisibleVideos: maxVisible }, err).finally(() => {
+    void startClass(
+      { kind: 'adhoc', campus: state.campuses[0], campuses: state.campuses, grade: state.grade, divisions, allDivisions: state.all, ...(subj ? { subject: subj } : {}) },
+      err
+    ).finally(() => {
       if (!go.isConnected) return;
       if (err.textContent) showErr(err.textContent);
       go.disabled = false;
-      go.textContent = 'Start ad-hoc class';
+      go.textContent = 'Start extra class';
     });
   });
-  form.append(grid, fs, maxField, formErr, go);
+  form.append(grid, campusFs, fs, formErr, go);
   box.body.append(form);
   return box.root;
 }
@@ -574,7 +580,7 @@ function field(label: string, id: string, control: HTMLElement): HTMLElement {
 }
 
 async function startScheduled(key: string, err: HTMLElement): Promise<void> {
-  await startClass({ kind: 'scheduled', key, maxVisibleVideos: boot ? Math.min(6, Math.max(1, boot.layout - 1)) : 3 }, err);
+  await startClass({ kind: 'scheduled', key }, err);
 }
 
 async function startClass(body: Record<string, unknown>, err: HTMLElement): Promise<void> {
@@ -725,14 +731,20 @@ function renderClass(view: ClassView): void {
   setLabel('btn-board', view.whiteboardOn ? 'Stop whiteboard sharing' : 'Share a whiteboard (students see it live)');
   document.getElementById('btn-share')?.toggleAttribute('hidden', view.sharing);
   document.getElementById('btn-stop')?.toggleAttribute('hidden', !view.sharing);
-  document.getElementById('btn-end')?.toggleAttribute('hidden', view.sharing);
-  for (const n of [2, 4, 6] as const) setPressed(`layout-${n}`, view.layout === n);
   const focusN = view.roster.filter((p) => isFocusAlert(p.focus)).length;
-  const rosterN = hands + view.waiting.length + focusN;
+  const rosterN = hands + focusN;
+  paintHands(view);
+  const pg = view.videoPage;
+  const title = document.getElementById('film-title');
+  if (title) title.textContent = pg && pg.total > 0 ? `${pg.total} student camera${pg.total === 1 ? '' : 's'} on` : 'Class videos';
+  const pager = document.getElementById('film-pager');
+  if (pager) pager.hidden = !pg || pg.pages < 2;
+  const pageLabel = document.getElementById('video-page');
+  if (pageLabel && pg) pageLabel.textContent = `${pg.page + 1}/${pg.pages}`;
   setBadge('badge-chat', view.unread);
   setBadge('badge-chat-tab', view.unread);
   setBadge('badge-roster', rosterN);
-  setBadge('badge-roster-tab', view.waiting.length);
+  setBadge('badge-roster-tab', hands);
   document.getElementById('btn-open-chat')?.classList.toggle('on', activePane === 'pane-chat');
   document.getElementById('btn-open-roster')?.classList.toggle('on', activePane === 'pane-roster');
   paintPanes();
@@ -740,7 +752,28 @@ function renderClass(view: ClassView): void {
   const dock = document.getElementById('dock-grid');
   if (dock) {
     dock.hidden = view.sharing;
-    applyDockSize(dock, view.layout);
+    // The class home fills with up to 6 tiles (you + 5), like the website.
+    applyDockSize(dock, 6);
+  }
+}
+
+/** Raised hands strip (website raised-hands toast): first hand, Let … speak, Lower, Roster. */
+function paintHands(view: ClassView): void {
+  const box = document.getElementById('hands-toast');
+  if (!box) return;
+  const hands = view.roster
+    .filter((p) => p.role === 'STUDENT' && p.handRaised)
+    .sort((a, b) => (a.handRaisedAt ?? 0) - (b.handRaisedAt ?? 0));
+  const first = hands[0];
+  box.hidden = !first || view.sharing;
+  if (!first) return;
+  box.dataset.first = first.id;
+  const text = document.getElementById('hands-text');
+  if (text) text.textContent = hands.length > 1 ? `${first.displayName} and ${hands.length - 1} more raised a hand` : `${first.displayName} raised a hand`;
+  const speak = document.getElementById('hands-speak');
+  if (speak) {
+    speak.textContent = `Let ${first.displayName} speak`;
+    speak.title = `Unmute ${first.displayName} and lower the hand`;
   }
 }
 
@@ -758,11 +791,19 @@ function buildClass(): void {
       </header>
       <div class="class-body">
         <div class="film" id="film">
+          <div class="film-head">
+            <span id="film-title">Class videos</span>
+            <span class="pager" id="film-pager" role="group" hidden>
+              <button type="button" id="video-prev" aria-label="Previous page of student videos" title="Previous students">‹</button>
+              <span id="video-page" aria-live="polite"></span>
+              <button type="button" id="video-next" aria-label="Next page of student videos" title="Next students">›</button>
+            </span>
+          </div>
           <div id="dock-grid"></div>
         </div>
         <aside class="side">
           <div class="tabs" role="tablist">
-            <button type="button" id="tab-roster" class="on" role="tab">${ICONS.people}<span>People</span> <span class="tab-count" id="badge-roster-tab" hidden></span></button>
+            <button type="button" id="tab-roster" class="on" role="tab">${ICONS.people}<span>Roster</span> <span class="tab-count" id="badge-roster-tab" hidden></span></button>
             <button type="button" id="tab-chat" role="tab">${ICONS.chat}<span>Messages</span> <span class="tab-count" id="badge-chat-tab" hidden></span></button>
           </div>
           <div class="pane" id="pane-roster"></div>
@@ -778,21 +819,21 @@ function buildClass(): void {
           ${sym('btn-stop', 'stop', 'Stop sharing screen', 'danger', 'Stop share')}
           ${sym('btn-board', 'board', 'Share a whiteboard (students see it live)', '', 'Whiteboard')}
           ${symCount('btn-open-chat', 'chat', 'Open chat', 'badge-chat', 'Chat')}
-          ${symCount('btn-open-roster', 'people', 'Open roster', 'badge-roster', 'People')}
+          ${symCount('btn-open-roster', 'people', 'Open roster', 'badge-roster', 'Roster')}
           <span class="bar-div"></span>
-          <span class="tool">
-            <div class="seg" role="group" aria-label="Videos on screen">
-              <button class="sym texty" id="layout-2" type="button" title="Show 2 videos, including you" aria-label="Show 2 videos, including you">2</button>
-              <button class="sym texty" id="layout-4" type="button" title="Show 4 videos, including you" aria-label="Show 4 videos, including you">4</button>
-              <button class="sym texty" id="layout-6" type="button" title="Show 6 videos, including you" aria-label="Show 6 videos, including you">6</button>
-            </div>
-            <span class="tool-cap" aria-hidden="true">Videos</span>
-          </span>
           <button class="btn sm warn" id="btn-mute" type="button">Mute all</button>
           <span class="bar-div"></span>
-          ${sym('btn-leave', 'leave', 'Leave class (it keeps running for the students)', '', 'Leave')}
-          <span class="bar-div wide"></span>
-          <button class="btn sm danger" id="btn-end" type="button">End class</button>
+          ${sym('btn-leave', 'leave', 'Leave or end the class', 'danger', 'Leave')}
+        </div>
+        <div class="leave-menu" id="leave-menu" role="menu" hidden>
+          <button class="btn" type="button" role="menuitem" id="leave-end-leave" title="The class keeps running for the students">Leave class</button>
+          <button class="btn danger" type="button" role="menuitem" id="leave-end-end">End class for everyone</button>
+        </div>
+        <div class="hands-toast" id="hands-toast" role="status" aria-live="polite" hidden>
+          ${ICONS.hand}<span id="hands-text"></span>
+          <button class="btn sm" type="button" id="hands-speak"></button>
+          <button class="btn ghost sm" type="button" id="hands-lower">Lower</button>
+          <button class="btn ghost sm" type="button" id="hands-roster">Roster</button>
         </div>
         <p class="err" id="notice"></p>
         <button type="button" class="btn primary share-stopped" id="btn-restart-share" hidden>Share stopped — click to restart</button>
@@ -806,15 +847,47 @@ function buildClass(): void {
   document.getElementById('btn-mic')?.addEventListener('click', act('toggle-mic'));
   document.getElementById('btn-cam')?.addEventListener('click', act('toggle-cam'));
   document.getElementById('btn-devices')?.addEventListener('click', () => desktop().togglePanel('devices'));
-  document.getElementById('btn-leave')?.addEventListener('click', act('leave'));
-  document.getElementById('btn-end')?.addEventListener('click', act('end'));
+  // One Leave button opens Leave class / End class for everyone (website LeaveEndMenu).
+  const menu = document.getElementById('leave-menu') as HTMLElement | null;
+  const closeMenu = () => menu?.setAttribute('hidden', '');
+  document.getElementById('btn-leave')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!menu) return;
+    if (!menu.hidden) return closeMenu();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    menu.hidden = false;
+    menu.style.left = `${Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth))}px`;
+    menu.style.top = `${Math.max(8, r.top - menu.offsetHeight - 8)}px`;
+  });
+  document.addEventListener('click', (e) => {
+    if (menu && !menu.hidden && !menu.contains(e.target as Node)) closeMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu();
+  });
+  document.getElementById('leave-end-leave')?.addEventListener('click', () => {
+    closeMenu();
+    controller?.handle({ type: 'leave' });
+  });
+  document.getElementById('leave-end-end')?.addEventListener('click', () => {
+    closeMenu();
+    controller?.handle({ type: 'end' });
+  });
   document.getElementById('btn-mute')?.addEventListener('click', () => controller?.handle({ type: 'mute-all', muted: true }));
-  for (const n of [2, 4, 6] as const) {
-    document.getElementById(`layout-${n}`)?.addEventListener('click', () => {
-      if (boot) boot.layout = n;
-      controller?.handle({ type: 'layout', slots: n });
-    });
-  }
+  document.getElementById('video-prev')?.addEventListener('click', () => controller?.handle({ type: 'video-page', delta: -1 }));
+  document.getElementById('video-next')?.addEventListener('click', () => controller?.handle({ type: 'video-page', delta: 1 }));
+  // Raised hands: give the first student the floor (unmute + lower), or lower the hand.
+  document.getElementById('hands-speak')?.addEventListener('click', () => {
+    const id = document.getElementById('hands-toast')?.dataset.first;
+    if (!id) return;
+    controller?.handle({ type: 'mute-one', id, muted: false });
+    controller?.handle({ type: 'lower-hand', id });
+  });
+  document.getElementById('hands-lower')?.addEventListener('click', () => {
+    const id = document.getElementById('hands-toast')?.dataset.first;
+    if (id) controller?.handle({ type: 'lower-hand', id });
+  });
+  document.getElementById('hands-roster')?.addEventListener('click', () => showPane('pane-roster', 'tab-roster'));
   document.getElementById('btn-share')?.addEventListener('click', () => void openShare());
   document.getElementById('btn-restart-share')?.addEventListener('click', () => void controller?.restartShare());
   document.getElementById('btn-stop')?.addEventListener('click', act('stop-share'));
@@ -1000,5 +1073,27 @@ function thumb(source: SourceInfo): HTMLElement {
 function closeShare(): void {
   (document.getElementById('share-dialog') as HTMLDialogElement | null)?.close();
 }
+
+/*
+ * "Class starting soon" (Nov 29): while signed in and not in a class, the
+ * timetable is checked every minute and a Windows notification pops up
+ * REMINDER_MINUTES before each of my classes (once per class).
+ */
+const reminded = new Set<string>();
+function noteReminders(classes: ClassChoice[]): void {
+  for (const c of dueReminders(classes, Date.now(), reminded)) {
+    reminded.add(c.key);
+    api.notify('Class starting soon', `${c.startLabel} ${c.subject}${c.audience ? ` · ${c.audience}` : ''}`);
+  }
+}
+window.setInterval(() => {
+  if (controller || boot?.me?.role !== 'teacher') return;
+  void api
+    .api('GET', '/api/teacher/schedule')
+    .then((res) => {
+      if (res.status === 200) noteReminders(parseSchedule(res.data).classes);
+    })
+    .catch(() => undefined);
+}, 60_000);
 
 void bootApp();

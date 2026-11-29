@@ -1,6 +1,6 @@
 import { installErrorReporter } from './errorReporter';
 installErrorReporter('videos');
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { videoGrid } from '../shared/classLogic';
 import type { VideoModel } from '../shared/videoModel';
@@ -107,51 +107,45 @@ function Videos() {
     for (const cb of waiters) cb();
   });
   const grid = videoGrid(model.slots, 'share');
-  // Minimise to a small strip (the window stays where it is; restore brings the old size back).
-  const [min, setMin] = useState<{ w: number; h: number } | null>(null);
-  const toggleMin = () => {
-    if (min) {
-      window.resizeTo(min.w, min.h);
-      setMin(null);
-    } else {
-      setMin({ w: window.outerWidth, h: window.outerHeight });
-      window.resizeTo(190, 34);
-    }
-  };
+  // Same header as the website's video window (Nov 25-29): page arrows when
+  // there are more cameras than tiles, one 2 → 4 → 6 button, and Close (the
+  // toolbar's Student videos button brings it back). No minimise.
+  const page = model.page;
+  const next = model.slots === 6 ? 2 : ((model.slots + 2) as 4 | 6);
+  const head: CSSProperties = { height: 26, minWidth: 26, borderRadius: 6, border: '1px solid #ffffff33', background: '#1e293bcc', color: '#e2e8f0', cursor: 'pointer', fontWeight: 700 };
   return (
     <>
       <div className="grip" title="Drag">⋮⋮</div>
-      <button
-        type="button"
-        className="videos-min"
-        data-testid="videos-min"
-        onClick={toggleMin}
-        title={min ? 'Show student videos' : 'Minimise student videos'}
-        aria-label={min ? 'Show student videos' : 'Minimise student videos'}
-        style={{ position: 'fixed', top: 2, right: 4, zIndex: 10, height: 26, minWidth: 26, borderRadius: 6, border: '1px solid #ffffff33', background: '#1e293bcc', color: '#e2e8f0', cursor: 'pointer', fontWeight: 700 }}
-      >
-        {min ? `▢ Videos (${model.cells.filter((c) => !c.key.startsWith('blank-')).length})` : '—'}
-      </button>
-      {!min ? (
-        <div className="videos-layout" role="group" aria-label="Layout" style={{ position: 'fixed', top: 2, right: 36, zIndex: 10, display: 'flex', gap: 2 }}>
-          {([2, 4, 6] as const).map((n) => (
-            <button
-              key={n}
-              type="button"
-              data-testid={`videos-layout-${n}`}
-              aria-pressed={model.slots === n}
-              title={`Show ${n}`}
-              onClick={() => desktop().sendAction({ type: 'layout', slots: n })}
-              style={{ height: 26, minWidth: 26, borderRadius: 6, border: '1px solid #ffffff33', background: model.slots === n ? '#2563eb' : '#1e293bcc', color: '#e2e8f0', cursor: 'pointer', fontWeight: 700 }}
-            >
-              {n}
+      <div role="toolbar" aria-label="Student videos" style={{ position: 'fixed', top: 2, right: 4, zIndex: 10, display: 'flex', gap: 2, alignItems: 'center' }}>
+        {page && page.pages > 1 ? (
+          <span role="group" aria-label={`Student videos, page ${page.page + 1} of ${page.pages}`} data-testid="videos-pager" style={{ display: 'inline-flex', gap: 2, alignItems: 'center' }}>
+            <button type="button" style={head} data-testid="videos-prev" aria-label="Previous page of student videos" title="Previous students" onClick={() => desktop().sendAction({ type: 'video-page', delta: -1 })}>
+              ‹
             </button>
-          ))}
-        </div>
-      ) : null}
+            <span style={{ minWidth: 40, textAlign: 'center', fontSize: 11, fontWeight: 600, color: '#e2e8f0' }} title={`Page ${page.page + 1} of ${page.pages} · ${page.total} camera${page.total === 1 ? '' : 's'} on`} aria-live="polite">
+              {page.page + 1}/{page.pages}
+            </span>
+            <button type="button" style={head} data-testid="videos-next" aria-label="Next page of student videos" title="Next students" onClick={() => desktop().sendAction({ type: 'video-page', delta: 1 })}>
+              ›
+            </button>
+          </span>
+        ) : null}
+        <button
+          type="button"
+          style={{ ...head, background: '#2563eb' }}
+          data-testid="videos-slots"
+          aria-label={`Showing ${model.slots} videos. Show ${next}`}
+          title={`${model.slots} videos (you + ${model.slots - 1} student${model.slots - 1 === 1 ? '' : 's'}). Click for ${next}.`}
+          onClick={() => desktop().sendAction({ type: 'layout', slots: next })}
+        >
+          {model.slots}
+        </button>
+        <button type="button" style={head} data-testid="videos-close" aria-label="Close student videos" title="Close (Student videos on the toolbar opens it again)" onClick={() => desktop().sendAction({ type: 'toggle-videos' })}>
+          ✕
+        </button>
+      </div>
       <div
         id="grid"
-        hidden={!!min}
         style={{
           gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))`,
           gridTemplateRows: `repeat(${grid.rows}, minmax(0, 1fr))`,
