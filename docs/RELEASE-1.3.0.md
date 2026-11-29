@@ -8,9 +8,10 @@ code-signing certificate), like earlier builds: Windows SmartScreen asks once ("
 | `ClassroomTeacher-setup.exe` (installer) | 102,032,784 bytes | `bdd8efe168c550470e41e3379d990136df710779efc31610cdf3b3f75e287d79` |
 | `ClassroomTeacher-portable.exe` | 101,823,756 bytes | `436e6428308ff08d6f4d7acbc656e8f4fdbcef864a15e7612bbc31f2273d70a1` |
 
+Download: [Google Drive, 1.3.0 folder](https://drive.google.com/drive/folders/1VqJAN6dtaiN1i3Z0zfZlshRJDEORCIdr).
+
 Check a download in PowerShell: `Get-FileHash .\ClassroomTeacher-setup.exe -Algorithm SHA256`.
-After publishing, set the school server's `WINDOWS_APP_LATEST=1.3.0` and `WINDOWS_APP_URL` so 1.2.0
-shows "update available".
+Set the school server's `WINDOWS_APP_URL` to that folder and `WINDOWS_APP_LATEST=1.3.0`.
 
 ## Same as the website now (server changes since Nov 25)
 
