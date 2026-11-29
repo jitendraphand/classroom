@@ -26,7 +26,7 @@ export const MEETING_BAR_PX = 54;
 
 export const OMITTED_SHARE_CONTROLS = ['eco', 'sound'] as const;
 
-/** Windows share toolbar, left to right. `video` is the web video-mode toggle. */
+/** Share toolbar, left to right (Nov 29: no hands button; raised hands lead the roster). `video` is the web video-mode toggle. */
 export const SHARE_TOOLBAR_ORDER = [
   'grip',
   'live',
@@ -35,7 +35,6 @@ export const SHARE_TOOLBAR_ORDER = [
   'videos',
   'video',
   'chat',
-  'hands',
   'people',
   'stop',
 ] as const;
@@ -70,8 +69,11 @@ export function badgeText(n: number): string {
   return n > 9 ? '9+' : String(Math.floor(n));
 }
 
-/** Whiteboard meeting bar, top to bottom. Stop and End sit after the spacer. */
-export const MEETING_BAR_ORDER = ['mic', 'cam', 'chat', 'people', 'perm', 'muteall', 'videos', 'stop', 'end'] as const;
+/**
+ * Whiteboard meeting bar, top to bottom. Stop sits after the spacer. Nov 29:
+ * no annotate, Mute all or Leave/End (roster and class home have them).
+ */
+export const MEETING_BAR_ORDER = ['mic', 'cam', 'chat', 'people', 'videos', 'stop'] as const;
 
 export type MeetingBarId = (typeof MEETING_BAR_ORDER)[number];
 
@@ -120,8 +122,8 @@ export function sharePositionNoticeOpen(seen: string | null): boolean {
  * Picture-in-Picture resizes only during a click, so a timer could not shrink
  * the window again).
  */
-export type ShareMiniId = 'live' | 'mic' | 'hands' | 'chat' | 'more' | 'stop';
+export type ShareMiniId = 'live' | 'mic' | 'chat' | 'people' | 'more' | 'stop';
 
 export function shareToolbarMiniIds(): ShareMiniId[] {
-  return ['live', 'mic', 'hands', 'chat', 'more', 'stop'];
+  return ['live', 'mic', 'chat', 'people', 'more', 'stop'];
 }

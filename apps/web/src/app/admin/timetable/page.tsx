@@ -6,6 +6,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { assignedChoices } from '@/lib/assignedAudience';
+import type { Assignment } from '@/lib/grades';
 import { CampusSelect, CampusesPicker, DivisionSelect, DivisionsPicker, GradeSelect, defaultCampus, useGradeOptions } from '@/components/admin/GradePickers';
 import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
@@ -14,7 +16,7 @@ import { academicYearChoices } from '@/lib/academicYear';
 import { formatDate } from '@/lib/timeFormat';
 import { slotClashes } from '@/lib/timetableClashes';
 
-type Teacher = { id: string; name: string; disabled: boolean };
+type Teacher = { id: string; name: string; disabled: boolean; assignments?: Assignment[] };
 type Slot = {
   id: string;
   teacherId: string;
@@ -170,7 +172,7 @@ function TimetableEditor() {
       setError('Pick at least one day.');
       return;
     }
-    const campuses = slotForm.campuses.length ? slotForm.campuses : [defaultCampus(gradeOptions)].filter(Boolean);
+    const campuses = slotForm.campuses.length ? slotForm.campuses : [slotDefaultCampus].filter(Boolean);
     if (!campuses.length) {
       setError('Pick at least one campus.');
       return;
@@ -287,6 +289,11 @@ function TimetableEditor() {
   }
 
   const teachers = all?.teachers ?? view?.teachers ?? [];
+  // Weekly slots: only the chosen teacher's assigned campus / grade / divisions
+  // (one-off extra classes below keep every option).
+  const slotTeacher = teachers.find((t) => t.id === slotForm.teacherId);
+  const slotChoices = assignedChoices(slotTeacher?.assignments ?? [], slotForm.campuses, slotForm.grade);
+  const slotDefaultCampus = slotChoices.campuses.length === 1 ? slotChoices.campuses[0]! : '';
   const slotsForDate = (all?.slots ?? []).filter(
     (s) =>
       ov.date &&
@@ -421,7 +428,20 @@ function TimetableEditor() {
         <form onSubmit={(e) => void saveSlot(e)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block">
             <span className="label">Teacher</span>
-            <select className="input" required value={slotForm.teacherId} onChange={(e) => setSlotForm({ ...slotForm, teacherId: e.target.value })}>
+            <select
+              className="input"
+              required
+              value={slotForm.teacherId}
+              onChange={(e) => {
+                const id = e.target.value;
+                const t = teachers.find((x) => x.id === id);
+                // A new teacher: keep only the audience they are assigned.
+                const keep = assignedChoices(t?.assignments ?? [], slotForm.campuses, slotForm.grade);
+                const campuses = slotForm.campuses.filter((c) => keep.campuses.includes(c));
+                const grade = keep.grades.includes(slotForm.grade) && campuses.length === slotForm.campuses.length ? slotForm.grade : '';
+                setSlotForm({ ...slotForm, teacherId: id, campuses, grade, divisions: grade ? slotForm.divisions : '' });
+              }}
+            >
               <option value="">Choose…</option>
               {teachers.filter((t) => !t.disabled || t.id === slotForm.teacherId).map((t) => (
                 <option key={t.id} value={t.id}>
@@ -432,11 +452,20 @@ function TimetableEditor() {
           </label>
           <div className="block sm:col-span-2 lg:col-span-1">
             <span className="label">Campuses</span>
-            <CampusesPicker
-              value={slotForm.campuses.length ? slotForm.campuses : [defaultCampus(gradeOptions)].filter(Boolean)}
-              onChange={(c) => setSlotForm({ ...slotForm, campuses: c })}
-              options={gradeOptions}
-            />
+            {!slotTeacher ? (
+              <p className="input text-slate-500">Choose a teacher first</p>
+            ) : !slotChoices.campuses.length ? (
+              <p className="input text-amber-300" data-testid="slot-no-assignments">
+                No classes assigned to {slotTeacher.name} (Teachers page). Use a one-off extra class instead.
+              </p>
+            ) : (
+              <CampusesPicker
+                value={slotForm.campuses.length ? slotForm.campuses : [slotDefaultCampus].filter(Boolean)}
+                onChange={(c) => setSlotForm({ ...slotForm, campuses: c })}
+                options={gradeOptions}
+                only={slotChoices.campuses}
+              />
+            )}
           </div>
           <label className="block">
             <span className="label">Grade</span>
@@ -445,11 +474,19 @@ function TimetableEditor() {
               value={slotForm.grade}
               onChange={(g) => setSlotForm({ ...slotForm, grade: g, divisions: g === slotForm.grade ? slotForm.divisions : '' })}
               options={gradeOptions}
+              only={slotChoices.grades}
             />
           </label>
           <div className="block sm:col-span-2 lg:col-span-1">
             <span className="label">Divisions</span>
-            <DivisionsPicker grade={slotForm.grade} value={slotForm.divisions} onChange={(d) => setSlotForm((f) => ({ ...f, divisions: d }))} options={gradeOptions} />
+            <DivisionsPicker
+              grade={slotForm.grade}
+              value={slotForm.divisions}
+              onChange={(d) => setSlotForm((f) => ({ ...f, divisions: d }))}
+              options={gradeOptions}
+              only={slotChoices.divisions}
+              allowAll={slotChoices.allowAll}
+            />
           </div>
           <label className="block">
             <span className="label">Subject</span>

@@ -46,7 +46,7 @@ flowchart LR
    (picked up within a couple of seconds).
 5. A **student the teacher unmutes** sends camera video while unmuted (the
    speaking pop-up), wherever they are in the pages.
-6. Teachers can **Mute all students** / **Unmute all**; students muted by the teacher cannot unmute themselves.
+6. Teachers can **Mute all** students from the roster (there is no unmute-all); students muted by the teacher cannot unmute themselves.
 7. **Chat** (sidebar): students message the teacher only; teachers broadcast to everyone or DM one student. History lives in Postgres for the life of the class (cleared from API when room is ENDED). Delivered as a server LiveKit data packet (+ SSE fallback and a slow safety poll). Students cannot publish LiveKit data at all: their messages, hands and drawing go through the API, which checks permissions and relays them.
 8. UI always shows **“In class · may be visible”** so students feel present even when not in the sample.
 9. **Audio** and **screen share** are not limited by the sample (teacher mute still applies).

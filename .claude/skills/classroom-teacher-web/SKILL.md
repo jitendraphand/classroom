@@ -40,7 +40,7 @@ and the test ids; the layout changes between phone, tablet and desktop.
 | Microphone | **Unmute microphone** / **Mute microphone** |
 | Noise removal | the caret on the mic, **Microphone options** (`[data-testid=mic-options]`): radio **Standard / Enhanced / Strong**, checkbox **Voice focus**; status line `[data-testid=mic-options-status]` |
 | Camera | **Turn camera on** / **Turn camera off** (starts off) |
-| Share screen | **Share screen** / **Stop sharing screen**; controls pop out in a small window (or the in-tab dock `[data-testid=share-inline-dock]`) |
+| Share screen | **Share screen** / **Stop sharing screen**; controls pop out in a small window (or the in-tab dock `[data-testid=share-inline-dock]`): mic, camera, **Show student videos** / **Close student videos window**, chat, **Open roster** (raised-hand count badge `hud-hands-count`; no separate hands button), Stop |
 | Whiteboard | **Share a whiteboard (students see it live)** / **Stop whiteboard sharing** |
 | People | **Open roster** (shows "(n raised hands)"); search **Search students**; long lists show **Show N more** (`[data-testid=roster-more]`) |
 | Entry | No waiting room: students enter on their own. **Remove** (roster) takes one out; they may join again |
@@ -54,9 +54,10 @@ and the test ids; the layout changes between phone, tablet and desktop.
 ## Whiteboard
 
 The board fills the screen (`[data-testid=wb-host]`); the meeting bar on the
-right (`[data-testid=meeting-bar]`) keeps mic, camera, chat, people,
-student annotation (`wbm-perm`: who is annotating, **Stop** per student), **Stop whiteboard**
-(`wbm-stop`) and **End class** (`wbm-end`).
+right (`[data-testid=meeting-bar]`) keeps mic, camera, chat, roster
+(`wbm-people`), student videos (`wbm-videos`) and **Stop whiteboard** (`wbm-stop`).
+Annotation (roster pen button), **Mute all** (top of the roster) and
+Leave / End (class home, after **Stop whiteboard**) are not on this bar.
 
 Left tool column (groups open a flyout):
 

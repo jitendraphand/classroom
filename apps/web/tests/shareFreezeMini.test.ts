@@ -18,7 +18,8 @@ const left = { left: 0, top: 0, width: 1920, height: 1080 };
 const right4k = { left: 1920, top: 0, width: 2560, height: 1600 };
 
 test('mini share toolbar: the smallest useful set', () => {
-  assert.deepEqual(shareToolbarMiniIds(), ['live', 'mic', 'hands', 'chat', 'more', 'stop']);
+  // Nov 29: Roster (raised hands listed first, count badge) replaces the hands button.
+  assert.deepEqual(shareToolbarMiniIds(), ['live', 'mic', 'chat', 'people', 'more', 'stop']);
   const hud = src('components/classroom/TeacherShareHud.tsx');
   assert.match(hud, /data-testid="hud-more"/);
   assert.match(hud, /const miniMode = mini && !inline/);

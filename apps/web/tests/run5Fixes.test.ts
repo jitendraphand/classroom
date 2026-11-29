@@ -105,11 +105,10 @@ test('whiteboard mode: meeting bar stops the board; roster chips can allow and d
   assert.match(room, /!wbOpen && \(/);
   const bar = src('components/classroom/MeetingBar.tsx');
   assert.match(bar, /aria-label="Stop whiteboard sharing"/);
-  // Leave and End class share one menu (LeaveEndMenu).
-  assert.match(bar, /<LeaveEndMenu onLeave=\{onLeave\} onEnd=\{onEndClass\}/);
-  // Annotation is turned on from the roster; the bar lists who annotates and can stop them.
-  assert.match(bar, /wbm-draw-stop/);
-  assert.doesNotMatch(bar, /wbm-draw-allow|wbm-draw-deny/);
+  // Nov 29: no Leave/End (the class home has it after Stop) and no annotate
+  // menu (the roster pen button allows and stops annotating).
+  assert.doesNotMatch(bar, /LeaveEndMenu|onEndClass|onLeave/);
+  assert.doesNotMatch(bar, /wbm-perm|wbm-draw-stop|wbm-draw-allow|wbm-draw-deny/);
   const hud = src('components/classroom/TeacherShareHud.tsx');
   assert.doesNotMatch(hud, /hud-draw-allow|hud-draw-deny|drawRequested/);
   const wbRoute = src('app/api/rooms/[code]/whiteboard/route.ts');

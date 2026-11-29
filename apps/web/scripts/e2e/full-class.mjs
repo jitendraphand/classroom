@@ -200,6 +200,19 @@ await step('media: teacher shares the screen; students receive it', async () => 
   return `screen published by ${share[0].replace(/_.*/, '')}; student playing videos ${n}`;
 });
 await shot(teacher, '05c-teacher-sharing');
+await step('share toolbar: no hands button; student videos button closes and reopens the video window', async () => {
+  const tb = teacher.locator('[data-testid=share-toolbar]').first();
+  const labels = await tb.locator('button').evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')));
+  if (labels.some((l) => /raised hands/i.test(l || ''))) throw new Error(`hands button still there: ${labels}`);
+  const vids = () => teacher.evaluate(() => [...document.querySelectorAll('video')].filter((v) => v.readyState >= 2 && v.getBoundingClientRect().width > 0).length);
+  const before = await vids();
+  await tb.getByRole('button', { name: /student videos/i }).click({ timeout: 5000 }); await teacher.waitForTimeout(1200);
+  const closed = await vids();
+  await tb.getByRole('button', { name: /student videos/i }).click({ timeout: 5000 }); await teacher.waitForTimeout(1500);
+  const reopened = await vids();
+  if (!(before > closed && reopened >= before)) throw new Error(`videos ${before} -> ${closed} -> ${reopened}`);
+  return `toolbar: ${labels.filter(Boolean).join(', ')}; videos ${before} -> ${closed} -> ${reopened}`;
+});
 await shot(students[0].p, '05d-student-sees-share');
 await step('media: stop screen share', async () => {
   const stop = teacher.getByRole('button', { name: /Stop sharing screen|Stop sharing/ }).first();
@@ -351,6 +364,12 @@ await shot(students[0].p, '12-student-wb');
 await step('whiteboard: teacher has no zoom controls', async () => {
   const n = await teacher.locator('[data-testid=wb-host]').getByRole('button', { name: /Zoom in|Zoom out|Fit page/ }).count();
   return n === 0 ? 'no zoom buttons' : (() => { throw new Error(`${n}`); })();
+});
+await step('whiteboard bar: no Leave/End, Mute all or annotate (roster and class home have them)', async () => {
+  const bar = teacher.locator('[data-testid=meeting-bar]');
+  const gone = await Promise.all(['wbm-end', 'wbm-mute-all', 'wbm-perm'].map((id) => bar.locator(`[data-testid=${id}]`).count()));
+  const kept = await Promise.all(['wbm-mic', 'wbm-chat', 'wbm-people', 'wbm-videos', 'wbm-stop'].map((id) => bar.locator(`[data-testid=${id}]`).count()));
+  return gone.every((n) => n === 0) && kept.every((n) => n === 1) ? 'mic, chat, roster, videos, stop only' : (() => { throw new Error(`gone ${gone} kept ${kept}`); })();
 });
 await step('annotate: teacher lets one student annotate from the roster; only that student gets the tools', async () => {
   const roster = teacher.locator('[data-testid=wbm-people]');

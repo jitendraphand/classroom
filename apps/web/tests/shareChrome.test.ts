@@ -34,7 +34,6 @@ test('share toolbar order matches the Windows pill and omits controls with no we
     'videos',
     'video',
     'chat',
-    'hands',
     'people',
     'stop',
   ]);
@@ -58,7 +57,7 @@ test('badges follow the Windows rules; no Admit anywhere (no waiting room)', () 
 
 test('meeting bar order and focus badge', () => {
   assert.deepEqual(meetingBarIds(), [...MEETING_BAR_ORDER]);
-  assert.deepEqual(MEETING_BAR_ORDER, ['mic', 'cam', 'chat', 'people', 'perm', 'muteall', 'videos', 'stop', 'end']);
+  assert.deepEqual(MEETING_BAR_ORDER, ['mic', 'cam', 'chat', 'people', 'videos', 'stop']);
   assert.equal(MEETING_BAR_PX, 54);
   assert.equal(peopleBadgeCount(2, 1), 3);
   assert.equal(peopleBadgeCount(-1, 4), 4);

@@ -131,7 +131,7 @@ test('roster hand badges number raises in order', () => {
   assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal), ['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '101st']);
 });
 
-test('teacher layout wiring: fill on the class home, 2/4/6 window + close while sharing, one Leave/End menu, Roster label', () => {
+test('teacher layout wiring: fill on the class home, 2/4/6 window + close while sharing, Leave/End on the class home only, Roster label', () => {
   const room = src('components/classroom/ClassroomRoom.tsx');
   assert.match(room, /const videoOverlay = isTeacher && \(shareLayout \|\| wbOpen\)/);
   assert.match(room, /fill=\{!videoOverlay\}/);
@@ -148,7 +148,7 @@ test('teacher layout wiring: fill on the class home, 2/4/6 window + close while 
   assert.match(controls, /<LeaveEndMenu/);
   assert.doesNotMatch(controls, />\s*End class\s*</);
   const bar = src('components/classroom/MeetingBar.tsx');
-  assert.match(bar, /<LeaveEndMenu onLeave=\{onLeave\} onEnd=\{onEndClass\}/);
+  assert.doesNotMatch(bar, /LeaveEndMenu/);
   assert.match(bar, /icon: ic\(<IconUsers size=\{18\} \/>\)/);
   assert.match(src('components/classroom/TeacherShareHud.tsx'), /aria-label=\{rosterShown \? 'Close roster' : 'Open roster'\}/);
   // Roster: hands first (sortRoster) with a numbered badge in both rosters.

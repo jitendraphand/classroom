@@ -54,7 +54,9 @@ test('mute route: no unmute-all, single unmute checks the camera (409)', () => {
   for (const f of ['components/classroom/Controls.tsx', 'components/classroom/ClassroomRoom.tsx', 'components/classroom/TeacherShareHud.tsx', 'components/classroom/MeetingBar.tsx']) {
     assert.doesNotMatch(src(f), /Allow all to unmute/, f);
   }
-  assert.match(src('components/classroom/MeetingBar.tsx'), /Mute all students/);
+  // Nov 29: Mute all is in the roster, not on the whiteboard bar.
+  assert.doesNotMatch(src('components/classroom/MeetingBar.tsx'), /Mute all students|onMuteAll/);
+  assert.match(src('components/classroom/ClassroomRoom.tsx'), /onClick=\{\(\) => muteAllStudents\(\)\}/);
 });
 
 test('several students can be unmuted at once (one click each)', () => {

@@ -47,7 +47,8 @@ import {
  * (`InlineShareDock`).
  *
  * Both are one horizontal pill: grip, Live, mic, camera, videos, then chat,
- * hands, roster, and Stop. Eco and computer-sound are not
+ * roster (raised hands are listed first there; Nov 29: no separate hands
+ * button), and Stop. Eco and computer-sound are not
  * on this bar (no teacher control for them in the browser).
  */
 
@@ -137,7 +138,7 @@ export type TeacherShareHudProps = {
   mini?: boolean;
 };
 
-type Panel = 'chat' | 'hands' | 'roster' | null;
+type Panel = 'chat' | 'roster' | null;
 
 /** First size of the controls window. The fit effect then matches the pill. */
 const OPEN_W = 760;
@@ -488,9 +489,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   const [rosterQuery, setRosterQuery] = useState('');
   // Large classes: a page of rows at a time, like the main roster (lib/rosterWindow).
   const [rosterLimit, setRosterLimit] = useState(ROSTER_PAGE);
-  const [handsLimit, setHandsLimit] = useState(ROSTER_PAGE);
   const studentsPage = useMemo(() => rosterWindow(filterPeople(students, rosterQuery), rosterLimit), [students, rosterQuery, rosterLimit]);
-  const handsPage = useMemo(() => rosterWindow(hands, handsLimit), [hands, handsLimit]);
   const shownStudents = studentsPage.shown;
 
   const togglePanel = (next: Exclude<Panel, null>) => {
@@ -726,20 +725,6 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             {chatUnread > 0 && !chatShown ? <span className="tsh-count">{badgeText(chatUnread)}</span> : null}
           </button>
         );
-      case 'hands':
-        return (
-          <button
-            type="button"
-            className="tsh-btn"
-            aria-pressed={panel === 'hands'}
-            onClick={() => (sideWindowsAllowed && !inline ? toggleSide('roster') : togglePanel('hands'))}
-            aria-label="Raised hands"
-            title="Raised hands (listed first in the roster)"
-          >
-            <IconHand size={14} />
-            {hands.length > 0 && panel !== 'hands' ? <span className="tsh-count">{badgeText(hands.length)}</span> : null}
-          </button>
-        );
       case 'people':
         return (
           <button
@@ -748,9 +733,11 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             aria-pressed={rosterShown}
             onClick={() => toggleSide('roster')}
             aria-label={rosterShown ? 'Close roster' : 'Open roster'}
-            title="Roster"
+            title={hands.length > 0 ? `Roster (${hands.length} raised ${hands.length === 1 ? 'hand' : 'hands'}, listed first)` : 'Roster'}
+            data-testid="hud-roster"
           >
             <IconUsers size={14} />
+            {hands.length > 0 && !rosterShown ? <span className="tsh-count" data-testid="hud-hands-count">{badgeText(hands.length)}</span> : null}
             {focusAlertCount > 0 ? (
               <span
                 className="tsh-count tsh-focus"
@@ -823,37 +810,6 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             </button>
           </div>
           <div className="tsh-chat">{chat}</div>
-        </div>
-      )}
-
-      {panel === 'hands' && (
-        <div className="tsh-panel">
-          <div className="tsh-panel-head">
-            <span className="tsh-panel-title">Raised hands</span>
-            <button type="button" className="tsh-btn" onClick={() => setPanel(null)} aria-label="Close hands">
-              Close
-            </button>
-          </div>
-          <div className="tsh-scroll">
-            {hands.length === 0 ? (
-              <p className="tsh-empty">No raised hands.</p>
-            ) : (
-              handsPage.shown.map((s) => (
-                <div className="tsh-person" key={s.id}>
-                  <Avatar name={s.displayName} size="sm" />
-                  <span className="tsh-person-name" title={s.displayName}>{s.displayName}</span>
-                  <button type="button" className="tsh-btn" onClick={() => onLowerHand(s.id)}>
-                    Lower
-                  </button>
-                </div>
-              ))
-            )}
-            {handsPage.hidden > 0 && (
-              <button type="button" className="tsh-btn tsh-more" onClick={() => setHandsLimit((n) => n + ROSTER_PAGE)}>
-                Show {handsPage.next} more ({handsPage.hidden} not shown)
-              </button>
-            )}
-          </div>
         </div>
       )}
 

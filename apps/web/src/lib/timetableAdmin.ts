@@ -1,7 +1,8 @@
 import { academicYearForDate, isAcademicYearLabel } from './academicYear';
 import { z } from 'zod';
 import { prisma } from './db';
-import { audienceCampuses, formatAudienceOf, MAX_AUDIENCE_INPUT_LENGTH, normalizeGrade, parseCampusList, parseDivisionList } from './grades';
+import { audienceCampuses, canTeachAudience, formatAudienceOf, MAX_AUDIENCE_INPUT_LENGTH, normalizeGrade, parseCampusList, parseDivisionList } from './grades';
+import { getTeacherAssignments } from './teachers';
 import { campusUnknownMessage } from './campusMaster';
 import {
   WEEKDAYS,
@@ -102,7 +103,7 @@ function sameAudience(a: AudienceRow, b: AudienceRow) {
 async function validateSlot(
   input: SlotInput,
   force: boolean,
-  existing?: AudienceRow
+  existing?: AudienceRow & { teacherId?: string }
 ) {
   const problem = slotProblem(input);
   if (problem) throw new TimetableError(problem);
@@ -116,6 +117,19 @@ async function validateSlot(
   }
   const teacher = await prisma.teacher.findUnique({ where: { id: input.teacherId } });
   if (!teacher || teacher.deletedAt) throw new TimetableError('Teacher not found', 404);
+  // Weekly timetable (Nov 29): only the teacher's assigned campus, grade and
+  // divisions. One-off extra classes (overrides) may use any audience.
+  // Unchanged rows from before this rule are not re-checked.
+  if (!existing || !sameAudience(existing, input) || existing.teacherId !== input.teacherId) {
+    const assignments = await getTeacherAssignments(teacher.id);
+    if (!canTeachAudience(assignments, audienceCampuses(input), input.grade, input.divisions, input.allDivisions)) {
+      throw new TimetableError(
+        `${teacher.name} is not assigned to ${formatAudienceOf(input)}. Pick from their assigned campus, grade and divisions (Teachers page), or add it as a one-off extra class.`,
+        400,
+        { notAssigned: true }
+      );
+    }
+  }
   const sameDay = (await prisma.timetableSlot.findMany({ where: { weekday: input.weekday } })).map(toSlotLike);
   const c = slotConflicts(input, sameDay);
   const names = await teacherNames();

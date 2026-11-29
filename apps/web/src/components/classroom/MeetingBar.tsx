@@ -1,16 +1,15 @@
 'use client';
 
 /**
- * Whiteboard meeting column, docked on the right. Same order as the Windows
- * MeetingBar: mic, camera, chat, people/hands, student drawing,
- * mute all, student videos, class info, Stop whiteboard, End.
- * No allow-all-unmute (Nov 25): students are unmuted one at a time
- * from the roster, and only while their camera is on.
+ * Whiteboard meeting column, docked on the right: mic, camera, chat, roster,
+ * student videos, class info, Stop whiteboard.
+ * Nov 29: no Leave/End here (Stop whiteboard returns to the class home, which
+ * has them), and no Mute all or annotate menu (both live in the roster: Mute
+ * all at its top, the pen button by each student's name).
  */
 import { useEffect, type ReactNode } from 'react';
 import { notifyFloatBounds } from './FloatingPanel';
-import { IconCam, IconCamOff, IconChat, IconLeave, IconMic, IconMicOff, IconPen, IconScreen, IconSpeakerOff, IconUsers, IconVideo } from '@/components/ui/Icons';
-import { LeaveEndMenu } from './LeaveEndMenu';
+import { IconCam, IconCamOff, IconChat, IconMic, IconMicOff, IconScreen, IconUsers, IconVideo } from '@/components/ui/Icons';
 import { FlyoutBar, barBtn, type FlyoutGroup } from '@/lib/whiteboard/FlyoutBar';
 import { MEETING_BAR_PX, focusAlertDanger, peopleBadgeCount } from '@/lib/shareChrome';
 
@@ -28,15 +27,10 @@ export function WhiteboardMeetingBar({
   focusAlerts,
   rosterOpen,
   onToggleRoster,
-  drawers,
-  onRevokeDraw,
-  onMuteAll,
   info,
   videosOn,
   onToggleVideos,
   onStopWhiteboard,
-  onEndClass,
-  onLeave,
 }: {
   micOn: boolean;
   onToggleMic: () => void;
@@ -49,18 +43,11 @@ export function WhiteboardMeetingBar({
   focusAlerts: number;
   rosterOpen: boolean;
   onToggleRoster: () => void;
-  drawers: MeetingPerson[];
-  onRevokeDraw: (id?: string) => void;
-  /** Mutes every student (one-way; unmuting is per student). */
-  onMuteAll: () => void;
   /** Class info (i) button, hover/tap (Nov 25: replaces the teacher header). */
   info?: ReactNode;
   videosOn: boolean;
   onToggleVideos: () => void;
   onStopWhiteboard: () => void;
-  onEndClass: () => void;
-  /** Teacher leaves; the class keeps running (with End, in one menu). */
-  onLeave: () => void;
 }) {
   // Floats (roster, chat, videos, spotlight) re-clamp left of this bar when it
   // appears and spread back when it goes (Nov 25).
@@ -109,36 +96,6 @@ export function WhiteboardMeetingBar({
       testId: 'wbm-people',
     },
     {
-      id: 'perm',
-      label: drawers.length ? `${drawers.length} annotating` : 'Student annotation',
-      icon: ic(<IconPen size={18} />),
-      badge: drawers.length,
-      active: drawers.length > 0,
-      testId: 'wbm-perm',
-      content: (
-        <>
-          {!drawers.length ? (
-            <span style={{ color: '#94a3b8', fontSize: 12, padding: 6, width: 170 }}>Nobody is annotating. Let a student annotate from the roster (pen button by their name).</span>
-          ) : null}
-          {drawers.map((p) => (
-            <span key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#e2e8f0', fontSize: 12 }}>
-              <span style={{ flex: 1, minWidth: 80 }}>✎ {p.displayName}</span>
-              <button type="button" style={barBtn(false, { background: '#b91c1c' })} data-testid="wbm-draw-stop" onClick={() => onRevokeDraw(p.id)}>
-                Stop
-              </button>
-            </span>
-          ))}
-        </>
-      ),
-    },
-    {
-      id: 'muteall',
-      label: 'Mute all students',
-      icon: ic(<IconSpeakerOff size={18} />),
-      onClick: onMuteAll,
-      testId: 'wbm-mute-all',
-    },
-    {
       id: 'videos',
       label: videosOn ? 'Close student videos' : 'Show student videos',
       icon: ic(<IconVideo size={18} />),
@@ -158,9 +115,6 @@ export function WhiteboardMeetingBar({
       <button type="button" style={barBtn(false, { background: '#b91c1c', width: 40 })} title="Stop whiteboard sharing" aria-label="Stop whiteboard sharing" data-testid="wbm-stop" onClick={onStopWhiteboard}>
         <IconScreen size={18} />
       </button>
-      <LeaveEndMenu onLeave={onLeave} onEnd={onEndClass} placement="left" testId="wbm-end" triggerStyle={barBtn(false, { width: 40, background: '#b91c1c' })}>
-        <IconLeave size={18} />
-      </LeaveEndMenu>
     </>
   );
   return (

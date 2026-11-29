@@ -476,6 +476,9 @@ function TeacherShareTile({ trackRef }: { trackRef: ReturnType<typeof useTracks>
   );
 }
 
+/** How long a share-control notice stays up. */
+const HUD_NOTICE_MS = 12_000;
+
 export function TeacherScreenStage({ teacherIdentities, zoomable = false, drawing = false }: { teacherIdentities: string[]; zoomable?: boolean; drawing?: boolean }) {
   const tracks = useTracks(
     [{ source: Track.Source.ScreenShare, withPlaceholder: false }],
@@ -918,8 +921,14 @@ function RoomInner({
   const [camRetryTick, setCamRetryTick] = useState(0);
   const [micRetryTick, setMicRetryTick] = useState(0);
   useScreenWakeLock(true);
-  const [hudOpen, setHudOpen] = useState(false);
   const [hudNotice, setHudNotice] = useState('');
+  const [hudOpen, setHudOpen] = useState(false);
+  // Share-control notices (pop-up blocked, no computer sound, ...) fade on their own.
+  useEffect(() => {
+    if (!hudNotice) return;
+    const t = window.setTimeout(() => setHudNotice(''), HUD_NOTICE_MS);
+    return () => window.clearTimeout(t);
+  }, [hudNotice]);
   /** Share tuned for a playing video (30 fps, motion) instead of slides. Remembered in this tab. */
   const [dataSaver, setDataSaver] = useDataSaver();
   // Student: the spotlighted classmate's camera follows data saving like the
@@ -3103,7 +3112,9 @@ function RoomInner({
           </button>
         </div>
       )}
-      {hudNotice && isTeacher && !hudOpen && (
+      {/* While sharing, the share controls show this notice themselves; a
+          second banner here covered the in-tab share dock and ate its clicks. */}
+      {hudNotice && isTeacher && !hudOpen && !(screenOn && !wbOpen) && (
         <div
           role="status"
           data-testid="teacher-notice"
@@ -3574,11 +3585,6 @@ function RoomInner({
           focusAlerts={focusAlertCount}
           rosterOpen={rosterOpen}
           onToggleRoster={() => setRosterOpen((v) => !v)}
-          drawers={(state?.admitted ?? [])
-            .filter((p) => p.role === 'STUDENT' && p.drawing && !isRosterDropped(p.livekitIdentity, droppedStudents, Date.now()))
-            .map((p) => ({ id: p.id, displayName: rosterLabel(p) }))}
-          onRevokeDraw={(id) => void revokeDrawing(id)}
-          onMuteAll={() => void muteAllStudents()}
           info={teacherInfoEl('left')}
           videosOn={wbVideosOn}
           onToggleVideos={() => setWbVideosOn((v) => !v)}
@@ -3586,8 +3592,6 @@ function RoomInner({
             if (wbStopRef.current) wbStopRef.current();
             else closeWhiteboard();
           }}
-          onEndClass={() => void endClass()}
-          onLeave={() => void leave()}
         />
       )}
 
