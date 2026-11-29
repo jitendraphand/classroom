@@ -5,7 +5,9 @@ cd "$(dirname "$0")/.."
 out="native/affinity-helper.exe"
 src="native/affinity-helper.c"
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
-  x86_64-w64-mingw32-windres -O coff -o native/helper-res.o native/helper.rc
+  # MinGW on Windows (e.g. GitHub's runner) names it plain windres.
+  WINDRES="$(command -v x86_64-w64-mingw32-windres || command -v windres)"
+  "$WINDRES" -O coff -o native/helper-res.o native/helper.rc
   x86_64-w64-mingw32-gcc -O2 -s -static-libgcc -Wall -o "$out" "$src" native/helper-res.o -ld3d11 -ldxgi -lole32 -luser32 -lgdi32
 elif command -v gcc >/dev/null 2>&1 && gcc -dumpmachine 2>/dev/null | grep -q mingw; then
   windres -O coff -o native/helper-res.o native/helper.rc
