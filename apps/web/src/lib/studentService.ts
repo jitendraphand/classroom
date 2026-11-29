@@ -6,7 +6,9 @@ import { nudgeRoomState } from './roomNudge';
 import { prisma } from './db';
 import { getStudentSessionToken, setActAsStudent, setStudentCookie } from './auth';
 import { generateIdentity, generateSessionToken } from './codes';
-import { audienceIncludes, formatAudience, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
+import { audienceIncludes, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
+import { formatStudentAudienceOf } from './audienceLabels';
+import { loadAudienceLabels } from './audienceLabelStore';
 import { ensureRedis, keys } from './redis';
 import { recordArrival } from './attendanceService';
 import { upsertOccurrenceSession } from './classSessions';
@@ -16,7 +18,7 @@ import { addDays, forAudience, formatHHMM, localDateOf, type Occurrence } from '
 import { appTimeZone, earlyWindowMinutes } from './schoolConfig';
 import { decideRoute, routeSignature, type SessionState } from './studentRouting';
 import { memo } from './roomStateCache';
-import { admitWaiting, ClassFullError } from './admission';
+import { admitWaiting } from './admission';
 import { shouldAutoAdmit } from './admissionLogic';
 import type { JoinClaims } from './schoolJwt';
 
@@ -129,23 +131,25 @@ function roomRuns(room: Room | null | undefined, cs: { id: string }): room is Ro
 }
 
 /**
- * Put the student in the class's waiting room (or reuse their open seat) and
- * give this browser the per-class participant cookie.
+ * Seat the student in their class (or reuse their open seat), admitted on
+ * arrival, and give this browser the per-class participant cookie.
  */
 export async function ensureStudentParticipant(student: Student, room: Room, cs: ClassSession) {
   let participant = await prisma.participant.findFirst({
     where: { roomId: room.id, studentId: student.id, classSessionId: cs.id, status: { not: 'LEFT' } },
     orderBy: { createdAt: 'desc' },
   });
+  // Earlier seats of this student in this class session: a new seat keeps
+  // the teacher's pin.
+  const earlier = !participant
+    ? await prisma.participant.findMany({
+        where: { roomId: room.id, studentId: student.id, classSessionId: cs.id },
+        orderBy: { createdAt: 'desc' },
+        select: { pinnedAt: true },
+      })
+    : [];
   if (!participant) {
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-    // A student re-joining the same class on another device keeps the
-    // teacher's pin on their video.
-    const previous = await prisma.participant.findFirst({
-      where: { roomId: room.id, studentId: student.id, classSessionId: cs.id, pinnedAt: { not: null } },
-      orderBy: { createdAt: 'desc' },
-      select: { pinnedAt: true },
-    });
     participant = await prisma.participant.create({
       data: {
         roomId: room.id,
@@ -158,7 +162,9 @@ export async function ensureStudentParticipant(student: Student, room: Room, cs:
         classSessionId: cs.id,
         // Students join muted; the teacher unmutes one by one or with Allow unmute.
         mutedByTeacher: true,
-        pinnedAt: previous?.pinnedAt ?? null,
+        // A student re-joining the same class (another device, or after Leave)
+        // keeps the teacher's pin on their video.
+        pinnedAt: earlier[0]?.pinnedAt ?? null,
       },
     });
     const redis = await ensureRedis();
@@ -173,26 +179,22 @@ export async function ensureStudentParticipant(student: Student, room: Room, cs:
       participant = await takeOverSeat(room, participant);
     }
   }
-  // Waiting room switched off by the teacher: admit on arrival (still muted,
-  // still only this class).
+  // No waiting room (Nov 26): in on arrival, still muted and only this class,
+  // including coming back after Leave or after the teacher's Remove.
   if (shouldAutoAdmit(room, participant)) {
-    try {
-      await admitWaiting(room, { ids: [participant.id] });
-      participant = { ...participant, status: 'ADMITTED' };
-    } catch (e) {
-      if (!(e instanceof ClassFullError)) throw e;
-    }
+    await admitWaiting(room, { ids: [participant.id] });
+    participant = { ...participant, status: 'ADMITTED' };
   }
   await setStudentCookie(participant.sessionToken);
   await setActAsStudent();
-  // Teacher's roster / waiting list: refetch now instead of at the next poll.
+  // Teacher's roster: refetch now instead of at the next poll.
   nudgeRoomState(room.code, 'teacher');
   return participant;
 }
 
 /**
- * Where a school-app student goes once the class is open: straight into the
- * classroom when already admitted (waiting room off / readmitted), else the lobby.
+ * Where a school-app student goes once the class is open: the classroom, or
+ * the joining page for the moment admission is still in flight.
  */
 export function roomEntryUrl(code: string, status: string | null | undefined) {
   return status === 'ADMITTED' ? `/classroom/${code}` : `/join/${code}?waiting=1&as=student`;
@@ -220,6 +222,7 @@ export type ClassInfo = {
   subject: string;
   audience: string;
   teacherName: string | null;
+  teacherGender: 'male' | 'female' | null;
   date: string;
   start: string | null;
   end: string | null;
@@ -227,15 +230,19 @@ export type ClassInfo = {
   endLabel: string | null;
 };
 
-async function teacherName(id: string) {
-  return (await prisma.teacher.findUnique({ where: { id }, select: { name: true } }))?.name ?? null;
+async function teacherInfo(id: string): Promise<{ name: string | null; gender: 'male' | 'female' | null }> {
+  const t = await prisma.teacher.findUnique({ where: { id }, select: { name: true, gender: true } });
+  const gender = t?.gender === 'male' || t?.gender === 'female' ? t.gender : null;
+  return { name: t?.name ?? null, gender };
 }
 
 async function occInfo(o: Occurrence): Promise<ClassInfo> {
+  const [teacher, labels] = await Promise.all([teacherInfo(o.teacherId), loadAudienceLabels()]);
   return {
     subject: o.subject,
-    audience: formatAudience(o.campus, o.grade, o.divisions, o.allDivisions),
-    teacherName: await teacherName(o.teacherId),
+    audience: formatStudentAudienceOf(o, labels),
+    teacherName: teacher.name,
+    teacherGender: teacher.gender,
     date: o.date,
     start: o.start.toISOString(),
     end: o.end.toISOString(),
@@ -245,10 +252,12 @@ async function occInfo(o: Occurrence): Promise<ClassInfo> {
 }
 
 async function sessionInfo(cs: ClassSession): Promise<ClassInfo> {
+  const [teacher, labels] = await Promise.all([teacherInfo(cs.teacherId), loadAudienceLabels()]);
   return {
     subject: cs.subject,
-    audience: formatAudience(cs.campus, cs.grade, cs.divisions, cs.allDivisions),
-    teacherName: await teacherName(cs.teacherId),
+    audience: formatStudentAudienceOf(cs, labels),
+    teacherName: teacher.name,
+    teacherGender: teacher.gender,
     date: cs.sessionDate.toISOString().slice(0, 10),
     start: (cs.scheduledStart ?? cs.startedAt)?.toISOString() ?? null,
     end: cs.scheduledEnd?.toISOString() ?? null,
@@ -307,7 +316,7 @@ export async function decideStudentRoute(student: Student) {
   const liveIds = liveRooms.map((r) => r.classSessionId!);
   const adHoc = (
     await prisma.classSession.findMany({
-      where: { id: { in: liveIds }, adHoc: true, endedAt: null, campus: who.campus, grade: who.grade },
+      where: { id: { in: liveIds }, adHoc: true, endedAt: null, grade: who.grade, OR: [{ campus: who.campus }, { campuses: { has: who.campus } }] },
       orderBy: { startedAt: 'asc' },
     })
   ).filter((s) => audienceIncludes(s, who));
@@ -315,7 +324,7 @@ export async function decideStudentRoute(student: Student) {
   const decision = decideRoute({
     occurrences,
     sessions: states,
-    liveAdHoc: adHoc.map((s) => ({ id: s.id, subject: s.subject, startedAt: s.startedAt })),
+    liveAdHoc: adHoc.map((s) => ({ id: s.id, subject: s.subject, startedAt: s.startedAt, divisions: s.divisions, allDivisions: s.allDivisions })),
     now,
     earlyMinutes: early,
     today,

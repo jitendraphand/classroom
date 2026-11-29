@@ -1,3 +1,4 @@
+import { studentCameraAllowed } from './speakingRules';
 import {
   AccessToken,
   DataPacket_Kind,
@@ -11,14 +12,34 @@ import { resolvePublicLiveKitUrl } from './url';
 import { isTeacherPresent } from './teacherPresence';
 import { studentMicAllowed } from './teacherPresenceLogic';
 import { mediaServers, serverForRoom, type MediaServer } from './mediaServers';
+import { hasActiveObserver } from './adminObservers';
 import { forgetMemo, memo } from './roomStateCache';
 
 /**
- * LiveKit access-token lifetime. Short on purpose: LiveKit refreshes the token
- * of a connected participant automatically, so this only bounds how long a
- * token copied out of a browser (or kept by a removed student) stays usable.
+ * LiveKit access-token lifetime for class join (teachers, students, and the
+ * Windows screen-share sidecar), in seconds. Default 90 minutes so a student
+ * who drops late in a typical class can resume with the token they joined
+ * with.
+ *
+ * LiveKit does refresh tokens for *connected* participants, and livekit-client
+ * stores the refresh (`RTCEngine.token`) and uses it on resume/restart. A
+ * client that is offline or backgrounded can miss the refresh and then fail
+ * to resume if the original token has already expired — which is what the
+ * previous 10-minute TTL caused (expired-token warnings on late reconnect).
+ * A longer TTL means a copied or leftover token stays usable for longer;
+ * room membership and session cookies still gate who can mint a *new* token.
+ *
+ * Override with LIVEKIT_TOKEN_TTL_SECONDS (clamped to 60s–6h).
  */
-export const LIVEKIT_TOKEN_TTL = '10m';
+export const LIVEKIT_TOKEN_TTL_SECONDS = 5400;
+const LIVEKIT_TOKEN_TTL_MIN_S = 60;
+const LIVEKIT_TOKEN_TTL_MAX_S = 6 * 60 * 60;
+
+export function livekitTokenTtlSeconds(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.LIVEKIT_TOKEN_TTL_SECONDS);
+  if (!Number.isFinite(n) || n <= 0) return LIVEKIT_TOKEN_TTL_SECONDS;
+  return Math.min(LIVEKIT_TOKEN_TTL_MAX_S, Math.max(LIVEKIT_TOKEN_TTL_MIN_S, Math.floor(n)));
+}
 
 export function getLiveKitHttpUrl() {
   return (
@@ -127,7 +148,7 @@ export function classroomGrant(input: ParticipantGrantInput) {
   const sources = isTeacher
     ? publishSourcesFor({ allowCamera: true, allowMic: true, allowScreen: true })
     : publishSourcesFor({
-        allowCamera: input.allowCamera ?? false,
+        allowCamera: studentCameraAllowed({ inSample: input.allowCamera ?? false, unmuted: input.mutedByTeacher === false && !input.micLocked }),
         allowMic: studentMicAllowed({
           mutedByTeacher: !!input.mutedByTeacher,
           teacherPresent: !input.micLocked,
@@ -164,7 +185,7 @@ export async function createParticipantToken(
     identity: opts.identity,
     name: opts.name,
     metadata: opts.metadata ? JSON.stringify(opts.metadata) : undefined,
-    ttl: LIVEKIT_TOKEN_TTL,
+    ttl: livekitTokenTtlSeconds(),
   });
   at.addGrant(classroomGrant(opts));
   return at.toJwt();
@@ -185,7 +206,13 @@ export async function createParticipantToken(
  * allows only participants they can see, and a hidden participant is not one).
  */
 export type ObserverMode = 'preview' | 'observe';
+/** Preview tile only: reminted while the live list is open. Keep short. */
 export const OBSERVER_PREVIEW_TTL = '2m';
+/**
+ * Full observe session. Shorter than class-join tokens: the admin viewer
+ * remints when opening a class, and LiveKit refreshes the token while the
+ * observer stays connected.
+ */
 export const OBSERVER_TOKEN_TTL = '10m';
 
 export function observerGrant(roomName: string) {
@@ -313,6 +340,8 @@ export type PermissionContext = {
   teacherPresent: boolean;
   /** LiveKit identity of the spotlighted student (keeps their camera grant), or null. */
   spotlightIdentity: string | null;
+  /** True while an admin observer is actively watching the student grid. */
+  observerActive?: boolean;
 };
 
 async function spotlightIdentityFor(code: string): Promise<string | null> {
@@ -331,18 +360,19 @@ async function spotlightIdentityFor(code: string): Promise<string | null> {
 
 export async function permissionContext(
   code: string,
-  opts: { teacherPresent?: boolean; room?: { code: string; sessionId: string } | null } = {}
+  opts: { teacherPresent?: boolean; observerActive?: boolean; room?: { code: string; sessionId: string } | null } = {}
 ): Promise<PermissionContext | null> {
   const room =
     opts.room ?? (await prisma.room.findUnique({ where: { code }, select: { code: true, sessionId: true } }));
   if (!room) return null;
   const roomName = livekitRoomName(room.code, room.sessionId);
-  const [svc, teacherPresent, spotlightIdentity] = await Promise.all([
+  const [svc, teacherPresent, spotlightIdentity, observerActive] = await Promise.all([
     roomServiceFor(roomName),
     opts.teacherPresent ?? isTeacherPresent(code, room),
     spotlightIdentityFor(code),
+    opts.observerActive !== undefined ? Promise.resolve(opts.observerActive) : hasActiveObserver(code),
   ]);
-  return { code, roomName, svc, teacherPresent, spotlightIdentity };
+  return { code, roomName, svc, teacherPresent, spotlightIdentity, observerActive };
 }
 
 export type StudentPublishRequest = { identity: string } & PublishPermissions;
@@ -350,10 +380,16 @@ export type StudentPublishRequest = { identity: string } & PublishPermissions;
 /** Effective sources for one student: teacher absence locks the mic, spotlight keeps the camera. */
 export function effectiveStudentSources(
   req: StudentPublishRequest,
-  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentity'>
+  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentity' | 'observerActive'>
 ): { allowCamera: boolean; allowMic: boolean; sources: TrackSource[] } {
   const allowMic = studentMicAllowed({ mutedByTeacher: !req.allowMic, teacherPresent: ctx.teacherPresent });
-  const allowCamera = req.allowCamera || (!!ctx.spotlightIdentity && ctx.spotlightIdentity === req.identity);
+  // Camera: in the sample, spotlighted, unmuted by the teacher, or observed by an admin.
+  const allowCamera = studentCameraAllowed({
+    inSample: req.allowCamera,
+    spotlighted: !!ctx.spotlightIdentity && ctx.spotlightIdentity === req.identity,
+    unmuted: allowMic,
+    observerActive: !!ctx.observerActive,
+  });
   return { allowCamera, allowMic, sources: publishSourcesFor({ allowCamera, allowMic }) };
 }
 
@@ -374,28 +410,61 @@ export function tracksToMute(
   return out;
 }
 
-async function pushOne(ctx: PermissionContext, req: StudentPublishRequest): Promise<void> {
+/** Delays before the 2nd and 3rd attempt of a LiveKit permission call. */
+export const PERMISSION_RETRY_DELAYS_MS = [250, 750];
+
+const isNotFound = (msg: string) => /not.?found|does not exist/i.test(msg);
+
+/**
+ * Run a LiveKit call, retrying briefly on a transient failure. "Not found"
+ * (participant not connected) is final, not an error: the token grant and the
+ * DB/Redis flags apply when they connect. Returns the result, 'gone', or
+ * throws the last error.
+ */
+export async function withPermissionRetry<T>(
+  fn: () => Promise<T>,
+  delays: number[] = PERMISSION_RETRY_DELAYS_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<T | 'gone'> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (isNotFound(msg)) return 'gone';
+      if (attempt >= delays.length) throw e;
+      await sleep(delays[attempt]!);
+    }
+  }
+}
+
+/** Push one student's permissions; true when LiveKit applied them (or the student is not connected). */
+async function pushOne(ctx: PermissionContext, req: StudentPublishRequest): Promise<boolean> {
   const eff = effectiveStudentSources(req, ctx);
-  let info: { tracks?: { sid?: string; type?: TrackType; source?: TrackSource; muted?: boolean }[] };
+  let info: { tracks?: { sid?: string; type?: TrackType; source?: TrackSource; muted?: boolean }[] } | 'gone';
   try {
     // The response is the participant's current info (tracks included), so no
     // extra listParticipants call is needed to find tracks to mute.
-    info = await ctx.svc.updateParticipant(ctx.roomName, req.identity, {
-      permission: { ...publishPermission(eff.sources), canSubscribe: true, canPublishData: false },
-    });
+    info = await withPermissionRetry(() =>
+      ctx.svc.updateParticipant(ctx.roomName, req.identity, {
+        permission: { ...publishPermission(eff.sources), canSubscribe: true, canPublishData: false },
+      })
+    );
   } catch (e) {
-    // Not connected (yet): the token grant and the DB/Redis flags apply when they connect.
-    const msg = e instanceof Error ? e.message : String(e);
-    if (!/not.?found|does not exist/i.test(msg)) console.warn('LiveKit updateParticipant', req.identity, msg);
-    return;
+    console.error('LiveKit updateParticipant failed after retries', req.identity, e instanceof Error ? e.message : e);
+    return false;
   }
+  if (info === 'gone') return true;
+  let ok = true;
   for (const sid of tracksToMute(info.tracks, eff)) {
     try {
-      await ctx.svc.mutePublishedTrack(ctx.roomName, req.identity, sid, true);
+      await withPermissionRetry(() => ctx.svc.mutePublishedTrack(ctx.roomName, req.identity, sid, true));
     } catch (err) {
-      console.warn('LiveKit mutePublishedTrack', req.identity, sid, err instanceof Error ? err.message : err);
+      ok = false;
+      console.error('LiveKit mutePublishedTrack failed after retries', req.identity, sid, err instanceof Error ? err.message : err);
     }
   }
+  return ok;
 }
 
 /** Parallel LiveKit API calls per batch (PERMISSION_PUSH_CONCURRENCY, default 8). */
@@ -432,13 +501,17 @@ export async function runBounded<T>(items: readonly T[], n: number, fn: (t: T) =
 export async function pushStudentPermissions(
   code: string,
   requests: StudentPublishRequest[],
-  opts: { teacherPresent?: boolean; room?: { code: string; sessionId: string } | null; ctx?: PermissionContext } = {}
-): Promise<void> {
+  opts: { teacherPresent?: boolean; observerActive?: boolean; room?: { code: string; sessionId: string } | null; ctx?: PermissionContext } = {}
+): Promise<{ failed: string[] }> {
   const students = requests.filter((r) => r.identity.startsWith('student_'));
-  if (!students.length) return;
+  if (!students.length) return { failed: [] };
   const ctx = opts.ctx ?? (await permissionContext(code, opts));
-  if (!ctx) return;
-  await runBounded(students, permissionPushConcurrency(), (r) => pushOne(ctx, r));
+  if (!ctx) return { failed: [] };
+  const failed: string[] = [];
+  await runBounded(students, permissionPushConcurrency(), async (r) => {
+    if (!(await pushOne(ctx, r))) failed.push(r.identity);
+  });
+  return { failed };
 }
 
 export async function setParticipantPublishPermissions(
@@ -446,8 +519,8 @@ export async function setParticipantPublishPermissions(
   identity: string,
   requested: PublishPermissions,
   opts: { teacherPresent?: boolean } = {}
-): Promise<void> {
-  await pushStudentPermissions(code, [{ identity, ...requested }], opts);
+): Promise<{ failed: string[] }> {
+  return pushStudentPermissions(code, [{ identity, ...requested }], opts);
 }
 
 /**
@@ -460,8 +533,8 @@ export async function setParticipantMicAllowed(
   identity: string,
   allowed: boolean,
   allowCamera = true
-): Promise<void> {
-  await setParticipantPublishPermissions(code, identity, { allowCamera, allowMic: allowed });
+): Promise<{ failed: string[] }> {
+  return setParticipantPublishPermissions(code, identity, { allowCamera, allowMic: allowed });
 }
 
 /** Force camera on/off for one identity (rotation in/out of the visible sample). */
@@ -480,9 +553,9 @@ export async function setManyParticipantMics(
   identities: string[],
   allowed: boolean | ((identity: string) => boolean),
   inSample: (identity: string) => boolean = () => true
-): Promise<void> {
+): Promise<{ failed: string[] }> {
   const mic = typeof allowed === 'function' ? allowed : () => allowed;
-  await pushStudentPermissions(
+  return pushStudentPermissions(
     code,
     identities.map((identity) => ({ identity, allowMic: mic(identity), allowCamera: inSample(identity) }))
   );
@@ -524,7 +597,7 @@ export async function createScreenSidecarToken(opts: { roomName: string; teacher
     identity,
     name: opts.name,
     metadata: JSON.stringify({ role: 'TEACHER', screenFor: opts.teacherIdentity, participantId: opts.participantId }),
-    ttl: LIVEKIT_TOKEN_TTL,
+    ttl: livekitTokenTtlSeconds(),
   });
   at.addGrant(screenSidecarGrant(opts.roomName));
   return { token: await at.toJwt(), identity };

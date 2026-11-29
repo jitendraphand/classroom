@@ -1,34 +1,32 @@
 'use client';
 
+import { rosterMicState } from '@/lib/speakingRules';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Avatar } from '@/components/ui/Avatar';
-import { IconCam, IconCamOff, IconChat, IconFilm, IconHand, IconHandDown, IconMic, IconMicOff, IconPen, IconPin, IconScreen, IconUserPlus, IconUsers, IconVideo } from '@/components/ui/Icons';
+import { IconCam, IconCamOff, IconChat, IconFilm, IconHand, IconHandDown, IconMic, IconMicLock, IconMicOff, IconPin, IconScreen, IconUsers, IconVideo } from '@/components/ui/Icons';
 import { toolbarInnerSize } from '@/lib/sideWindowGeometry';
 import { closeSideWindow, openSideWindow, sideWindow, SideWindowPortal, useSideWindows } from './shareSideWindows';
 import { sortRoster } from '@/lib/classSlots';
+import { handOrder, ordinal } from '@/lib/handOrder';
 import { filterPeople } from '@/lib/peopleSearch';
 import { ROSTER_PAGE, rosterWindow } from '@/lib/rosterWindow';
 import { floatInsets, useFloatDrag, type FloatPos } from './FloatingPanel';
 import { whiteboardShareDockPos } from '@/lib/floatGeometry';
 import { focusLabel } from '@/lib/focusStatus';
 import { controlUrl, copyParentStyles, mountIn, waitForWindow } from './shareWindowDom';
-import { DrawOverlay, useShareDrawing } from './ShareDrawing';
-import { AnnotateTools } from './AnnotateTools';
-import { useTeacherInk } from './TeacherInk';
 import {
   BADGE_AMBER,
   BADGE_TEXT,
   FOCUS_BADGE_TEXT,
   FOCUS_RED,
-  admitLabel,
   badgeText,
   shareToolbarIds,
+  shareToolbarMiniIds,
   shareToolbarSeparators,
+  type ShareMiniId,
   type ShareToolbarId,
 } from '@/lib/shareChrome';
-import { useTracks, VideoTrack, type TrackReference } from '@livekit/components-react';
-import { Track } from 'livekit-client';
 
 /**
  * Teacher share controls.
@@ -49,7 +47,8 @@ import { Track } from 'livekit-client';
  * (`InlineShareDock`).
  *
  * Both are one horizontal pill: grip, Live, mic, camera, videos, then chat,
- * hands, roster, admit, annotate, and Stop. Eco and computer-sound are not
+ * roster (raised hands are listed first there; Nov 29: no separate hands
+ * button), and Stop. Eco and computer-sound are not
  * on this bar (no teacher control for them in the browser).
  */
 
@@ -65,11 +64,13 @@ export type RosterEntry = {
   focus?: import('@/lib/focusStatus').FocusStatus;
   focusIphone?: boolean;
   gradeDivision?: string | null;
+  /** Student's camera is on (client report). Unmute needs it (Nov 25). */
+  camOn?: boolean;
+  /** Student's microphone track is on (LiveKit), for the 3-state mic button. */
+  micLive?: boolean;
   /** School-app student ID (teacher view only), for search. */
   sid?: string | null;
   /** Asked to draw on the share / drawing now. */
-  drawRequested?: boolean;
-  drawRequestedAt?: number | null;
   drawing?: boolean;
   /** Heartbeat is late, or LiveKit reports the link lost. Still on the roster. */
   reconnecting?: boolean;
@@ -80,32 +81,17 @@ export type TeacherShareHudProps = {
   host: HTMLElement | null;
   hostWindow: Window | null;
   admitted: RosterEntry[];
-  waiting?: RosterEntry[];
-  waitingCount?: number;
-  onAdmit?: (participantId: string) => void;
-  onAdmitAll?: () => void;
-  /** Waiting room switch (same setting as the roster and the Windows app). */
-  waitingRoomOn?: boolean;
-  onWaitingRoom?: (on: boolean) => void;
+  onRemove?: (participantId: string) => void;
   teacherMicOn: boolean;
   onToggleTeacherMic: () => void;
   onStopSharing: () => void;
   onMuteStudent: (participantId: string, muted: boolean) => void;
-  onMuteAll: (muted: boolean) => void;
+  /** Mute every student. No "allow all to unmute" (Nov 25). */
+  onMuteAll: () => void;
   onLowerHand: (participantId: string) => void;
   /** Pin / unpin a student's video in the class panel. */
   onTogglePin?: (participantId: string, pinned: boolean) => void;
-  /** Student drawing on the share: who draws now, and the teacher's actions. */
-  drawHolderName?: string | null;
-  onAllowDraw?: (participantId: string) => void;
-  onRevokeDraw?: (participantId?: string) => void;
-  onClearDrawing?: () => void;
-  /**
-   * Drawing preview in the roster: `video` = the shared picture with the
-   * strokes (this window is not captured, or is masked); `strokes` = strokes on
-   * a dark box (a picture here would be captured again).
-   */
-  drawPreview?: 'video' | 'strokes';
+  /** Student drawing (whiteboard only; never offered during a screen share). */
   chatUnread: number;
   chat?: ReactNode;
   onChatOpenChange?: (open: boolean) => void;
@@ -145,9 +131,14 @@ export type TeacherShareHudProps = {
   onEndClass?: () => void;
   /** Tooltip on the pill itself (for example why controls stayed in this tab). */
   toolbarTitle?: string;
+  /**
+   * Entire-screen share with the controls floating on the shared screen
+   * (blacked out for students): a mini toolbar so the black patch stays small.
+   */
+  mini?: boolean;
 };
 
-type Panel = 'chat' | 'hands' | 'roster' | null;
+type Panel = 'chat' | 'roster' | null;
 
 /** First size of the controls window. The fit effect then matches the pill. */
 const OPEN_W = 760;
@@ -317,7 +308,7 @@ background:${BADGE_AMBER};color:${BADGE_TEXT};font-size:9px;font-weight:800;disp
 .tsh-empty{color:var(--dim);font-size:11px;text-align:center;padding:12px 8px;margin:0}
 .tsh-more{display:block;width:100%;margin-top:6px;white-space:normal;text-align:center}
 .tsh-person{display:flex;align-items:center;gap:4px;padding:3px 5px;border-radius:8px;background:rgba(255,255,255,.04);margin-bottom:4px}
-.tsh-person-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:11px}
+.tsh-person-name{flex:1;min-width:70px;overflow-wrap:anywhere;white-space:normal;font-weight:600;font-size:11px}
 .tsh-person-sub{font-size:10px;color:var(--dim);font-weight:500}
 .tsh-chip{font-size:9px;font-weight:700;padding:1px 4px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
 .tsh-chip-muted{color:#fcd34d;border-color:rgba(245,158,11,.4)}
@@ -327,10 +318,12 @@ background:${BADGE_AMBER};color:${BADGE_TEXT};font-size:9px;font-weight:800;disp
 .tsh-icon{display:inline-grid;place-items:center;width:28px;height:28px;padding:0;flex-shrink:0}
 .tsh-icon.is-on{background:#f59e0b;color:#111;border-color:#f59e0b}
 .tsh-icon.is-warn{color:#fcd34d;border-color:#f59e0b;background:transparent}
-.tsh-person.is-raised{background:rgba(245,158,11,.12)}
+.tsh-mic-locked{color:#94a3b8;background:rgba(100,116,139,.18)}
+.tsh-mic-allowed{color:#fcd34d;border-color:#f59e0b;background:transparent}
+.tsh-mic-live{color:#6ee7b7;border-color:#10b981;background:rgba(16,185,129,.2)}
+.tsh-person.is-raised{background:rgba(245,158,11,.18);box-shadow:inset 4px 0 0 #fbbf24}.tsh-hand-badge{display:inline-flex;align-items:center;gap:2px;flex:none;border-radius:999px;background:#fbbf24;color:#1c1917;font-size:10px;font-weight:800;line-height:1;padding:2px 6px}
 .tsh-person .tsh-chip{max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
 .tsh-chat{height:220px;min-height:160px}
-.tsh-admit{max-width:140px;overflow:hidden;text-overflow:ellipsis}
 .tsh-pill{gap:2px;padding:3px 4px}
 .tsh-pill-main{gap:5px;padding:0 6px}
 .tsh-dot{width:8px;height:8px;border-radius:999px;background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.25);flex:0 0 auto}
@@ -352,7 +345,6 @@ background:${BADGE_AMBER};color:${BADGE_TEXT};font-size:9px;font-weight:800;disp
 .tsh-vertical .tsh-bar{flex-direction:column;flex-wrap:nowrap;width:auto;min-width:0;height:100%;overflow-y:auto;overflow-x:hidden;position:static;padding:6px 4px;gap:4px}
 .tsh-vertical .tsh-btn{height:34px;min-width:34px}
 .tsh-vertical .tsh-sep{width:20px;height:1px}
-.tsh-vertical .tsh-admit{max-width:34px}
 .tsh-vertical .tsh-panel{width:min(340px,40vw);max-height:none;height:100%;border-top:0;border-right:1px solid var(--line)}
 .tsh-vertical .tsh-chat{height:auto;flex:1 1 auto;min-height:0}
 .tsh-vertical .tsh-tip{white-space:normal;max-width:200px}
@@ -363,23 +355,13 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     host,
     hostWindow,
     admitted,
-    waiting = [],
-    waitingCount = 0,
-    onAdmit,
-    onAdmitAll,
-    waitingRoomOn,
-    onWaitingRoom,
+    onRemove,
     teacherMicOn,
     onToggleTeacherMic,
     onStopSharing,
     onMuteStudent,
     onMuteAll,
     onLowerHand,
-    drawHolderName,
-    onAllowDraw,
-    onRevokeDraw,
-    onClearDrawing,
-    drawPreview = 'strokes',
     onTogglePin,
     chatUnread,
     chat,
@@ -396,10 +378,10 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     videosOpen = false,
     onToggleVideos,
     toolbarTitle,
+    mini = false,
   } = props;
+  const [miniExpanded, setMiniExpanded] = useState(false);
   useSideWindows();
-  const ink = useTeacherInk();
-  const annotateOn = !!ink?.annotating;
   const chatWin = sideWindowsAllowed ? sideWindow('chat') : null;
   const rosterWin = sideWindowsAllowed ? sideWindow('roster') : null;
   const [sideNotice, setSideNotice] = useState('');
@@ -407,10 +389,9 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   const [panel, setPanel] = useState<Panel>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const lastFit = useRef<{ w: number; h: number } | null>(null);
-  // A new waiting student does NOT open the roster by itself. Document PiP and
-  // pop-ups refuse resizeTo() without a user gesture, so an auto-opened panel
-  // could not grow the window. The bar already shows a waiting badge and an
-  // "Admit <name>" button; the teacher opens the roster with a click.
+  // Nothing opens the roster by itself: Document PiP and pop-ups refuse
+  // resizeTo() without a user gesture, so an auto-opened panel could not grow
+  // the window. The teacher opens the roster with a click.
 
   useEffect(() => {
     onChatOpenChange?.(panel === 'chat' || !!chatWin);
@@ -472,19 +453,10 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
       }
       // Just the row of controls (plus the in-toolbar panel only in the
       // fallback, when separate windows are not available): no empty band.
-      // Annotate tools are position:fixed, so they do not grow scrollHeight;
-      // the window is opened tall enough to hold the flyout bar.
-      const inPanel = !!panel || annotateOn;
+      const inPanel = !!panel;
       const contentW = inPanel ? Math.max(barW, root.scrollWidth) : barW;
       const contentH = inPanel || notice || sideNotice ? root.scrollHeight : barH || root.scrollHeight;
-      let size = toolbarInnerSize({ w: contentW, h: contentH }, { panel: inPanel || !!notice || !!sideNotice });
-      if (annotateOn) {
-        const verticalTools = ink?.orient === 'vertical';
-        size = {
-          w: Math.max(size.w, verticalTools ? 420 : 720),
-          h: Math.max(size.h, verticalTools ? 520 : 320),
-        };
-      }
+      const size = toolbarInnerSize({ w: contentW, h: contentH }, { panel: inPanel || !!notice || !!sideNotice });
       if (bar) bar.style.maxWidth = contentW > 980 ? '978px' : '';
       if (Math.abs(win.innerWidth - size.w) <= 1 && Math.abs(win.innerHeight - size.h) <= 1) return;
       const extraW = win.innerWidth > 0 ? Math.max(0, win.outerWidth - win.innerWidth) : 0;
@@ -508,21 +480,17 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
       win.removeEventListener('resize', applyZoom);
       win.document.removeEventListener('pointerdown', onPointer, true);
     };
-  }, [hostWindow, panel, videoMode, waitingCount, notice, sideNotice, annotateOn, ink?.orient]);
+  }, [hostWindow, panel, videoMode, notice, sideNotice, mini, miniExpanded]);
 
   // Raised hands first (earliest raise first), then by name.
   const students = useMemo(() => sortRoster(admitted.filter((a) => a.role === 'STUDENT')), [admitted]);
   const hands = useMemo(() => students.filter((s) => s.handRaised), [students]);
+  const handRank = useMemo(() => handOrder(students), [students]);
   const [rosterQuery, setRosterQuery] = useState('');
   // Large classes: a page of rows at a time, like the main roster (lib/rosterWindow).
   const [rosterLimit, setRosterLimit] = useState(ROSTER_PAGE);
-  const [waitingLimit, setWaitingLimit] = useState(ROSTER_PAGE);
-  const [handsLimit, setHandsLimit] = useState(ROSTER_PAGE);
   const studentsPage = useMemo(() => rosterWindow(filterPeople(students, rosterQuery), rosterLimit), [students, rosterQuery, rosterLimit]);
-  const waitingPage = useMemo(() => rosterWindow(filterPeople(waiting, rosterQuery), waitingLimit), [waiting, rosterQuery, waitingLimit]);
-  const handsPage = useMemo(() => rosterWindow(hands, handsLimit), [hands, handsLimit]);
   const shownStudents = studentsPage.shown;
-  const shownWaiting = waitingPage.shown;
 
   const togglePanel = (next: Exclude<Panel, null>) => {
     setPanel((cur) => (cur === next ? null : next));
@@ -556,21 +524,8 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
 
   if (!host && !inline) return null;
 
-  const waitingLabel =
-    waitingCount === 1
-      ? `${waiting[0]?.displayName || 'A student'} is waiting`
-      : waitingCount > 1
-        ? `${waitingCount} students are waiting`
-        : '';
-
   const rosterBody = (
           <div className="tsh-scroll">
-            <HudDrawing
-              holderName={drawHolderName ?? null}
-              preview={drawPreview}
-              onRevoke={onRevokeDraw}
-              onClear={onClearDrawing}
-            />
             <input
               type="search"
               className="tsh-search"
@@ -579,58 +534,10 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
               onChange={(e) => setRosterQuery(e.target.value)}
               aria-label="Search students"
             />
-            {shownWaiting.length > 0 && (
-              <div style={{ marginBottom: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-                  <span className="tsh-panel-title">Waiting</span>
-                  {waiting.length > 1 && (
-                    <button type="button" className="tsh-btn" onClick={() => onAdmitAll?.()}>
-                      Admit all
-                    </button>
-                  )}
-                </div>
-                {shownWaiting.map((w) => (
-                  <div className="tsh-person" key={w.id} title={w.displayName}>
-                    <Avatar name={w.displayName} size="xs" />
-                    <span className="tsh-person-name">{w.displayName}</span>
-                    <button
-                      type="button"
-                      className="tsh-btn tsh-icon is-warn"
-                      onClick={() => onAdmit?.(w.id)}
-                      aria-label={`Admit ${w.displayName}`}
-                      title={`Admit ${w.displayName}`}
-                    >
-                      <IconUserPlus size={13} />
-                    </button>
-                  </div>
-                ))}
-                {waitingPage.hidden > 0 && (
-                  <button type="button" className="tsh-btn tsh-more" onClick={() => setWaitingLimit((n) => n + ROSTER_PAGE)}>
-                    Show {waitingPage.next} more ({waitingPage.hidden} not shown; search finds anyone)
-                  </button>
-                )}
-              </div>
-            )}
             <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
-              <button type="button" className="tsh-btn" onClick={() => onMuteAll(true)}>
+              <button type="button" className="tsh-btn" onClick={() => onMuteAll()}>
                 Mute all
               </button>
-              <button type="button" className="tsh-btn" onClick={() => onMuteAll(false)}>
-                Unmute all
-              </button>
-              {onWaitingRoom && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={waitingRoomOn !== false}
-                  data-testid="hud-waiting-toggle"
-                  className={waitingRoomOn !== false ? 'tsh-btn is-warn' : 'tsh-btn'}
-                  onClick={() => onWaitingRoom(waitingRoomOn === false)}
-                  title={waitingRoomOn !== false ? 'Waiting room on: click to let students in directly' : 'Direct entry: click to turn the waiting room on'}
-                >
-                  {waitingRoomOn !== false ? 'Waiting room' : 'Direct entry'}
-                </button>
-              )}
             </div>
             {students.length === 0 ? (
               <p className="tsh-empty">No students yet.</p>
@@ -641,35 +548,39 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
                 const focus = focusLabel(s.focus, s.focusIphone);
                 return (
                   <div
-                    className={s.handRaised || s.drawRequested || s.drawing ? 'tsh-person is-raised' : 'tsh-person'}
+                    className={s.handRaised ? 'tsh-person is-raised' : 'tsh-person'}
                     key={s.id}
                     title={s.displayName}
                   >
-                    {(s.drawing || s.drawRequested) && (
-                      <span className="tsh-hand" title={s.drawing ? 'Drawing on your screen' : 'Asks to draw'} aria-label={s.drawing ? 'Drawing' : 'Asks to draw'}>
-                        <IconPen size={12} />
-                      </span>
-                    )}
                     {s.handRaised && (
-                      <span className="tsh-hand" title="Hand raised" aria-label="Hand raised">
-                        <IconHand size={12} />
+                      <span className="tsh-hand-badge" title={`Hand raised (${ordinal(handRank.get(s.id) ?? 1)})`} aria-label={`Hand raised, ${ordinal(handRank.get(s.id) ?? 1)}`}>
+                        <IconHand size={11} />
+                        {handRank.get(s.id) ?? ''}
                       </span>
                     )}
                     <Avatar name={s.displayName} size="xs" />
-                    <span className="tsh-person-name">{s.displayName}</span>
-                    {s.gradeDivision ? <span className="tsh-person-sub">{s.gradeDivision}</span> : null}
+                    <span className="tsh-person-name" title={s.displayName}>{s.displayName}</span>
+                    {onRemove && <button type="button" className="tsh-btn" onClick={() => onRemove(s.id)} aria-label={`Remove ${s.displayName}`}>Remove</button>}
                     {focus ? <span className="tsh-chip tsh-chip-muted" title={focus}>{focus}</span> : null}
                     {s.reconnecting ? <span className="tsh-chip" title="Reconnecting">Reconnecting</span> : null}
-                    <button
-                      type="button"
-                      className={s.mutedByTeacher ? 'tsh-btn tsh-icon is-warn' : 'tsh-btn tsh-icon'}
-                      aria-pressed={!!s.mutedByTeacher}
-                      aria-label={s.mutedByTeacher ? `Unmute ${s.displayName}` : `Mute ${s.displayName}`}
-                      title={s.mutedByTeacher ? `Unmute ${s.displayName}` : `Mute ${s.displayName}`}
-                      onClick={() => onMuteStudent(s.id, !s.mutedByTeacher)}
-                    >
-                      {s.mutedByTeacher ? <IconMicOff size={13} /> : <IconMic size={13} />}
-                    </button>
+                    {(() => {
+                      const mic = rosterMicState({ name: s.displayName, mutedByTeacher: !!s.mutedByTeacher, micLive: !!s.micLive, camOn: s.camOn });
+                      return (
+                        <button
+                          type="button"
+                          className={`tsh-btn tsh-icon tsh-mic-${mic.state}`}
+                          data-testid={`hud-mic-${mic.state}`}
+                          aria-pressed={mic.state !== 'locked'}
+                          aria-label={mic.label}
+                          title={mic.label}
+                          disabled={mic.disabled}
+                          style={mic.disabled ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
+                          onClick={() => onMuteStudent(s.id, mic.action === 'mute')}
+                        >
+                          {mic.state === 'locked' ? <IconMicLock size={13} /> : mic.state === 'allowed' ? <IconMicOff size={13} /> : <IconMic size={13} />}
+                        </button>
+                      );
+                    })()}
                     {onTogglePin && (
                       <button
                         type="button"
@@ -682,22 +593,6 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
                         <IconPin size={12} />
                       </button>
                     )}
-                    {s.drawing && onRevokeDraw ? (
-                      <button type="button" className="tsh-btn is-warn" onClick={() => onRevokeDraw(s.id)} title={`Stop ${s.displayName} drawing and clear the drawing`}>
-                        Revoke
-                      </button>
-                    ) : s.drawRequested && onAllowDraw ? (
-                      <>
-                        <button type="button" className="tsh-btn is-on" data-testid="hud-draw-allow" onClick={() => onAllowDraw(s.id)} title={`Let ${s.displayName} draw`}>
-                          Allow
-                        </button>
-                        {onRevokeDraw && (
-                          <button type="button" className="tsh-btn" data-testid="hud-draw-deny" onClick={() => onRevokeDraw(s.id)} title={`Turn down ${s.displayName}'s request to draw`}>
-                            Deny
-                          </button>
-                        )}
-                      </>
-                    ) : null}
                     {s.handRaised && (
                       <button
                         type="button"
@@ -724,15 +619,33 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   const toolbarIds = shareToolbarIds({
     video: !!onVideoModeChange,
     videos: !!onToggleVideos,
-    annotate: true,
   });
-  const sepBefore = new Set(shareToolbarSeparators(toolbarIds).map((s) => s.before));
-  const drawAsk = students.filter((s) => s.drawRequested && !s.drawing).length;
+  const miniMode = mini && !inline;
+  const shownIds: Array<ShareToolbarId | ShareMiniId> = miniMode
+    ? miniExpanded
+      ? [...toolbarIds.filter((id) => id !== 'stop' && id !== 'grip'), 'more', 'stop']
+      : shareToolbarMiniIds()
+    : toolbarIds;
+  const sepBefore = new Set<string>(miniMode ? [] : shareToolbarSeparators(toolbarIds).map((s) => s.before));
   const chatShown = panel === 'chat' || !!chatWin;
   const rosterShown = panel === 'roster' || !!rosterWin;
-  const admitText = admitLabel(waiting.length, waiting[0]?.displayName);
-  const shareControl = (id: ShareToolbarId): ReactNode => {
+  const shareControl = (id: ShareToolbarId | ShareMiniId): ReactNode => {
     switch (id) {
+      case 'more':
+        return (
+          <button
+            type="button"
+            className="tsh-btn"
+            data-mini-toggle
+            data-testid="hud-more"
+            aria-expanded={miniExpanded}
+            onClick={() => setMiniExpanded((v) => !v)}
+            aria-label={miniExpanded ? 'Fewer controls' : 'More controls'}
+            title={miniExpanded ? 'Fewer controls (smaller black box for students)' : 'More controls'}
+          >
+            {miniExpanded ? '‹' : '⋯'}
+          </button>
+        );
       case 'grip':
         return (
           <span className="tsh-grip" title="Drag" aria-hidden>
@@ -775,7 +688,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             aria-pressed={videosOpen}
             onClick={onToggleVideos}
             aria-label={videosOpen ? 'Close student videos window' : 'Show student videos'}
-            title={videosOpen ? 'Close student videos window' : 'Student videos (2/4/6, pins, rotation)'}
+            title={videosOpen ? 'Close student videos window' : 'Student videos (2 / 4 / 6, pages)'}
           >
             <IconVideo size={14} />
           </button>
@@ -812,20 +725,6 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             {chatUnread > 0 && !chatShown ? <span className="tsh-count">{badgeText(chatUnread)}</span> : null}
           </button>
         );
-      case 'hands':
-        return (
-          <button
-            type="button"
-            className="tsh-btn"
-            aria-pressed={panel === 'hands'}
-            onClick={() => (sideWindowsAllowed && !inline ? toggleSide('roster') : togglePanel('hands'))}
-            aria-label="Raised hands"
-            title="Raised hands (listed first in the roster)"
-          >
-            <IconHand size={14} />
-            {hands.length > 0 && panel !== 'hands' ? <span className="tsh-count">{badgeText(hands.length)}</span> : null}
-          </button>
-        );
       case 'people':
         return (
           <button
@@ -834,14 +733,11 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             aria-pressed={rosterShown}
             onClick={() => toggleSide('roster')}
             aria-label={rosterShown ? 'Close roster' : 'Open roster'}
-            title={drawAsk ? `Roster: ${drawAsk} asking to draw` : 'Roster'}
+            title={hands.length > 0 ? `Roster (${hands.length} raised ${hands.length === 1 ? 'hand' : 'hands'}, listed first)` : 'Roster'}
+            data-testid="hud-roster"
           >
             <IconUsers size={14} />
-            {waitingCount > 0 && !rosterShown ? (
-              <span className="tsh-count" data-testid="tsh-people-count" style={{ background: BADGE_AMBER, color: BADGE_TEXT }}>
-                {badgeText(waitingCount)}
-              </span>
-            ) : null}
+            {hands.length > 0 && !rosterShown ? <span className="tsh-count" data-testid="hud-hands-count">{badgeText(hands.length)}</span> : null}
             {focusAlertCount > 0 ? (
               <span
                 className="tsh-count tsh-focus"
@@ -852,37 +748,6 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
                 ⛶{badgeText(focusAlertCount)}
               </span>
             ) : null}
-            {drawAsk > 0 ? <span className="tsh-pen-dot" aria-hidden /> : null}
-          </button>
-        );
-      case 'admit':
-        return (
-          <button
-            type="button"
-            className={waiting.length > 0 ? 'tsh-btn tsh-icon is-warn' : 'tsh-btn tsh-icon'}
-            disabled={waiting.length === 0}
-            onClick={() => (waiting.length > 1 ? onAdmitAll?.() : waiting[0] && onAdmit?.(waiting[0].id))}
-            aria-label={admitText}
-            title={admitText}
-          >
-            <IconUserPlus size={14} />
-          </button>
-        );
-      case 'annotate':
-        return (
-          <button
-            type="button"
-            className="tsh-btn"
-            aria-pressed={annotateOn}
-            onClick={() => ink?.setAnnotating(!annotateOn)}
-            aria-label={annotateOn ? 'Stop annotating' : 'Annotate'}
-            title={
-              annotateOn
-                ? 'Stop annotating (removes your marks)'
-                : 'Annotate the shared picture. Students see the marks.'
-            }
-          >
-            <IconPen size={14} />
           </button>
         );
       case 'stop':
@@ -896,7 +761,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             aria-label={props.stopLabel ?? 'Stop sharing screen'}
           >
             <IconScreen size={14} />
-            Stop
+            {miniMode ? null : 'Stop'}
           </button>
         );
       default:
@@ -907,16 +772,27 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   const tree = (
     <div
       ref={rootRef}
-      className={props.vertical ? 'tsh tsh-inline tsh-vertical' : inline ? 'tsh tsh-inline' : !panel && !notice && !sideNotice && !annotateOn ? 'tsh tsh-fill' : 'tsh'}
+      className={props.vertical ? 'tsh tsh-inline tsh-vertical' : inline ? 'tsh tsh-inline' : !panel && !notice && !sideNotice ? 'tsh tsh-fill' : 'tsh'}
       role="region"
       aria-label="Share controls"
     >
       <style>{HUD_CSS}</style>
-      <div className="tsh-sr" aria-live="polite">
-        {waitingLabel}
-      </div>
-      <div className="tsh-bar" role="toolbar" aria-label="Share tools" data-testid="share-toolbar" title={toolbarTitle}>
-        {toolbarIds.map((id) => (
+      <div
+        className="tsh-bar"
+        role="toolbar"
+        aria-label="Share tools"
+        data-testid="share-toolbar"
+        data-mini={miniMode ? (miniExpanded ? 'expanded' : 'mini') : undefined}
+        title={toolbarTitle}
+        onClickCapture={(e) => {
+          // Expanded mini row: a button acts and the row folds back in the
+          // same click, while the window may still be resized.
+          if (!miniMode || !miniExpanded) return;
+          const btn = (e.target as HTMLElement).closest('button');
+          if (btn && !btn.hasAttribute('data-mini-toggle')) setMiniExpanded(false);
+        }}
+      >
+        {shownIds.map((id) => (
           <Fragment key={id}>
             {sepBefore.has(id) ? <span className="tsh-sep" aria-hidden /> : null}
             {shareControl(id)}
@@ -937,42 +813,10 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
         </div>
       )}
 
-      {panel === 'hands' && (
-        <div className="tsh-panel">
-          <div className="tsh-panel-head">
-            <span className="tsh-panel-title">Raised hands</span>
-            <button type="button" className="tsh-btn" onClick={() => setPanel(null)} aria-label="Close hands">
-              Close
-            </button>
-          </div>
-          <div className="tsh-scroll">
-            {hands.length === 0 ? (
-              <p className="tsh-empty">No raised hands.</p>
-            ) : (
-              handsPage.shown.map((s) => (
-                <div className="tsh-person" key={s.id}>
-                  <Avatar name={s.displayName} size="sm" />
-                  <span className="tsh-person-name">{s.displayName}</span>
-                  <button type="button" className="tsh-btn" onClick={() => onLowerHand(s.id)}>
-                    Lower
-                  </button>
-                </div>
-              ))
-            )}
-            {handsPage.hidden > 0 && (
-              <button type="button" className="tsh-btn tsh-more" onClick={() => setHandsLimit((n) => n + ROSTER_PAGE)}>
-                Show {handsPage.next} more ({handsPage.hidden} not shown)
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {panel === 'roster' && (
         <div className="tsh-panel">
           <div className="tsh-panel-head">
             <span className="tsh-panel-title">Roster</span>
-            {waitingCount > 0 && <span className="tsh-chip">{waitingCount} waiting</span>}
             <button type="button" className="tsh-btn" onClick={() => setPanel(null)} aria-label="Close roster">
               Close
             </button>
@@ -981,20 +825,13 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
         </div>
       )}
 
-      <AnnotateTools
-        requests={students.filter((s) => s.drawRequested && !s.drawing).map((s) => ({ id: s.id, displayName: s.displayName }))}
-        drawers={students.filter((s) => !!s.drawing).map((s) => ({ id: s.id, displayName: s.displayName }))}
-        onAllow={onAllowDraw}
-        onDeny={onRevokeDraw}
-        onClearStudents={onClearDrawing}
-      />
       {chatWin && (
         <SideWindowPortal win={chatWin} title="Class chat">
           <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: 8, boxSizing: 'border-box' }}>{chat}</div>
         </SideWindowPortal>
       )}
       {rosterWin && (
-        <SideWindowPortal win={rosterWin} title={waitingCount > 0 ? `Roster · ${waitingCount} waiting` : 'Roster'}>
+        <SideWindowPortal win={rosterWin} title="Roster">
           <div className="tsh tsh-side" role="region" aria-label="Roster">
             <style>{HUD_CSS}</style>
             {rosterBody}
@@ -1083,48 +920,3 @@ export function InlineShareDock({
 }
 
 
-/**
- * Share controls → Roster: what students draw, with Clear / Revoke. The
- * shared picture is shown only where this window is not captured (or masked).
- */
-function HudDrawing({
-  holderName,
-  preview,
-  onRevoke,
-  onClear,
-}: {
-  holderName: string | null;
-  preview: 'video' | 'strokes';
-  onRevoke?: (participantId?: string) => void;
-  onClear?: () => void;
-}) {
-  const d = useShareDrawing();
-  const tracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }], { onlySubscribed: false });
-  const mine = tracks.find((t) => t.participant.isLocal && t.publication?.track);
-  if (!d || (!d.strokes.length && !holderName)) return null;
-  const aspect = typeof window !== 'undefined' && window.screen?.height ? window.screen.width / window.screen.height : 16 / 9;
-  return (
-    <div className="tsh-draw" style={{ marginBottom: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-        <span className="tsh-panel-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <IconPen size={12} /> {holderName ? `${holderName} ${holderName.includes(', ') ? 'are' : 'is'} drawing` : 'Drawing'}
-        </span>
-        <span style={{ flex: 1 }} />
-        {onClear && d.strokes.length > 0 && (
-          <button type="button" className="tsh-btn" onClick={onClear}>
-            Clear drawing
-          </button>
-        )}
-        {holderName && onRevoke && (
-          <button type="button" className="tsh-btn is-warn" onClick={() => onRevoke()}>
-            Revoke
-          </button>
-        )}
-      </div>
-      <div className="draw-preview" style={{ aspectRatio: preview === 'video' && mine ? undefined : String(aspect) }}>
-        {preview === 'video' && mine ? <VideoTrack trackRef={mine as TrackReference} /> : null}
-        <DrawOverlay aspect={preview === 'video' && mine ? undefined : aspect} interactive={false} />
-      </div>
-    </div>
-  );
-}

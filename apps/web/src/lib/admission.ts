@@ -3,34 +3,25 @@ import { prisma } from './db';
 import { ensureRedis, keys } from './redis';
 import { clampMaxVisible, rotateVisibleSample } from './sample';
 import { markAdmitted } from './attendanceService';
-import { CLASS_FULL_MESSAGE, classCapacity, seatsLeft } from './capacity';
-import { getSchoolSettings } from './schoolSettings';
+import { shouldAutoAdmit } from './admissionLogic';
 
-export class ClassFullError extends Error {
-  constructor() {
-    super(CLASS_FULL_MESSAGE);
-    this.name = 'ClassFullError';
-  }
-}
-
-type Tx = Prisma.TransactionClient;
 type WaitingWhere = Prisma.ParticipantWhereInput;
 
 /** WAITING → ADMITTED for these rows; returns the ids this call admitted. */
-async function flipToAdmitted(tx: Tx, where: WaitingWhere, limit: number | null): Promise<string[]> {
-  const waiting = await tx.participant.findMany({ where, select: { id: true }, orderBy: { createdAt: 'asc' } });
-  const ids = (limit == null ? waiting : waiting.slice(0, limit)).map((p) => p.id);
+async function flipToAdmitted(where: WaitingWhere): Promise<string[]> {
+  const waiting = await prisma.participant.findMany({ where, select: { id: true }, orderBy: { createdAt: 'asc' } });
+  const ids = waiting.map((p) => p.id);
   if (!ids.length) return [];
-  await tx.participant.updateMany({ where: { ...where, id: { in: ids } }, data: { status: 'ADMITTED' } });
+  // `where` keeps status WAITING, so a seat admitted concurrently is not counted twice.
+  await prisma.participant.updateMany({ where: { ...where, id: { in: ids } }, data: { status: 'ADMITTED' } });
   return ids;
 }
 
 /**
- * Admit waiting students (ids, or every waiting student with `all`).
+ * Admit student seats not yet in (ids, or all of them with `all`): called on
+ * arrival (lib/studentService, the manual join) and by the joining page's poll.
  *
- * - With a class-size cap, the count-then-admit runs under a per-room
- *   Postgres advisory lock, so concurrent admits (teacher clicks, waiting room
- *   off and students arriving at once) cannot overshoot the cap.
+ * - Classes have no size limit: every waiting student asked for is admitted.
  * - The Redis waiting / admitted sets are updated incrementally (SREM/SADD of
  *   the admitted ids). Rebuilding them from two full roster reads on every
  *   admit was O(class size) per student and lost concurrent updates.
@@ -47,25 +38,7 @@ export async function admitWaiting(
     : { roomId: room.id, role: 'STUDENT', status: 'WAITING', id: { in: opts.ids || [] } };
   if (!opts.all && !opts.ids?.length) return 0;
 
-  const settings = await getSchoolSettings();
-  const cap = classCapacity(settings.maxStudentsPerClass);
-
-  let ids: string[];
-  if (cap == null) {
-    ids = await flipToAdmitted(prisma, where, null);
-  } else {
-    ids = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`admit:${room.id}`}))`;
-      const pending = await tx.participant.count({ where });
-      if (!pending) return [];
-      const admittedCount = await tx.participant.count({
-        where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED' },
-      });
-      const seats = seatsLeft(cap, admittedCount, pending);
-      if (seats.full) throw new ClassFullError();
-      return flipToAdmitted(tx, where, seats.admit);
-    });
-  }
+  const ids = await flipToAdmitted(where);
   if (ids.length === 0) return 0;
 
   await markAdmitted(ids).catch((e) => console.error('attendance admit', e));
@@ -86,4 +59,27 @@ export async function admitWaiting(
   const max = clampMaxVisible(room.maxVisibleVideos);
   if ((await redis.scard(keys.visible(room.code))) < max) await rotateVisibleSample(room.code);
   return ids.length;
+}
+
+/** Lobby polls retry direct entry for one seat at most this often (races, transient errors). */
+export const DIRECT_ENTRY_RETRY_S = 10;
+
+/**
+ * Safety net for a seat still not in (called from the joining page's /state
+ * poll): admitting on arrival failed (a database or Redis hiccup) or raced.
+ * Returns true when this call admitted the seat.
+ */
+export async function admitIfDirectEntry(
+  room: Pick<Room, 'id' | 'code' | 'status'> & Partial<Pick<Room, 'maxVisibleVideos'>>,
+  seat: { id: string; roomId: string; role: string; status: string; studentId: string | null; classSessionId: string | null; displayName: string },
+): Promise<boolean> {
+  if (seat.roomId !== room.id || !shouldAutoAdmit(room, seat)) return false;
+  try {
+    const redis = await ensureRedis();
+    // Throttle per seat: a joining page polls every few seconds.
+    if ((await redis.set(`directentry:try:${seat.id}`, '1', 'EX', DIRECT_ENTRY_RETRY_S, 'NX')) !== 'OK') return false;
+  } catch {
+    return false; // Redis down: arrival-time direct entry still applies
+  }
+  return (await admitWaiting(room, { ids: [seat.id] })) > 0;
 }

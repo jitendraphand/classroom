@@ -275,11 +275,23 @@ input[type='time'].input {
     @apply relative flex h-[100dvh] max-h-[100dvh] w-full flex-col overflow-hidden bg-black;
   }
 
-  .stage-top-left {
-    @apply pointer-events-none absolute left-3 top-3 z-40 flex max-w-[calc(100vw-1.5rem)] items-center gap-2;
+  /* Student "Teacher is in the room" + class info "i": lower-left corner.
+     The controls are on the right edge, so the row stops short of them; on a
+     portrait phone (controls in a bottom row) it sits just above that row. */
+  .stage-bottom-left {
+    @apply pointer-events-none absolute z-40 flex items-center gap-2;
+    left: max(0.75rem, env(safe-area-inset-left, 0px));
+    bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 6rem);
   }
-  .stage-top-left > * {
+  .stage-bottom-left > * {
     pointer-events: auto;
+  }
+  @media (orientation: portrait) and (max-width: 700px) {
+    .stage-bottom-left {
+      bottom: calc(var(--student-controls-h, 112px) + 0.5rem);
+      max-width: calc(100vw - 1.5rem);
+    }
   }
   .stage-fullscreen-badge {
     @apply pointer-events-none min-w-0 rounded-full border border-white/15 bg-black/55 px-3 py-1.5 text-2xs font-semibold tracking-wide text-white backdrop-blur-md;
@@ -334,7 +346,8 @@ input[type='time'].input {
   .control-status-pill {
     @apply pointer-events-none fixed left-1/2 top-2 z-40 -translate-x-1/2 whitespace-nowrap rounded-full border border-amber-400/30 bg-black/70 px-2.5 py-1 text-[10px] font-semibold text-amber-200 backdrop-blur;
   }
-  /* Phone: "Teacher is in the room" and "Muted by teacher" stack, they do not overlap. */
+  /* Phone: "Muted by teacher" and the second status pill stack at the top
+     left ("Teacher is in the room" now sits in the lower-left corner). */
   @media (max-width: 700px) {
     .stage-fullscreen-badge {
       max-width: calc(100vw - 1.5rem);
@@ -343,14 +356,14 @@ input[type='time'].input {
     .control-status-pill {
       left: 0.75rem;
       right: auto;
-      top: 2.75rem;
+      top: 0.75rem;
       transform: none;
       white-space: normal;
       max-width: calc(100vw - 1.5rem);
       text-align: left;
     }
     .control-status-pill.is-second {
-      top: 4.75rem;
+      top: 2.75rem;
     }
   }
 
@@ -432,6 +445,32 @@ input[type='time'].input {
   .peers-float-pane {
     @apply fixed z-[34] overflow-hidden rounded-2xl border border-white/20 bg-surface-1/95 shadow-lift backdrop-blur-xl;
   }
+  /* Teacher Leave / End menu (LeaveEndMenu). */
+  .leave-end-menu {
+    @apply flex w-64 flex-col gap-1 rounded-xl border border-white/15 bg-surface-1 p-1.5 shadow-lift;
+  }
+  .leave-end-item {
+    @apply flex flex-col items-start rounded-lg px-3 py-2 text-left hover:bg-white/[0.08] focus-visible:bg-white/[0.08] focus-visible:outline-none;
+  }
+  .leave-end-item.is-danger {
+    @apply hover:bg-red-500/20 focus-visible:bg-red-500/20;
+  }
+  .leave-end-item.is-danger .leave-end-title {
+    @apply text-red-300;
+  }
+  .leave-end-title {
+    @apply text-sm font-semibold text-white;
+  }
+  .leave-end-sub {
+    @apply text-[11px] text-slate-400;
+  }
+  /* Class home: the grid IS the stage (no floating-window look). */
+  .peers-float-pane[data-fill='1'] {
+    @apply rounded-none border-0 bg-ink-950 shadow-none backdrop-blur-none;
+  }
+  .peers-float-pane[data-fill='1'] .peers-float-header {
+    @apply h-9 border-white/[0.06] bg-transparent px-3;
+  }
   .peers-float-pane[data-minimized='1'] {
     width: auto !important;
     min-width: 140px;
@@ -484,6 +523,12 @@ input[type='time'].input {
     font-size: 11px;
     font-weight: 700;
   }
+  .peers-float-header > * {
+    flex-shrink: 0;
+  }
+  .peers-float-header .peers-float-slot {
+    flex: none;
+  }
   .peers-float-slot.is-on {
     background: #1d4ed8;
     border-color: #93c5fd;
@@ -510,12 +555,27 @@ input[type='time'].input {
   .roster-row {
     @apply flex min-h-[30px] items-center gap-1.5 rounded-lg border border-transparent px-1.5 py-1 text-xs hover:bg-white/[0.04];
   }
+  /* Raised hand (or a draw request): listed first, with a solid amber bar,
+     a stronger tint and a numbered hand badge (1 = raised first). */
   .roster-row-raised {
-    @apply border-amber-400/30 bg-amber-500/10;
+    @apply border-amber-400/60 bg-amber-400/[0.16];
+    box-shadow: inset 4px 0 0 #fbbf24;
+  }
+  .roster-hand-badge {
+    @apply inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-ink-950;
   }
   /* The name wraps instead of being cut off; the campus/division meta gives way first. */
   .roster-name {
     @apply min-w-[4.5rem] flex-1 break-words font-medium leading-tight text-slate-100;
+  }
+  .roster-main {
+    @apply flex min-w-[6rem] flex-1 flex-col gap-0.5;
+  }
+  .roster-main .roster-name {
+    @apply min-w-0 flex-none;
+  }
+  .roster-chips {
+    @apply flex flex-wrap gap-1;
   }
   .roster-meta {
     @apply min-w-0 max-w-[40%] shrink truncate text-[10px] text-slate-400;
@@ -585,20 +645,25 @@ input[type='time'].input {
   .roster-icon-btn-warn {
     @apply bg-amber-500/15 text-amber-200 hover:bg-amber-500/25;
   }
+  /* Roster mic, three states (Nov 25). */
+  .roster-icon-btn-locked {
+    @apply bg-slate-500/15 text-slate-400 hover:bg-slate-500/25;
+  }
+  .roster-icon-btn-allowed {
+    @apply bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-400/50 hover:bg-amber-500/25;
+  }
+  .roster-icon-btn-live {
+    @apply bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30;
+  }
+  /* Remove: red; armed (second tap removes) solid red. */
+  .roster-icon-btn-danger {
+    @apply text-red-300 hover:bg-red-500/20 hover:text-red-200;
+  }
+  .roster-icon-btn-armed {
+    @apply bg-red-600 text-white hover:bg-red-500 hover:text-white;
+  }
   .roster-icon-btn-on {
     @apply bg-amber-500 text-ink-950 hover:bg-amber-400 hover:text-ink-950;
-  }
-  .waiting-toggle {
-    @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition;
-  }
-  .waiting-toggle.is-on {
-    @apply border-amber-400/40 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25;
-  }
-  .waiting-toggle.is-off {
-    @apply border-emerald-400/40 bg-emerald-500/15 text-emerald-100 hover:bg-emerald-500/25;
-  }
-  .roster-admit-all {
-    @apply inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-500/30;
   }
   .peer-pin-btn {
     @apply absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-black/60 text-slate-200 opacity-50 transition hover:bg-black/80 focus-visible:opacity-100;
@@ -623,6 +688,12 @@ input[type='time'].input {
   .float-panel {
     @apply fixed z-[45] flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-surface-1/95 shadow-lift backdrop-blur-xl;
     max-width: calc(100vw - 16px);
+  }
+  /* Corner handle of a resizable panel (roster, chat). */
+  .float-panel-resize {
+    @apply absolute bottom-0 right-0 h-5 w-5 cursor-nwse-resize;
+    touch-action: none;
+    background: linear-gradient(135deg, transparent 50%, rgba(148, 163, 184, 0.55) 50%, rgba(148, 163, 184, 0.55) 58%, transparent 58%, transparent 70%, rgba(148, 163, 184, 0.55) 70%, rgba(148, 163, 184, 0.55) 78%, transparent 78%);
   }
   .float-panel-minimized {
     @apply h-auto;
@@ -859,22 +930,10 @@ input[type='time'].input {
   padding: 4px 10px;
   pointer-events: none;
 }
-.draw-preview {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: 8px;
-  background: #05060a;
-}
-.draw-preview video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
 .teacher-toast {
   position: fixed;
-  right: 16px;
+  /* Clear of the whiteboard meeting bar on the right (Nov 25: Dismiss was under it). */
+  right: calc(16px + var(--wb-bar-right, 0px));
   bottom: 88px;
   z-index: 120;
   display: flex;
@@ -891,13 +950,33 @@ input[type='time'].input {
 }
 /* One-time share-position note: bottom-left so it never covers the draw-request
    Allow/Deny banner or other teacher toasts at bottom-right. */
+/* Teacher notice (e.g. "Camera must be on"): compact overlay at the top, not
+   an in-flow strip, so it never shrinks the whiteboard; right edge set inline
+   to clear the meeting bar (Nov 25). */
+.teacher-banner {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 125;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 2 * (var(--wb-bar-right, 0px) + 12px)));
+  border-radius: 12px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(40, 30, 8, 0.94);
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #fef3c7;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
 .teacher-toast.teacher-toast-left {
   right: auto;
   left: 16px;
   z-index: 60;
 }
-/* Raised hands: an in-flow bar in the classroom header, under the waiting-room
-   bar. It pushes content down instead of covering the class title or videos. */
+/* Raised hands: an in-flow bar in the classroom header. It pushes content down instead of covering the class title or videos. */
 .raised-hands-toast {
   @apply flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-violet-400/40 bg-violet-500/15 px-2 py-1 text-xs text-violet-50;
 }
@@ -978,4 +1057,78 @@ html.has-draw-toolbar .control-status-pill {
   html.has-draw-toolbar .control-status-pill.is-second {
     top: 4.75rem;
   }
+}
+
+/* Teacher speaking pop-up (Nov 25): unmuted students' cameras. */
+.speaking-tile {
+  width: min(42vw, 184px);
+}
+.speaking-tile-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 6px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.75), transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/*
+ * Reduced motion: people who ask their OS for less motion get no pulsing
+ * badges, sliding panels or animated pop-ups (also less GPU work on low-end
+ * devices). Video, the whiteboard and the laser pointer are content, not
+ * decoration, and are unaffected.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Teacher whiteboard: hands bar, permission and other notices stack at the
+   bottom right over the board (fixed: they never move the writing area).
+   Right edge set inline to clear the meeting bar and the board's scroll bar. */
+.wb-notice-stack {
+  position: fixed;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: min(440px, calc(100vw - 140px));
+  pointer-events: none;
+}
+.wb-notice-stack > * {
+  pointer-events: auto;
+}
+.wb-notice-stack > header {
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+/* iPad / iPhone fullscreen (Nov 27): a swipe that reaches the end of a list
+   (roster, chat, panels) must not carry on to the page, where iPadOS Safari
+   treats it as "leave fullscreen" (and other browsers bounce the page). */
+html,
+body {
+  overscroll-behavior: none;
+}
+.overflow-y-auto,
+.overflow-auto,
+.overflow-scroll,
+.overflow-y-scroll,
+.tsh-scroll {
+  overscroll-behavior: contain;
 }

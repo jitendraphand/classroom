@@ -1,0 +1,26 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+test('both teacher rosters expose Remove via the scoped leave endpoint (no Deny: no waiting room)', () => {
+  for (const file of ['ClassroomRoom', 'TeacherShareHud']) {
+    const src = readFileSync(`src/components/classroom/${file}.tsx`, 'utf8');
+    assert.doesNotMatch(src, /aria-label=\{`Deny /);
+  }
+  // Main roster (Nov 29): a symbol at the end of the row, two taps.
+  const room = readFileSync('src/components/classroom/ClassroomRoom.tsx', 'utf8');
+  assert.match(room, /<RemoveStudentButton name=\{p\.displayName\} onRemove=\{\(\) => void removeStudent\(p\.id\)\} \/>\n\s+<\/span>/);
+  assert.match(room, /`Tap again to remove \$\{name\} from the class`/);
+  assert.match(room, /<IconUserMinus size=\{14\} \/>/);
+  assert.match(readFileSync('src/components/classroom/TeacherShareHud.tsx', 'utf8'), /aria-label=\{`Remove /);
+  const leave = readFileSync('src/app/api/rooms/[code]/leave/route.ts', 'utf8');
+  assert.match(leave, /if \(!isRoomTeacher\) return/);
+  assert.match(leave, /roomId: room.id, role: 'STUDENT'/);
+  assert.match(leave, /status: 'LEFT'/);
+  assert.match(leave, /removeLiveKitParticipant/);
+});
+test('a removed student sees it on the joining page and can join again', () => {
+  const lobby = readFileSync('src/app/join/[code]/page.tsx', 'utf8');
+  assert.ok(lobby.indexOf('waiting && roomInfo?.meLeft') < lobby.indexOf('waiting && lobbyEnded'));
+  assert.match(lobby, /You were removed from the class/);
+});

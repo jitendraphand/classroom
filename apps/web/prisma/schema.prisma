@@ -49,6 +49,8 @@ model Teacher {
   email              String              @unique
   passwordHash       String
   name               String
+  /// "male" or "female". Null until the admin sets it; student pages then omit Sir/Ma'am.
+  gender             String?
   /// Stable meeting code reused for every class this teacher starts.
   permanentCode      String              @unique
   /// Disabled teachers cannot sign in; existing sessions stop working.
@@ -144,6 +146,10 @@ model Participant {
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   leftAt           DateTime?
+  /// The teacher denied or removed this seat (as opposed to the student pressing
+  /// Leave). Blocks direct entry for this student in this class session until
+  /// the teacher admits them again (lib/admissionLogic.ts).
+  removedByTeacher Boolean           @default(false)
   /// Set for students who came through the signed school-app link.
   studentId        String?
   student          Student?          @relation(fields: [studentId], references: [id], onDelete: SetNull)
@@ -154,6 +160,8 @@ model Participant {
 
   @@index([roomId, status])
   @@index([studentId])
+  /// Retention sweep (lib/retention.ts): LEFT students whose leftAt passed the cutoff.
+  @@index([status, leftAt])
 }
 
 enum MessageScope {
@@ -185,7 +193,10 @@ model TimetableSlot {
   id            String             @id @default(cuid())
   teacherId     String
   teacher       Teacher            @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  /// Primary campus (first of `campuses`); kept for indexes and older readers.
   campus        String
+  /// Every campus the slot covers (any combination). Read via audienceCampuses().
+  campuses      String[]           @default([])
   grade         String
   /// Combined divisions (e.g. ["A","B"]); ignored when allDivisions.
   divisions     String[]
@@ -206,6 +217,7 @@ model TimetableSlot {
 
   @@index([teacherId, weekday])
   @@index([campus, grade, weekday])
+  @@index([campuses], type: Gin)
   @@index([academicYear])
 }
 
@@ -228,8 +240,10 @@ model ScheduleOverride {
   /// MODIFY: substitute teacher; EXTRA: the teacher.
   teacherId    String?
   teacher      Teacher?       @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  /// EXTRA (and optionally MODIFY): audience.
+  /// EXTRA (and optionally MODIFY): audience. `campus` is the primary campus.
   campus       String?
+  /// Every campus of the audience (any combination); empty = just `campus`.
+  campuses     String[]       @default([])
   grade        String?
   divisions    String[]
   allDivisions Boolean        @default(false)
@@ -263,7 +277,10 @@ model ClassSession {
   teacher        Teacher            @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   roomId         String?
   room           Room?              @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  /// Primary campus (first of `campuses`).
   campus         String
+  /// Every campus of the class (any combination). Read via audienceCampuses().
+  campuses       String[]           @default([])
   grade          String
   divisions      String[]
   allDivisions   Boolean            @default(false)
@@ -283,6 +300,7 @@ model ClassSession {
 
   @@index([teacherId, sessionDate])
   @@index([campus, grade, sessionDate])
+  @@index([campuses], type: Gin)
   @@index([sessionDate])
   @@index([academicYear])
 }
@@ -449,6 +467,7 @@ model SchoolSetting {
   /// 0 = no cap. Otherwise at most this many student microphones open at once.
   maxOpenStudentMics  Int      @default(0)
   /// Null or 0 = no cap on students in one class.
+  /// Unused: classes have no size limit (the optional cap was removed 2026-11-26).
   maxStudentsPerClass Int?
   updatedAt           DateTime @updatedAt
 }

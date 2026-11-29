@@ -1,21 +1,33 @@
 import { whiteboardOn } from '@/lib/whiteboardServer';
 import { camWanted } from '@/lib/camOnDemand';
+import { studentCamMap } from '@/lib/studentCamera';
+import { studentCameraAllowed } from '@/lib/speakingRules';
 import { prisma } from '@/lib/db';
 import { endedSessionReason, getStudentSessionToken, resolveRoomAccess } from '@/lib/auth';
 import { recentTakeovers, wasReplaced } from '@/lib/deviceTakeoverServer';
+import { readClassEndedBy } from '@/lib/auditLog';
 import { jsonError, jsonOk } from '@/lib/response';
-import { clampMaxVisible, ensureSampleFresh, getVisibleSample } from '@/lib/sample';
+import { clampMaxVisible, ensureSampleFresh, getVideoPageInfo, getVisibleSample } from '@/lib/sample';
 import { ensureRedis, keys } from '@/lib/redis';
-import { audienceIncludes, formatAudience } from '@/lib/grades';
+import { audienceIncludes } from '@/lib/grades';
+import { formatStudentAudienceOf, studentPlaceLabel } from '@/lib/audienceLabels';
+import { loadAudienceLabels } from '@/lib/audienceLabelStore';
 import { manualStudentJoinAllowed } from '@/lib/schoolConfig';
 import { decodeFocus } from '@/lib/focusStatus';
 import { currentHolders, drawRequests } from '@/lib/drawServer';
 import { studentRosterPresence } from '@/lib/studentPresence';
 import { selectTeacherVideos } from '@/lib/droppedVideos';
 import { getSchoolSettings } from '@/lib/schoolSettings';
-import { classCapacity } from '@/lib/capacity';
 import { readMicBook, micQueueView } from '@/lib/micBook';
 import { memo, roomVersion, stateCacheMs } from '@/lib/roomStateCache';
+import { listActiveObservers } from '@/lib/adminObservers';
+import { syncObserverCameras } from '@/lib/observerSync';
+import { admitIfDirectEntry } from '@/lib/admission';
+import { nudgeRoomState } from '@/lib/roomNudge';
+
+function teacherGenderOf(g: string | null | undefined) {
+  return g === 'male' || g === 'female' ? g : null;
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +41,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const loadRoom = () => prisma.room.findUnique({
     where: { code },
     include: {
-      teacher: { select: { id: true, name: true } },
+      teacher: { select: { id: true, name: true, gender: true } },
       participants: {
         where: { status: { in: ['WAITING', 'ADMITTED'] } },
         orderBy: { createdAt: 'asc' },
@@ -56,12 +68,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
 
   // Always surface ENDED quickly so clients can kick to ended UI without auth edge-cases
   if (room.status === 'ENDED') {
+    const endedBy = await readClassEndedBy(room.code, room.sessionId);
     return jsonOk({
       code: room.code,
       name: room.name,
       status: 'ENDED',
       ended: true,
+      ...(endedBy ? { endedBy } : {}),
       teacherName: room.teacher.name,
+      teacherGender: teacherGenderOf(room.teacher.gender),
       public: true,
       maxVisibleVideos: clampMaxVisible(room.maxVisibleVideos),
       isTeacher: false,
@@ -75,7 +90,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const access = await resolveRoomAccess(room, { forceStudent });
   const isTeacher = access.isTeacher;
   const isStudent = access.mode === 'student';
-  // The teacher always gets a fresh read (roster, waiting list, presence).
+  // The teacher always gets a fresh read (roster, presence).
   if (isTeacher && cacheMs > 0) room = (await loadRoom()) ?? room;
 
   if (!isTeacher && !isStudent) {
@@ -93,12 +108,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       name: room.name,
       status: room.status,
       teacherName: room.teacher.name,
+      teacherGender: teacherGenderOf(room.teacher.gender),
       public: true,
       teacherSessionActive: !!access.teacher,
       teacherSessionName: access.teacher?.name ?? null,
       manualJoinAllowed: manualStudentJoinAllowed(),
       ...(replaced ? { replaced: true } : {}),
-      ...(meLeft ? { meLeft: true } : {}),
+      ...(meLeft ? { meLeft: true, me: { status: 'LEFT', role: 'STUDENT', displayName: access.student!.displayName, viaSchoolApp: !!access.student!.studentId } } : {}),
     });
   }
 
@@ -115,15 +131,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       stageRaw === 'screen' ? 'screen' : 'idle';
 
     if (me?.status !== 'ADMITTED') {
+      // Not in yet (admitting on arrival failed or raced): let the seat in now.
+      let myStatus: string | undefined = me?.status;
+      if (me && access.student && access.student.id === me.id && (await admitIfDirectEntry(room, access.student))) {
+        myStatus = 'ADMITTED';
+        nudgeRoomState(room.code, 'teacher');
+      }
       const myHand = me ? (await redis.sismember(keys.hands(code), me.id)) === 1 : false;
-      const settings = await getSchoolSettings();
-      const cap = classCapacity(settings.maxStudentsPerClass);
-      const admittedCount = room.participants.filter((p) => p.role === 'STUDENT' && p.status === 'ADMITTED').length;
       return jsonOk({
         code: room.code,
         name: room.name,
         status: room.status,
         teacherName: room.teacher.name,
+        teacherGender: teacherGenderOf(room.teacher.gender),
         maxVisibleVideos: clampMaxVisible(room.maxVisibleVideos),
         isTeacher: false,
         actingAsStudent: forceStudent || (access.mode === 'student' && !!access.teacherOwns),
@@ -133,7 +153,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
               id: me.id,
               displayName: me.displayName,
               role: me.role,
-              status: me.status,
+              status: myStatus ?? me.status,
               viaSchoolApp: !!me.studentId,
               livekitIdentity: me.livekitIdentity,
               mutedByTeacher: false,
@@ -147,7 +167,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         visibleCount: 0,
         raisedHands: [],
         stageMode,
-        classFull: cap != null && admittedCount >= cap,
       });
     }
   }
@@ -156,7 +175,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const loadShared = async () => {
   await ensureSampleFresh(code);
   // Independent reads, issued together (ioredis pipelines them on one socket).
-  const [[{ visible }, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw], [settings, spotlightId, micBook], whiteboard] = await Promise.all([Promise.all([
+  const [[{ visible }, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw], [settings, spotlightId, micBook, obsRes], whiteboard] = await Promise.all([Promise.all([
     getVisibleSample(code),
     redis.smembers(keys.muted(code)),
     redis.smembers(keys.hands(code)),
@@ -172,11 +191,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     getSchoolSettings(),
     redis.get(keys.spotlight(code)),
     readMicBook(code),
+    listActiveObservers(code).catch(() => ({ observers: [] as string[], transitionedToInactive: false })),
   ]), whiteboardOn(code)]);
-  return { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard };
+  if (obsRes.transitionedToInactive) void syncObserverCameras(code, false);
+  return { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, activeObservers: obsRes.observers };
   };
   // Students: one computation per room version per worker, shared by every request.
-  const { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard } =
+  const { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, activeObservers } =
     isTeacher ? await loadShared() : await memo(`state-shared:${code}:${ver}`, cacheMs, loadShared);
   const drawingIds = new Set(drawHolders.map((h) => h.participantId));
   // Back-compat single holder: a drawing student sees their own allow (timer).
@@ -196,8 +217,6 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     return f ? { focus: f.focus, focusIphone: f.iphone } : {};
   };
 
-  const waiting = room.participants.filter((p) => p.status === 'WAITING' && p.role === 'STUDENT');
-
   // Roster details for the teacher: roll number, grade-division, late flag and
   // whether the student belongs to this class's timetabled audience.
   let classSession: {
@@ -211,7 +230,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     academicYear: string;
     scheduledStart: Date | null;
     scheduledEnd: Date | null;
-    teacher?: { name: string };
+    teacher?: { name: string; gender: string | null };
   } | null = null;
   const lateByStudent = new Map<string, boolean>();
   if (room.classSessionId) {
@@ -222,6 +241,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         select: {
           id: true,
           campus: true,
+          campuses: true,
           grade: true,
           divisions: true,
           allDivisions: true,
@@ -230,7 +250,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
           academicYear: true,
           scheduledStart: true,
           scheduledEnd: true,
-          teacher: { select: { name: true } },
+          teacher: { select: { name: true, gender: true } },
         },
       });
     // These fields do not change during a class: students share them for 30 s.
@@ -244,11 +264,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       for (const r of recs) lateByStudent.set(r.studentId, r.late);
     }
   }
+  const audienceLabels = await loadAudienceLabels().catch(() => undefined);
   const classInfo = classSession
     ? {
         subject: classSession.subject,
         teacherName: classSession.teacher?.name || room.teacher.name,
-        audience: formatAudience(classSession.campus, classSession.grade, classSession.divisions, classSession.allDivisions),
+        teacherGender: teacherGenderOf(classSession.teacher?.gender || room.teacher.gender),
+        audience: formatStudentAudienceOf(classSession, audienceLabels),
         scheduledStart: classSession.scheduledStart ? classSession.scheduledStart.toISOString() : null,
         scheduledEnd: classSession.scheduledEnd ? classSession.scheduledEnd.toISOString() : null,
         classSessionId: classSession.id,
@@ -261,7 +283,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     return {
       rollNumber: st?.rollNumber ?? null,
       sid: st?.externalId ?? null,
-      gradeDivision: st ? `${st.campus} · ${st.grade}-${st.division}` : null,
+      gradeDivision: st ? studentPlaceLabel(st, audienceLabels) : null,
       late: p.studentId ? lateByStudent.get(p.studentId) ?? false : false,
       onTimetable: !!st && !!classSession && audienceIncludes(classSession, st),
       viaSchoolApp: !!p.studentId,
@@ -271,6 +293,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // Explicit leave drops off after a short grace. A late heartbeat stays
   // listed as reconnecting (lib/studentPresence) so the count matches who is
   // still in the room.
+  const camMap = isTeacher ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : new Map<string, boolean>();
   const presence = isTeacher
     ? await studentRosterPresence(code)
     : { gone: new Set<string>(), reconnecting: new Set<string>() };
@@ -297,8 +320,16 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       ? room.participants.find((p) => p.id === access.student!.id)
       : null;
 
+  // A teacher-unmuted student may publish camera outside the sample (teacher's
+  // speaking pop-up), and an active admin observer lets all camera-on students
+  // publish low-layer video without flooding the teacher.
+  const observerActive = activeObservers.length > 0;
+  const meUnmuted = !!me && me.role === 'STUDENT' && !me.mutedByTeacher && !mutedIds.includes(me.id);
+  const meSpotlighted = !!me && !!spotlight && spotlight.participantId === me.id;
+  const camForTeacher =
+    isTeacher || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted }) : false);
   const canPublishVideo =
-    isTeacher || (me ? visible.includes(me.livekitIdentity) : false);
+    isTeacher || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted, observerActive }) : false);
 
   const mePayload = me
     ? {
@@ -310,13 +341,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         livekitIdentity: me.livekitIdentity,
         mutedByTeacher: me.mutedByTeacher || mutedIds.includes(me.id),
         canPublishVideo,
+        camForTeacher,
         inVisibleSample: canPublishVideo,
-        /** Publish camera video now (in the sample AND the teacher shows the video panel, or spotlighted). */
+        /** Publish camera video now (in the sample AND the teacher shows the video panel, spotlighted, or observed). */
         camWanted: camWanted({
           isTeacher,
           inSample: canPublishVideo,
           panelRaw,
-          spotlighted: !!spotlight && spotlight.participantId === me.id,
+          spotlighted: meSpotlighted || meUnmuted,
+          observerActive,
         }),
         handRaised: raisedHands.includes(me.id),
         drawRequested: drawReqAt.has(me.id),
@@ -345,6 +378,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
             drawRequestedAt: drawReqAt.get(p.id) ?? null,
             reconnecting: presence.reconnecting.has(p.livekitIdentity),
             studentId: p.studentId,
+            /** Camera on (student's report): the teacher may only unmute these. */
+            camOn: camMap.get(p.livekitIdentity) === true,
           }
         : {}),
       drawing: p.role === 'STUDENT' && drawingIds.has(p.id),
@@ -379,27 +414,20 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
 
   return jsonOk({
     code: room.code,
-    name: room.name,
+    // Readable title (Nov 25): "Physics · Airport Campus · Grade 7 · …", not the stored codes.
+    name: classInfo ? [classInfo.subject, classInfo.audience].filter(Boolean).join(' · ') || room.name : room.name,
     status: room.status,
     maxVisibleVideos: clampMaxVisible(room.maxVisibleVideos),
-    waitingRoomOn: room.waitingRoomOn,
     teacherName: room.teacher.name,
+    teacherGender: teacherGenderOf(room.teacher.gender),
     isTeacher,
     actingAsStudent: forceStudent || (access.mode === 'student' && !!access.teacherOwns),
     teacherSessionActive: !!access.teacher,
     me: mePayload,
-    waiting: isTeacher
-      ? waiting.map((p) => ({
-          id: p.id,
-          displayName: p.displayName,
-          createdAt: p.createdAt,
-          ...rosterInfo(p),
-        }))
-      : undefined,
     classSession: classSession
       ? {
           subject: classSession.subject,
-          audience: formatAudience(classSession.campus, classSession.grade, classSession.divisions, classSession.allDivisions),
+          audience: classInfo?.audience || '',
           adHoc: classSession.adHoc,
         }
       : null,
@@ -424,11 +452,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     drawRequestCount: isTeacher ? drawReqs.length : undefined,
     /** Teacher: students whose newer device took over their seat (toast). */
     takeovers: isTeacher ? await recentTakeovers(code) : undefined,
+    /** Teacher: student-video page (Prev / Next, "Page 2 of 9"); `order` = tile order. */
+    videoPage: isTeacher ? await getVideoPageInfo(code) : undefined,
     sampleNote:
       'Only a rotating sample of students publish video to the teacher. Everyone keeps a local preview and may appear visible.',
-    classFull: false,
     spotlight,
     micLimit: settings.maxOpenStudentMics,
     micQueue: isTeacher ? micQueue : undefined,
+    observerIdentities: !isTeacher && activeObservers.length ? activeObservers : undefined,
   });
 }

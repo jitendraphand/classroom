@@ -11,31 +11,30 @@ after(async () => {
   if (!skip) await disconnect();
 });
 
-test('concurrent admits never exceed the class-size cap; Redis sets and admittedAt follow', { skip }, async () => {
+test('concurrent admits admit every waiting student (no class-size limit); Redis sets and admittedAt follow', { skip }, async () => {
   const { prisma } = await import('../../src/lib/db');
   const { ensureRedis, keys } = await import('../../src/lib/redis');
-  const { admitWaiting, ClassFullError } = await import('../../src/lib/admission');
-  const { updateSchoolSettings } = await import('../../src/lib/schoolSettings');
-  await updateSchoolSettings({ maxStudentsPerClass: 5 });
+  const { admitWaiting } = await import('../../src/lib/admission');
   const { room, cs, students } = await seedRoom({ students: 12, waiting: true });
+  // A limit saved before the cap was removed must not matter.
+  await prisma.schoolSetting.upsert({ where: { id: 'default' }, update: { maxStudentsPerClass: 5 }, create: { id: 'default', maxStudentsPerClass: 5 } });
   const redis = await ensureRedis();
   await redis.sadd(keys.waiting(room.code), ...students.map((s) => s.participant.id));
 
   const pairs = [];
   for (let i = 0; i < students.length; i += 2) pairs.push(students.slice(i, i + 2).map((s) => s.participant.id));
-  const results = await Promise.allSettled(pairs.map((ids) => admitWaiting(room, { ids })));
-  const admitted = results.reduce((n, r) => n + (r.status === 'fulfilled' ? r.value : 0), 0);
-  assert.equal(admitted, 5);
-  for (const r of results) if (r.status === 'rejected') assert.ok(r.reason instanceof ClassFullError, String(r.reason));
+  // Overlapping requests too (the same seat asked for twice is admitted once).
+  pairs.push([students[0]!.participant.id, students[11]!.participant.id]);
+  const results = await Promise.all(pairs.map((ids) => admitWaiting(room, { ids })));
+  assert.ok(results.reduce((n, r) => n + r, 0) >= 12);
 
   const inDb = await prisma.participant.count({ where: { roomId: room.id, status: 'ADMITTED' } });
-  assert.equal(inDb, 5);
-  assert.equal(await redis.scard(keys.admitted(room.code)), 5);
-  assert.equal(await redis.scard(keys.waiting(room.code)), 7);
+  assert.equal(inDb, 12);
+  assert.equal(await redis.scard(keys.admitted(room.code)), 12);
+  assert.equal(await redis.scard(keys.waiting(room.code)), 0);
   const stamped = await prisma.attendanceRecord.count({ where: { classSessionId: cs.id, admittedAt: { not: null } } });
-  assert.equal(stamped, 5);
+  assert.equal(stamped, 12);
   assert.equal((await prisma.room.findUniqueOrThrow({ where: { id: room.id } })).status, 'LIVE');
-  await updateSchoolSettings({ maxStudentsPerClass: null });
 });
 
 test('retention removes only old LEFT student rows', { skip }, async () => {
@@ -48,4 +47,45 @@ test('retention removes only old LEFT student rows', { skip }, async () => {
   assert.equal(await pruneOldParticipants(new Date(), 30), 1);
   assert.equal(await prisma.participant.count({ where: { roomId: room.id } }), 2);
   assert.equal(await pruneOldParticipants(new Date(), 0), 0);
+});
+
+test('no waiting room: a student who left or was removed comes straight back in', { skip }, async () => {
+  const { prisma } = await import('../../src/lib/db');
+  const { randomUUID } = await import('node:crypto');
+  const { admitIfDirectEntry } = await import('../../src/lib/admission');
+  const { room, cs, students } = await seedRoom({ students: 2 });
+  const newSeat = (s: (typeof students)[number]) =>
+    prisma.participant.create({
+      data: {
+        roomId: room.id,
+        displayName: s.student.name,
+        role: 'STUDENT',
+        status: 'WAITING',
+        livekitIdentity: `student_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        sessionToken: randomUUID(),
+        studentId: s.student.id,
+        classSessionId: cs.id,
+        mutedByTeacher: true,
+      },
+    });
+
+  const [self, removed] = students;
+  await prisma.participant.update({ where: { id: self!.participant.id }, data: { status: 'LEFT', leftAt: new Date() } });
+  const back = await newSeat(self!);
+  assert.equal(await admitIfDirectEntry(room, back), true);
+  assert.equal((await prisma.participant.findUniqueOrThrow({ where: { id: back.id } })).status, 'ADMITTED');
+
+  // Removed by the teacher: Remove is a kick, joining again lets them in.
+  await prisma.participant.update({
+    where: { id: removed!.participant.id },
+    data: { status: 'LEFT', leftAt: new Date(), removedByTeacher: true },
+  });
+  const again = await newSeat(removed!);
+  assert.equal(await admitIfDirectEntry(room, again), true);
+
+  // Never into an ended class.
+  const ended = await prisma.room.update({ where: { id: room.id }, data: { status: 'ENDED' } });
+  await prisma.participant.update({ where: { id: back.id }, data: { status: 'LEFT', leftAt: new Date() } });
+  const late = await newSeat(self!);
+  assert.equal(await admitIfDirectEntry(ended, late), false);
 });

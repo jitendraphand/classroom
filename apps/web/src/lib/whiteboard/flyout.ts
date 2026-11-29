@@ -43,3 +43,41 @@ export function flyoutReduce(s: FlyoutState, e: FlyoutEvent): FlyoutState {
 export function hoverOpenDelay(s: FlyoutState): number {
   return s.open ? 0 : HOVER_OPEN_MS;
 }
+
+type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * Where the open options go so they stay on screen (pure, unit-tested).
+ * `along` = offset from the bar's start (top of a vertical bar, left of a
+ * horizontal one), wanted level with the group button but pulled back so the
+ * whole menu fits; `maxAlong` / `maxAcross` cap its size (it scrolls inside
+ * when even that does not fit, e.g. a phone in landscape).
+ */
+export function fitFlyout(o: {
+  vertical: boolean;
+  side: 'after' | 'before';
+  want: number;
+  root: Box;
+  fly: { w: number; h: number };
+  viewport: { w: number; h: number };
+  margin?: number;
+}): { along: number; maxAlong: number; maxAcross: number } {
+  const m = o.margin ?? 4;
+  const start = o.vertical ? o.root.y : o.root.x;
+  const span = o.vertical ? o.viewport.h : o.viewport.w;
+  const size = o.vertical ? o.fly.h : o.fly.w;
+  const maxAlong = Math.max(80, span - 2 * m);
+  const shown = Math.min(size, maxAlong);
+  // In page coordinates: no earlier than the margin, no later than span - size.
+  const abs = Math.min(Math.max(start + o.want, m), span - m - shown);
+  const along = Math.round(abs - start);
+  // Room beside the bar for the menu's other dimension.
+  const across = o.vertical
+    ? o.side === 'after'
+      ? o.viewport.w - (o.root.x + o.root.w) - 6 - m
+      : o.root.x - 6 - m
+    : o.side === 'after'
+      ? o.viewport.h - (o.root.y + o.root.h) - 6 - m
+      : o.root.y - 6 - m;
+  return { along, maxAlong: Math.round(maxAlong), maxAcross: Math.round(Math.max(80, across)) };
+}

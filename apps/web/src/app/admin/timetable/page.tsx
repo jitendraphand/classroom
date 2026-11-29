@@ -6,7 +6,9 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
-import { CampusSelect, DivisionSelect, DivisionsPicker, GradeSelect, defaultCampus, useGradeOptions } from '@/components/admin/GradePickers';
+import { assignedChoices } from '@/lib/assignedAudience';
+import type { Assignment } from '@/lib/grades';
+import { CampusSelect, CampusesPicker, DivisionSelect, DivisionsPicker, GradeSelect, defaultCampus, useGradeOptions } from '@/components/admin/GradePickers';
 import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
 import { modifyLabel, substituteProblem } from '@/lib/overrideRules';
@@ -14,12 +16,14 @@ import { academicYearChoices } from '@/lib/academicYear';
 import { formatDate } from '@/lib/timeFormat';
 import { slotClashes } from '@/lib/timetableClashes';
 
-type Teacher = { id: string; name: string; disabled: boolean };
+type Teacher = { id: string; name: string; disabled: boolean; assignments?: Assignment[] };
 type Slot = {
   id: string;
   teacherId: string;
   teacherName: string;
   campus: string;
+  /** Every campus the slot covers (primary first). */
+  campuses?: string[];
   grade: string;
   divisions: string[];
   allDivisions: boolean;
@@ -55,7 +59,8 @@ const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 const emptySlot = {
   teacherId: '',
-  campus: '',
+  /** Any combination of campuses, like divisions (Nov 25). */
+  campuses: [] as string[],
   grade: '',
   divisions: '',
   subject: '',
@@ -106,7 +111,7 @@ function TimetableEditor() {
     date: '',
     slotId: '',
     teacherId: '',
-    campus: '',
+    campuses: [] as string[],
     grade: '',
     divisions: '',
     subject: '',
@@ -167,9 +172,15 @@ function TimetableEditor() {
       setError('Pick at least one day.');
       return;
     }
+    const campuses = slotForm.campuses.length ? slotForm.campuses : [slotDefaultCampus].filter(Boolean);
+    if (!campuses.length) {
+      setError('Pick at least one campus.');
+      return;
+    }
     const body = {
       ...slotForm,
-      campus: slotForm.campus || defaultCampus(gradeOptions),
+      campus: campuses[0],
+      campuses,
       weekday: days[0],
       weekdays: editingId ? undefined : days,
       effectiveFrom: slotForm.effectiveFrom || null,
@@ -192,7 +203,7 @@ function TimetableEditor() {
     setSlotForm({
       ...emptySlot,
       teacherId: slotForm.teacherId,
-      campus: slotForm.campus,
+      campuses: slotForm.campuses,
       grade: slotForm.grade,
       divisions: slotForm.divisions,
       weekdays: slotForm.weekdays,
@@ -204,7 +215,7 @@ function TimetableEditor() {
     setEditingId(s.id);
     setSlotForm({
       teacherId: s.teacherId,
-      campus: s.campus,
+      campuses: s.campuses?.length ? s.campuses : [s.campus],
       grade: s.grade,
       divisions: s.allDivisions ? 'ALL' : s.divisions.join(', '),
       subject: s.subject,
@@ -241,12 +252,14 @@ function TimetableEditor() {
       setError(same);
       return;
     }
+    const ovCampuses = ov.campuses.length ? ov.campuses : [defaultCampus(gradeOptions)].filter(Boolean);
     const body = {
       kind: ov.kind,
       date: ov.date,
       slotId: ov.kind === 'EXTRA' ? null : ov.slotId || null,
       teacherId: ov.teacherId || null,
-      campus: ov.kind === 'EXTRA' ? ov.campus || defaultCampus(gradeOptions) || null : null,
+      campus: ov.kind === 'EXTRA' ? ovCampuses[0] || null : null,
+      campuses: ov.kind === 'EXTRA' ? ovCampuses : null,
       grade: ov.grade || null,
       divisions: ov.divisions || null,
       subject: ov.subject || null,
@@ -264,7 +277,7 @@ function TimetableEditor() {
       return;
     }
     setNotice('Change saved.');
-    setOv({ ...ov, slotId: '', teacherId: '', campus: '', grade: '', divisions: '', subject: '', start: '', end: '', note: '' });
+    setOv({ ...ov, slotId: '', teacherId: '', campuses: [], grade: '', divisions: '', subject: '', start: '', end: '', note: '' });
     void load();
   }
 
@@ -276,6 +289,11 @@ function TimetableEditor() {
   }
 
   const teachers = all?.teachers ?? view?.teachers ?? [];
+  // Weekly slots: only the chosen teacher's assigned campus / grade / divisions
+  // (one-off extra classes below keep every option).
+  const slotTeacher = teachers.find((t) => t.id === slotForm.teacherId);
+  const slotChoices = assignedChoices(slotTeacher?.assignments ?? [], slotForm.campuses, slotForm.grade);
+  const slotDefaultCampus = slotChoices.campuses.length === 1 ? slotChoices.campuses[0]! : '';
   const slotsForDate = (all?.slots ?? []).filter(
     (s) =>
       ov.date &&
@@ -410,7 +428,20 @@ function TimetableEditor() {
         <form onSubmit={(e) => void saveSlot(e)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block">
             <span className="label">Teacher</span>
-            <select className="input" required value={slotForm.teacherId} onChange={(e) => setSlotForm({ ...slotForm, teacherId: e.target.value })}>
+            <select
+              className="input"
+              required
+              value={slotForm.teacherId}
+              onChange={(e) => {
+                const id = e.target.value;
+                const t = teachers.find((x) => x.id === id);
+                // A new teacher: keep only the audience they are assigned.
+                const keep = assignedChoices(t?.assignments ?? [], slotForm.campuses, slotForm.grade);
+                const campuses = slotForm.campuses.filter((c) => keep.campuses.includes(c));
+                const grade = keep.grades.includes(slotForm.grade) && campuses.length === slotForm.campuses.length ? slotForm.grade : '';
+                setSlotForm({ ...slotForm, teacherId: id, campuses, grade, divisions: grade ? slotForm.divisions : '' });
+              }}
+            >
               <option value="">Choose…</option>
               {teachers.filter((t) => !t.disabled || t.id === slotForm.teacherId).map((t) => (
                 <option key={t.id} value={t.id}>
@@ -419,15 +450,23 @@ function TimetableEditor() {
               ))}
             </select>
           </label>
-          <label className="block">
-            <span className="label">Campus</span>
-            <CampusSelect
-              required
-              value={slotForm.campus || defaultCampus(gradeOptions)}
-              onChange={(c) => setSlotForm({ ...slotForm, campus: c })}
-              options={gradeOptions}
-            />
-          </label>
+          <div className="block sm:col-span-2 lg:col-span-1">
+            <span className="label">Campuses</span>
+            {!slotTeacher ? (
+              <p className="input text-slate-500">Choose a teacher first</p>
+            ) : !slotChoices.campuses.length ? (
+              <p className="input text-amber-300" data-testid="slot-no-assignments">
+                No classes assigned to {slotTeacher.name} (Teachers page). Use a one-off extra class instead.
+              </p>
+            ) : (
+              <CampusesPicker
+                value={slotForm.campuses.length ? slotForm.campuses : [slotDefaultCampus].filter(Boolean)}
+                onChange={(c) => setSlotForm({ ...slotForm, campuses: c })}
+                options={gradeOptions}
+                only={slotChoices.campuses}
+              />
+            )}
+          </div>
           <label className="block">
             <span className="label">Grade</span>
             <GradeSelect
@@ -435,11 +474,19 @@ function TimetableEditor() {
               value={slotForm.grade}
               onChange={(g) => setSlotForm({ ...slotForm, grade: g, divisions: g === slotForm.grade ? slotForm.divisions : '' })}
               options={gradeOptions}
+              only={slotChoices.grades}
             />
           </label>
           <div className="block sm:col-span-2 lg:col-span-1">
             <span className="label">Divisions</span>
-            <DivisionsPicker grade={slotForm.grade} value={slotForm.divisions} onChange={(d) => setSlotForm((f) => ({ ...f, divisions: d }))} options={gradeOptions} />
+            <DivisionsPicker
+              grade={slotForm.grade}
+              value={slotForm.divisions}
+              onChange={(d) => setSlotForm((f) => ({ ...f, divisions: d }))}
+              options={gradeOptions}
+              only={slotChoices.divisions}
+              allowAll={slotChoices.allowAll}
+            />
           </div>
           <label className="block">
             <span className="label">Subject</span>
@@ -586,10 +633,14 @@ function TimetableEditor() {
               </label>
               {ov.kind === 'EXTRA' && (
                 <>
-                  <label className="block">
-                    <span className="label">Campus</span>
-                    <CampusSelect required value={ov.campus || defaultCampus(gradeOptions)} onChange={(c) => setOv({ ...ov, campus: c })} options={gradeOptions} />
-                  </label>
+                  <div className="block sm:col-span-2 lg:col-span-1">
+                    <span className="label">Campuses</span>
+                    <CampusesPicker
+                      value={ov.campuses.length ? ov.campuses : [defaultCampus(gradeOptions)].filter(Boolean)}
+                      onChange={(c) => setOv({ ...ov, campuses: c })}
+                      options={gradeOptions}
+                    />
+                  </div>
                   <label className="block">
                     <span className="label">Grade</span>
                     <GradeSelect

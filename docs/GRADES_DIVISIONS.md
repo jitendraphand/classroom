@@ -5,7 +5,8 @@ their divisions. It fills every grade/division dropdown in the app:
 
 | Where | Control |
 |---|---|
-| Timetable: weekly slot form, one-off "Extra class" form | Grade select → division multi-select with **All divisions** |
+| Timetable: weekly slot form | Only the chosen teacher's assigned campuses, grades and divisions (**All divisions** only with a whole-grade assignment); the server refuses others (400) when the audience or teacher changes |
+| Timetable: one-off "Extra class" form | Every campus, grade and division (any audience, whatever the teacher's assignments) |
 | Timetable: "By grade-division" view | Grade select → division select (optional) |
 | Teachers: create / edit assignments | Chips + grade select → division select (or **All divisions**) |
 | Attendance reports (admin and teacher) and Students filters | Grade select → division select ("Any") |

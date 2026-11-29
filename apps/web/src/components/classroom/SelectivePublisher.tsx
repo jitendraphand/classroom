@@ -16,10 +16,29 @@ import {
   type Participant,
 } from 'livekit-client';
 import { useEffect, useRef, useState } from 'react';
-import { createVoiceTrack, onVoiceSettings, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
+import { createVoiceTrack, onVoiceSettings, voiceDelayMs, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
+import { isMobileOs } from '@/lib/audio/voiceSettings';
+import { delayedVideoTrack } from '@/lib/videoDelay';
+
+/**
+ * Camera and microphone are published in ONE named stream (Nov 29). Without a
+ * name the SFU gave each track its own stream id (msid "PA_…|TR_…"), so the
+ * receiving browser treated them as unrelated and never lip-synced them: on a
+ * real network the audio and video jitter buffers drifted apart. With a shared
+ * stream they form one sync group and the browser keeps them aligned (adding
+ * a little delay to whichever is early).
+ */
+export const AV_STREAM = 'av';
 import { cameraProfile, studentCamera, teacherCamera } from '@/lib/videoQuality';
 import { withNegotiationRetry } from '@/lib/joinPacingLogic';
 import { enqueueLocalPublish, safeStop, unpublishThenStop } from './localPublish';
+import { micPublishAllowed, ownMicCurrent } from '@/lib/audioPolicy';
+import {
+  buildMediaIssue,
+  queryMediaPermission,
+  withPermissionPrompt,
+  type MediaAccessIssue,
+} from '@/lib/permissions';
 
 /** Human-readable camera failure. Shown instead of publishing a fake camera. */
 export function cameraErrorMessage(err: unknown): string {
@@ -48,7 +67,7 @@ export function cameraErrorMessage(err: unknown): string {
  * published: cloning does not open the device a second time, so mobile
  * browsers and drivers that only allow one capture keep working, and stopping
  * the published clone never freezes the preview. If the camera cannot be
- * opened, nothing is published and `onCameraError` explains why.
+ * opened, nothing is published and `onCameraError` / `onCameraIssue` explain why.
  */
 export function SelectivePublisher({
   isTeacher,
@@ -56,10 +75,15 @@ export function SelectivePublisher({
   camWanted = true,
   mutedByTeacher,
   camDesired,
+  camDeviceNeeded = true,
   micDesired,
   localCamStream,
   setLocalCamStream,
   onCameraError,
+  onCameraIssue,
+  onMicIssue,
+  camRetryTick = 0,
+  micRetryTick = 0,
 }: {
   /** Teacher: 720p simulcast camera; student: small single-layer camera. */
   isTeacher: boolean;
@@ -68,10 +92,20 @@ export function SelectivePublisher({
   camWanted?: boolean;
   mutedByTeacher: boolean;
   camDesired: boolean;
+  /**
+   * Student camera standby (lib/cameraStandby): false while nothing needs the
+   * camera. The device is then closed but the camera stays "on" (camDesired);
+   * it reopens as soon as this turns true. Teachers always pass true.
+   */
+  camDeviceNeeded?: boolean;
   micDesired: boolean;
   localCamStream: MediaStream | null;
   setLocalCamStream: (s: MediaStream | null) => void;
-  onCameraError: (message: string | null) => void;
+  onCameraError?: (message: string | null) => void;
+  onCameraIssue?: (issue: MediaAccessIssue | null) => void;
+  onMicIssue?: (issue: MediaAccessIssue | null) => void;
+  camRetryTick?: number;
+  micRetryTick?: number;
 }) {
   const { localParticipant } = useLocalParticipant();
   const room = useRoomContext();
@@ -80,27 +114,144 @@ export function SelectivePublisher({
   const camSourceRef = useRef<MediaStreamTrack | null>(null);
   const micTrackRef = useRef<LocalAudioTrack | null>(null);
   const videoGen = useRef(0);
+  const [camRecoveryTick, setCamRecoveryTick] = useState(0);
+  // A student can learn it entered the sample (server push) a moment before the
+  // SFU grants the camera; retry the publish when our permissions change.
+  const [permTick, setPermTick] = useState(0);
 
+  const camDesiredRef = useRef(camDesired);
+  camDesiredRef.current = camDesired;
+  const camNeededRef = useRef(camDeviceNeeded);
+  camNeededRef.current = camDeviceNeeded;
+  const micDesiredRef = useRef(micDesired);
+  micDesiredRef.current = micDesired;
+  const mutedRef = useRef(mutedByTeacher);
+  mutedRef.current = mutedByTeacher;
+  const localCamRef = useRef(localCamStream);
+  localCamRef.current = localCamStream;
+  const onCameraIssueRef = useRef(onCameraIssue);
+  onCameraIssueRef.current = onCameraIssue;
+  const onMicIssueRef = useRef(onMicIssue);
+  onMicIssueRef.current = onMicIssue;
+  const onCameraErrorRef = useRef(onCameraError);
+  onCameraErrorRef.current = onCameraError;
+
+  // Explicit Retry button for microphone.
+  useEffect(() => {
+    if (micRetryTick > 0) setPermTick((n) => n + 1);
+  }, [micRetryTick]);
+
+  // Watch browser permission changes (late grant in site settings → publish without rejoin).
+  useEffect(() => {
+    let cancelled = false;
+    let camStatus: PermissionStatus | null = null;
+    let micStatus: PermissionStatus | null = null;
+    const onCamChange = () => {
+      if (cancelled || !camStatus) return;
+      if (camStatus.state === 'granted' && camDesiredRef.current) {
+        onCameraErrorRef.current?.(null);
+        onCameraIssueRef.current?.(null);
+        setCamRecoveryTick((n) => n + 1);
+      } else if (camStatus.state === 'denied' && camDesiredRef.current) {
+        onCameraIssueRef.current?.(buildMediaIssue({ media: 'camera', permState: 'denied' }));
+      }
+    };
+    const onMicChange = () => {
+      if (cancelled || !micStatus) return;
+      if (micStatus.state === 'granted' && micDesiredRef.current && !mutedRef.current) {
+        onMicIssueRef.current?.(null);
+        setPermTick((n) => n + 1);
+      } else if (micStatus.state === 'denied' && micDesiredRef.current && !mutedRef.current) {
+        onMicIssueRef.current?.(
+          buildMediaIssue({ media: 'microphone', permState: 'denied', unmutedPrompt: !isTeacher })
+        );
+      }
+    };
+    void queryMediaPermission('camera').then(({ status }) => {
+      if (cancelled || !status) return;
+      camStatus = status;
+      status.addEventListener?.('change', onCamChange);
+    });
+    void queryMediaPermission('microphone').then(({ status }) => {
+      if (cancelled || !status) return;
+      micStatus = status;
+      status.addEventListener?.('change', onMicChange);
+    });
+    return () => {
+      cancelled = true;
+      camStatus?.removeEventListener?.('change', onCamChange);
+      micStatus?.removeEventListener?.('change', onMicChange);
+    };
+  }, [isTeacher]);
+
+  // Camera capture (separate from microphone so denying one never blocks the other).
   useEffect(() => {
     let cancelled = false;
     let stream: MediaStream | null = null;
+    let recoverTimer: number | null = null;
 
     async function setupLocal() {
-      if (!camDesired) {
-        localCamStream?.getTracks().forEach((t) => t.stop());
+      if (!camDesired || !camDeviceNeeded) {
+        // Off, or on but in standby: release the device (camera light off).
+        localCamRef.current?.getTracks().forEach((t) => t.stop());
         setLocalCamStream(null);
+        onCameraErrorRef.current?.(null);
+        onCameraIssueRef.current?.(null);
         return;
       }
+
+      // If we already have a live video track (e.g. a late permission event fired), keep it.
+      const existingLive = localCamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
+      if (existingLive) {
+        onCameraErrorRef.current?.(null);
+        onCameraIssueRef.current?.(null);
+        return;
+      }
+
+      // On iOS Safari, calling getUserMedia while backgrounded rejects; wait until visible.
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+
+      const secure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
+      const hasDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+      const pre = await queryMediaPermission('camera');
+      if (cancelled) return;
+      if (!secure || !hasDevices) {
+        setLocalCamStream(null);
+        onCameraErrorRef.current?.(cameraErrorMessage(null));
+        onCameraIssueRef.current?.(
+          buildMediaIssue({ media: 'camera', permState: pre.state, secureContext: secure, hasMediaDevices: hasDevices })
+        );
+        return;
+      }
+      if (pre.state === 'denied') {
+        setLocalCamStream(null);
+        onCameraErrorRef.current?.(cameraErrorMessage({ name: 'NotAllowedError' }));
+        onCameraIssueRef.current?.(buildMediaIssue({ media: 'camera', permState: 'denied' }));
+        return;
+      }
+
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: cameraProfile(isTeacher).capture,
-          audio: false,
-        });
+        stream = await withPermissionPrompt(() =>
+          navigator.mediaDevices.getUserMedia({
+            video: cameraProfile(isTeacher).capture,
+            audio: false,
+          })
+        );
       } catch (deviceErr) {
         console.warn('camera unavailable', deviceErr);
         if (!cancelled) {
           setLocalCamStream(null);
-          onCameraError(cameraErrorMessage(deviceErr));
+          const post = await queryMediaPermission('camera');
+          onCameraErrorRef.current?.(cameraErrorMessage(deviceErr));
+          onCameraIssueRef.current?.(
+            buildMediaIssue({
+              media: 'camera',
+              err: deviceErr,
+              permState: post.state === 'unknown' ? pre.state : post.state,
+              secureContext: secure,
+              hasMediaDevices: hasDevices,
+            })
+          );
         }
         return;
       }
@@ -108,24 +259,75 @@ export function SelectivePublisher({
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      onCameraError(null);
+      onCameraErrorRef.current?.(null);
+      onCameraIssueRef.current?.(null);
       setLocalCamStream(stream);
+
+      // iOS Safari / device switch: if the OS ends the video track on backgrounding
+      // or device unplug, re-acquire cleanly once the tab is visible again.
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack) {
+        vTrack.addEventListener(
+          'ended',
+          () => {
+            if (cancelled || !camDesiredRef.current || !camNeededRef.current) return;
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            if (recoverTimer) window.clearTimeout(recoverTimer);
+            recoverTimer = window.setTimeout(() => {
+              if (!cancelled && camDesiredRef.current && camNeededRef.current) setCamRecoveryTick((n) => n + 1);
+            }, 300);
+          },
+          { once: true }
+        );
+      }
     }
 
     void setupLocal();
     return () => {
       cancelled = true;
+      if (recoverTimer) window.clearTimeout(recoverTimer);
       stream?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camDesired]);
+  }, [camDesired, camDeviceNeeded, camRetryTick, camRecoveryTick]);
+
+  // Recover ended camera or mic tracks after backgrounding (iOS Safari) or hardware switch.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let visTimer: number | null = null;
+    const checkRecovery = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (visTimer) window.clearTimeout(visTimer);
+      visTimer = window.setTimeout(() => {
+        visTimer = null;
+        if (document.visibilityState === 'hidden') return;
+        if (camDesiredRef.current && camNeededRef.current) {
+          const live = localCamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
+          if (!live) setCamRecoveryTick((n) => n + 1);
+        }
+        if (micDesiredRef.current && !mutedRef.current && localParticipant) {
+          const pub = localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+          if (!ownMicCurrent(micTrackRef.current, pub)) {
+            setPermTick((n) => n + 1);
+          }
+        }
+      }, 300);
+    };
+    document.addEventListener('visibilitychange', checkRecovery);
+    window.addEventListener('pageshow', checkRecovery);
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    md?.addEventListener?.('devicechange', checkRecovery);
+    return () => {
+      if (visTimer) window.clearTimeout(visTimer);
+      document.removeEventListener('visibilitychange', checkRecovery);
+      window.removeEventListener('pageshow', checkRecovery);
+      md?.removeEventListener?.('devicechange', checkRecovery);
+    };
+  }, [localParticipant]);
 
   const previewTrack =
     localCamStream?.getVideoTracks().find((t) => t.readyState === 'live') ?? null;
 
-  // A student can learn it entered the sample (server push) a moment before the
-  // SFU grants the camera; retry the publish when our permissions change.
-  const [permTick, setPermTick] = useState(0);
   useEffect(() => {
     if (!room || isTeacher) return;
     const on = (_prev: unknown, p: Participant) => {
@@ -168,13 +370,17 @@ export function SelectivePublisher({
       if (gen !== videoGen.current) return;
 
       const clone = source.clone();
-      const track = new LocalVideoTrack(clone, undefined, true);
+      // Desktops: hold the camera back as long as noise removal holds the
+      // microphone back, so they reach students in step (lib/videoDelay).
+      const delayed = isMobileOs(navigator.userAgent || '', navigator.maxTouchPoints || 0) ? null : delayedVideoTrack(clone, voiceDelayMs);
+      const track = new LocalVideoTrack(delayed ?? clone, undefined, true);
       try {
         // Retry a negotiation timeout (join waves) instead of giving up the camera.
         const camOpts =
           isTeacher
             ? {
                 source: Track.Source.Camera,
+                stream: AV_STREAM,
                 simulcast: teacherCamera().simulcast,
                 videoEncoding: teacherCamera().encoding,
                 videoSimulcastLayers: teacherCamera().layers.map(
@@ -183,6 +389,7 @@ export function SelectivePublisher({
               }
             : {
                 source: Track.Source.Camera,
+                stream: AV_STREAM,
                 simulcast: studentCamera().simulcast,
                 videoEncoding: studentCamera().encoding,
               };
@@ -246,10 +453,19 @@ export function SelectivePublisher({
     let cancelled = false;
     const participant = localParticipant;
     if (!participant) return;
+    void permTick; // students: retry when the SFU grant arrives (unmute race) or mic recovers
     void enqueueLocalPublish(async () => {
       if (cancelled) return;
       // Teacher mute is authoritative — never publish audio while mutedByTeacher
       const want = micDesired && !mutedByTeacher;
+      // Our track is no longer the live published mic (SFU unpublished it on a
+      // grant change, or the device ended it): drop it, publish fresh below.
+      if (micTrackRef.current && !ownMicCurrent(micTrackRef.current, participant.getTrackPublication(Track.Source.Microphone)?.track)) {
+        const stale = micTrackRef.current;
+        micTrackRef.current = null;
+        await unpublishThenStop(participant, stale);
+        if (cancelled) return;
+      }
       if (want && micTrackRef.current && micKeyRef.current !== voiceKey) {
         const old = micTrackRef.current;
         micTrackRef.current = null;
@@ -257,24 +473,48 @@ export function SelectivePublisher({
         if (cancelled) return;
       }
       if (!want) {
+        onMicIssueRef.current?.(null);
         const track = micTrackRef.current;
         micTrackRef.current = null;
         if (track) {
           await unpublishThenStop(participant, track);
         }
         if (cancelled) return;
-        try {
-          await participant.setMicrophoneEnabled(false);
-        } catch {
-          /* publication already removed */
-        }
+        // Muted = nothing published and the mic device released. A muted
+        // publication (LiveKit mute) would keep the mic device open:
+        // on phones that keeps the call audio mode (quiet earpiece playback).
+        const stray = participant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined;
+        if (stray) await unpublishThenStop(participant, stray);
         return;
       }
-      try {
-        if (!micTrackRef.current) {
+      // Not granted yet (teacher just unmuted us): wait for the grant
+      // (ParticipantPermissionsChanged re-runs this) instead of a 403.
+      if (!micTrackRef.current && !micPublishAllowed(participant.permissions)) return;
+
+      if (!micTrackRef.current) {
+        // Wait until tab is visible before opening mic on iOS Safari.
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const secure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
+        const hasDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+        const pre = await queryMediaPermission('microphone');
+        if (cancelled || mutedByTeacher) return;
+        if (!secure || !hasDevices) {
+          onMicIssueRef.current?.(
+            buildMediaIssue({ media: 'microphone', permState: pre.state, secureContext: secure, hasMediaDevices: hasDevices })
+          );
+          return;
+        }
+        if (pre.state === 'denied') {
+          onMicIssueRef.current?.(
+            buildMediaIssue({ media: 'microphone', permState: 'denied', unmutedPrompt: !isTeacher })
+          );
+          return;
+        }
+
+        try {
           // Cleaned up (noise removal, teacher voice focus) where the device
           // can; otherwise the browser-processed mic. Never fails for that.
-          const track = await createVoiceTrack(isTeacher);
+          const track = await withPermissionPrompt(() => createVoiceTrack(isTeacher));
           if (cancelled || mutedByTeacher) {
             safeStop(track);
             return;
@@ -285,6 +525,7 @@ export function SelectivePublisher({
               () =>
                 participant.publishTrack(track, {
                   source: Track.Source.Microphone,
+                  stream: AV_STREAM,
                   audioPreset: AudioPresets.speech,
                   dtx: true,
                   // RED re-sends every Opus frame (~2x audio bitrate). Worth it for
@@ -309,21 +550,49 @@ export function SelectivePublisher({
           }
           micTrackRef.current = track;
           micKeyRef.current = voiceKey;
-        }
-        if (cancelled) return;
-        if (mutedByTeacher) {
-          await participant.setMicrophoneEnabled(false);
+          onMicIssueRef.current?.(null);
+          track.mediaStreamTrack?.addEventListener(
+            'ended',
+            () => {
+              if (!cancelled && micDesiredRef.current && !mutedRef.current && typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
+                setPermTick((n) => n + 1);
+              }
+            },
+            { once: true }
+          );
+        } catch (e) {
+          console.warn('mic', e);
+          if (!cancelled) {
+            const post = await queryMediaPermission('microphone');
+            onMicIssueRef.current?.(
+              buildMediaIssue({
+                media: 'microphone',
+                err: e,
+                permState: post.state === 'unknown' ? pre.state : post.state,
+                secureContext: secure,
+                hasMediaDevices: hasDevices,
+                unmutedPrompt: !isTeacher,
+              })
+            );
+          }
           return;
         }
-        await participant.setMicrophoneEnabled(true);
+      }
+      if (cancelled) return;
+      try {
+        // Our own track only (never LiveKit's enable-microphone helper: with no
+        // publication it would open a second, untracked mic). A server-side
+        // mute (teacher muted, then allowed again) is undone here.
+        const mine = micTrackRef.current;
+        if (mine?.isMuted) await mine.unmute();
       } catch (e) {
-        console.warn('mic', e);
+        console.warn('mic unmute', e);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [micDesired, mutedByTeacher, localParticipant, isTeacher, voiceKey]);
+  }, [micDesired, mutedByTeacher, localParticipant, isTeacher, voiceKey, permTick]);
 
   return null;
 }

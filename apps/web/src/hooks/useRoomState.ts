@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RoomEvent, type Room } from 'livekit-client';
 import { roomFetch, getClassroomRole } from '@/lib/classroomClient';
 import { STATE_TOPIC, jitterMs, nudgeDelayMs, statePollMs } from '@/lib/pollPolicy';
-import { isClassEndedPacket, noteClassEnded } from '@/lib/classEnded';
+import { endedByFromPacket, endedByFromUnknown, isClassEndedPacket, noteClassEnded } from '@/lib/classEnded';
 import {
   SIGNAL_TOPIC,
   applyDrawReqPush,
@@ -35,12 +35,13 @@ export type RoomState = {
   name: string;
   status: string;
   ended?: boolean;
+  /** Who ended the class, when known (admin end is surfaced to the teacher). */
+  endedBy?: 'teacher' | 'admin';
   public?: boolean;
   maxVisibleVideos: number;
-  /** Waiting room for this class session (teacher toggle; default on). */
-  waitingRoomOn?: boolean;
   isTeacher: boolean;
   teacherName: string;
+  teacherGender?: 'male' | 'female' | null;
   actingAsStudent?: boolean;
   me: {
     id: string;
@@ -52,6 +53,8 @@ export type RoomState = {
     livekitIdentity: string;
     mutedByTeacher: boolean;
     canPublishVideo: boolean;
+    /** Student camera is visible to the teacher (not solely because an observer is watching). */
+    camForTeacher?: boolean;
     inVisibleSample: boolean;
     /** Camera video wanted now (sample AND teacher panel shown). Missing on old servers. */
     camWanted?: boolean;
@@ -69,7 +72,6 @@ export type RoomState = {
     /** 1-based queue position while waiting to speak. */
     micPosition?: number | null;
   } | null;
-  waiting?: ({ id: string; displayName: string } & RosterInfo)[];
   admitted: ({
     focus?: import('@/lib/focusStatus').FocusStatus;
     focusIphone?: boolean;
@@ -79,6 +81,8 @@ export type RoomState = {
     livekitIdentity: string;
     mutedByTeacher: boolean;
     isVisible: boolean;
+    /** Teacher only: the student's camera is on (client report, Nov 25). Unmute needs it. */
+    camOn?: boolean;
     handRaised?: boolean;
     /** Teacher only: ms epoch the hand went up. */
     handRaisedAt?: number | null;
@@ -103,6 +107,7 @@ export type RoomState = {
   classInfo?: {
     subject: string;
     teacherName: string;
+    teacherGender?: 'male' | 'female' | null;
     audience: string;
     scheduledStart: string | null;
     scheduledEnd: string | null;
@@ -115,8 +120,6 @@ export type RoomState = {
   micLimit?: number;
   /** Teacher: students waiting for a speaking slot. */
   micQueue?: { id: string; name: string; source: 'teacher' | 'student'; position: number }[];
-  /** Waiting room: the class cannot take another student. */
-  classFull?: boolean;
   visibleIdentities: string[];
   visibleCount: number;
   raisedHands?: string[];
@@ -137,6 +140,10 @@ export type RoomState = {
   meLeft?: boolean;
   /** Teacher: recent device takeovers (toast). */
   takeovers?: import('@/lib/deviceTakeover').TakeoverNotice[];
+  /** Teacher: student-video page (lib/videoPages). `order` = tile order (pins first). */
+  videoPage?: { page: number; pages: number; pageSize: number; total: number; order: string[] } | null;
+  /** Active hidden admin observers (for StudentMediaPrivacy SFU permissions only). */
+  observerIdentities?: string[];
 };
 
 /** `{v:1,type:'mute',muted}` from the server → muted flag; anything else → null. */
@@ -179,12 +186,13 @@ export function useRoomState(code: string, intervalMs = 2000, room?: Room | null
           noteClassEnded(code);
           setState((prev) =>
             prev
-              ? { ...prev, status: 'ENDED', ended: true }
+              ? { ...prev, status: 'ENDED', ended: true, endedBy: endedByFromUnknown(data.endedBy) ?? prev.endedBy }
               : {
                   code,
                   name: data.name || 'Classroom',
                   status: 'ENDED',
                   ended: true,
+                  endedBy: endedByFromUnknown(data.endedBy),
                   maxVisibleVideos: 0,
                   isTeacher: false,
                   teacherName: '',
@@ -211,7 +219,7 @@ export function useRoomState(code: string, intervalMs = 2000, room?: Room | null
       }
       if (data.status === 'ENDED' || data.ended) {
         noteClassEnded(code);
-        setState({ ...data, status: 'ENDED', ended: true });
+        setState({ ...data, status: 'ENDED', ended: true, endedBy: endedByFromUnknown(data.endedBy) });
         stopped.current = true;
         setError('');
         return;
@@ -287,14 +295,16 @@ export function useRoomState(code: string, intervalMs = 2000, room?: Room | null
         if (isClassEndedPacket(raw)) {
           noteClassEnded(code);
           stopped.current = true;
+          const endedBy = endedByFromPacket(raw);
           setState((prev) =>
             prev
-              ? { ...prev, status: 'ENDED', ended: true }
+              ? { ...prev, status: 'ENDED', ended: true, ...(endedBy ? { endedBy } : {}) }
               : {
                   code,
                   name: 'Classroom',
                   status: 'ENDED',
                   ended: true,
+                  endedBy,
                   maxVisibleVideos: 0,
                   isTeacher: false,
                   teacherName: '',

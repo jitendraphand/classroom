@@ -13,7 +13,7 @@
  * SCHOOL_JOIN_MODE=signed:
  *   only /join?t=<JWT> (lib/schoolJwt.ts); plain parameters are refused.
  */
-import { ALL_DIVISIONS, MAX_CAMPUS_LENGTH, MAX_DIVISION_LENGTH, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
+import { ALL_DIVISIONS, MAX_CAMPUS_LENGTH, MAX_DIVISION_LENGTH, MAX_GRADE_LENGTH, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
 import { hasUnsignedJoinParams, readUnsignedFields, type UnsignedFields } from './joinParams';
 import { JoinTokenError, verifySchoolJoinToken, type JoinClaims, type SchoolJwtConfig } from './schoolJwt';
 
@@ -25,7 +25,7 @@ export function schoolJoinModeFromEnv(env: Record<string, string | undefined> = 
   return env.SCHOOL_JOIN_MODE?.trim().toLowerCase() === 'signed' ? 'signed' : 'unsigned';
 }
 
-export const UNSIGNED_LIMITS = { sid: 64, firstName: 50, lastName: 50, grade: 16, division: MAX_DIVISION_LENGTH, campus: MAX_CAMPUS_LENGTH, roll: 20 };
+export const UNSIGNED_LIMITS = { sid: 64, firstName: 50, lastName: 50, grade: MAX_GRADE_LENGTH, division: MAX_DIVISION_LENGTH, campus: MAX_CAMPUS_LENGTH, roll: 20 };
 const SID_RE = /^[A-Za-z0-9._:@/-]+$/;
 const NAME_RE = /^[\p{L}\p{M}\p{N} .'’-]+$/u;
 const GRADE_RE = /^[A-Za-z0-9 .-]+$/;
@@ -182,4 +182,46 @@ export function signedModeProblem(mode: SchoolJoinMode, cfg: SchoolJwtConfig): s
   }
   if (!cfg.publicKeyPem && cfg.secret && cfg.secret.length < 32) return 'SCHOOL_APP_JWT_SECRET is shorter than 32 characters; use a longer random secret.';
   return null;
+}
+
+/**
+ * Startup warning (SEC-02): unsigned links and the name form let anyone who
+ * knows a student ID, or a classmate's name, join as that student (the
+ * teacher still admits). Kept as the default so an existing school's joining
+ * keeps working; production should set SCHOOL_JOIN_MODE=signed and
+ * ALLOW_NAME_JOIN=false once the school app signs its links.
+ */
+export function unauthenticatedJoinWarning(env: Record<string, string | undefined> = process.env): string | null {
+  if (env.NODE_ENV !== 'production') return null;
+  const parts: string[] = [];
+  if (schoolJoinModeFromEnv(env) === 'unsigned') parts.push('SCHOOL_JOIN_MODE is unsigned (a plain link with a student ID signs in as that student)');
+  if (nameJoinAllowedFromEnv(env)) parts.push('the "Join the class" name form is on (ALLOW_NAME_JOIN)');
+  if (!parts.length) return null;
+  return `Students are not authenticated: ${parts.join('; ')}. Set SCHOOL_JOIN_MODE=signed and ALLOW_NAME_JOIN=false when the school app signs its links (docs/SCHOOL_APP_INTEGRATION.md).`;
+}
+
+/**
+ * The temporary homepage "Join the class" form (lib/joinClassForm.ts).
+ * ALLOW_NAME_JOIN=false turns it off (page, API and homepage button). On by
+ * default until the school app is integrated, so current joining is unchanged.
+ */
+export function nameJoinAllowedFromEnv(env: Record<string, string | undefined> = process.env): boolean {
+  return !/^(0|false|no|off)$/i.test(env.ALLOW_NAME_JOIN?.trim() ?? '');
+}
+
+/**
+ * Most new name-form students (`WEB-…` records) one class (campus, grade and
+ * division) may gain per day (SEC-03), so a script cannot fill the student
+ * list and reports with junk names. A real class is far smaller; per class,
+ * not per IP, because a school's pupils share one NAT address.
+ * NEW_NAME_JOINS_PER_CLASS_PER_DAY, 0 = no cap.
+ */
+export function newNameJoinsPerClassFromEnv(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.NEW_NAME_JOINS_PER_CLASS_PER_DAY?.trim();
+  const n = Number(raw);
+  return raw && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 150;
+}
+
+export function newNameJoinKey(claims: { campus: string | null; grade: string; division: string }): string {
+  return `ratelimit:join:newname:${(claims.campus ?? '').toLowerCase()}|${claims.grade.toLowerCase()}|${claims.division.toLowerCase()}`;
 }

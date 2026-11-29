@@ -13,10 +13,13 @@ import {
 import { cn } from '@/lib/cn';
 import {
   clampFloat,
+  findFreeSpot,
+  fitsAt,
   isDrag,
   parseStoredPos,
   type FloatInsets,
   type FloatPos,
+  type FloatRect,
 } from '@/lib/floatGeometry';
 
 export type { FloatPos } from '@/lib/floatGeometry';
@@ -29,7 +32,7 @@ const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayout
 
 /**
  * Viewport area floats may occupy: below the element marked
- * `data-float-bound="top"` (teacher header with the Admit control), above
+ * `data-float-bound="top"` (teacher header with the raised-hands bar), above
  * `data-float-bound="bottom"` (control bar) and left of
  * `data-float-bound="right"` (phone landscape control rail), so a panel can
  * never hide them.
@@ -48,6 +51,56 @@ export function floatInsets(): FloatInsets {
     if (side === 'right') insets.right = Math.max(insets.right, Math.min(window.innerWidth / 2, window.innerWidth - r.left));
   });
   return insets;
+}
+
+/** Fired when a `data-float-bound` bar appears or goes (e.g. the whiteboard meeting bar). */
+export const FLOAT_BOUNDS_EVENT = 'classroom:float-bounds';
+
+/** Tell open floats to re-clamp against the current bound bars (Nov 25). */
+export function notifyFloatBounds() {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(FLOAT_BOUNDS_EVENT));
+}
+
+/**
+ * Stacking order of the open floats in this page (Nov 27): the one opened or
+ * touched last is on top, so a newly opened roster never hides under the
+ * chat. z-index 46… stays below the whiteboard meeting bar (110) and toasts.
+ */
+const FLOAT_Z_BASE = 46;
+const floatStack: HTMLElement[] = [];
+function raiseFloat(el: HTMLElement) {
+  const i = floatStack.indexOf(el);
+  if (i >= 0) floatStack.splice(i, 1);
+  floatStack.push(el);
+  for (let k = floatStack.length - 1; k >= 0; k--) {
+    if (!floatStack[k]!.isConnected) floatStack.splice(k, 1);
+  }
+  floatStack.forEach((f, k) => {
+    f.style.zIndex = String(FLOAT_Z_BASE + k);
+  });
+}
+
+/** The other open floats in this page (to open a new one in a free spot). */
+function otherFloatRects(self: HTMLElement | null): FloatRect[] {
+  if (typeof document === 'undefined') return [];
+  return [...document.querySelectorAll<HTMLElement>('[data-float-pane]')]
+    .filter((el) => el !== self)
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }));
+}
+
+/** A remembered panel size `{ w, h }`, or null. */
+export function parseStoredSize(raw: string | null): { w: number; h: number } | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { w?: unknown; h?: unknown };
+    if (typeof v.w === 'number' && typeof v.h === 'number' && v.w > 0 && v.h > 0 && Number.isFinite(v.w) && Number.isFinite(v.h)) return { w: v.w, h: v.h };
+  } catch {
+    /* ignore */
+  }
+  return null;
 }
 
 function viewportSize() {
@@ -95,6 +148,12 @@ export function useFloatDrag(opts: {
   extraInsets?: () => Partial<FloatInsets>;
   /** Re-read storage and re-clamp when this changes (whiteboard open/close). */
   insetKey?: string;
+  /**
+   * Takes part in the floats' stacking order and free-spot placement (default
+   * true). False for a pane that is not floating right now (the class video
+   * grid filling the stage behind everything, Nov 29).
+   */
+  stack?: boolean;
 }) {
   const { id, paneRef } = opts;
   const defaultRef = useRef(opts.defaultPos);
@@ -104,10 +163,12 @@ export function useFloatDrag(opts: {
   const extraRef = useRef(opts.extraInsets);
   extraRef.current = opts.extraInsets;
   const insetKey = opts.insetKey ?? '';
+  const stack = opts.stack !== false;
 
   const desired = useRef<FloatPos | null>(null);
   const [pos, setPos] = useState<FloatPos | null>(null);
   const [maxH, setMaxH] = useState<number | null>(null);
+  const [maxW, setMaxW] = useState<number | null>(null);
   const drag = useRef<{ pointerId: number; px: number; py: number; x: number; y: number; active: boolean } | null>(null);
 
   const clampNow = useCallback(
@@ -132,17 +193,66 @@ export function useFloatDrag(opts: {
     const insets = floatInsets();
     const avail = Math.max(120, window.innerHeight - insets.top - insets.bottom - 8);
     setMaxH((prev) => (prev === avail ? prev : avail));
+    // Never wider than the room left of the right-hand toolbar (Nov 25).
+    const extra = extraRef.current?.() ?? {};
+    const availW = Math.max(
+      140,
+      window.innerWidth - Math.max(insets.left, extra.left ?? 0) - Math.max(insets.right, extra.right ?? 0) - 8
+    );
+    setMaxW((prev) => (prev === availW ? prev : availW));
     if (!want) return;
     const next = clampNow(want);
     setPos((prev) => (prev && prev.x === next.x && prev.y === next.y ? prev : next));
   }, [clampNow]);
 
-  // Restore (or default) before paint so the panel does not jump.
+  // Restore (or default) before paint so the panel does not jump. A stored
+  // spot from another screen size that no longer fits whole is dropped, and
+  // the pane opens where it covers no other open float (Nov 27).
   useIsoLayoutEffect(() => {
+    const el = paneRef.current;
+    const inMain = !!el && el.ownerDocument === document && stack;
+    if (el && inMain) {
+      el.dataset.floatPane = id;
+      raiseFloat(el);
+    } else if (el) {
+      // Not floating (e.g. the video grid filling the stage): out of the order.
+      delete el.dataset.floatPane;
+      el.style.zIndex = '';
+      const i = floatStack.indexOf(el);
+      if (i >= 0) floatStack.splice(i, 1);
+    }
     const stored = parseStoredPos(readFloatPref(id));
-    desired.current = stored ?? defaultRef.current();
+    let want = stored ?? defaultRef.current();
+    if (el && inMain) {
+      const r = el.getBoundingClientRect();
+      const size = { w: r.width, h: r.height };
+      const base = floatInsets();
+      const extra = extraRef.current?.() ?? {};
+      const insets = {
+        top: Math.max(base.top, extra.top ?? 0),
+        right: Math.max(base.right, extra.right ?? 0),
+        bottom: Math.max(base.bottom, extra.bottom ?? 0),
+        left: Math.max(base.left, extra.left ?? 0),
+      };
+      if (size.w && size.h) {
+        if (stored && !fitsAt(stored, size, viewportSize(), insets)) want = defaultRef.current();
+        want = findFreeSpot(want, size, viewportSize(), otherFloatRects(el), insets);
+      }
+    }
+    desired.current = want;
     apply();
-  }, [id, insetKey, apply]);
+  }, [id, insetKey, apply, paneRef, stack]);
+
+  // Touching a float brings it to the front.
+  useEffect(() => {
+    const el = paneRef.current;
+    if (!el || el.ownerDocument !== document || !stack) return;
+    const front = () => raiseFloat(el);
+    el.addEventListener('pointerdown', front, true);
+    // Closed panes drop out of the order by themselves (raiseFloat skips
+    // detached ones); a re-render must not remove this one.
+    return () => el.removeEventListener('pointerdown', front, true);
+  });
 
   useEffect(() => {
     const onChange = () => apply();
@@ -151,9 +261,17 @@ export function useFloatDrag(opts: {
     const vv = window.visualViewport;
     vv?.addEventListener('resize', onChange);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onChange) : null;
+    const observeBounds = () => document.querySelectorAll('[data-float-bound]').forEach((el) => ro?.observe(el));
     if (paneRef.current) ro?.observe(paneRef.current);
-    document.querySelectorAll('[data-float-bound]').forEach((el) => ro?.observe(el));
+    observeBounds();
+    // A bound bar mounted later (whiteboard meeting bar): observe it and re-clamp.
+    const onBounds = () => {
+      observeBounds();
+      onChange();
+    };
+    window.addEventListener(FLOAT_BOUNDS_EVENT, onBounds);
     return () => {
+      window.removeEventListener(FLOAT_BOUNDS_EVENT, onBounds);
       window.removeEventListener('resize', onChange);
       window.removeEventListener('orientationchange', onChange);
       vv?.removeEventListener('resize', onChange);
@@ -226,6 +344,7 @@ export function useFloatDrag(opts: {
   return {
     pos,
     maxH,
+    maxW,
     reclamp: apply,
     moveTo,
     handleProps: {
@@ -255,6 +374,12 @@ type FloatingPanelProps = {
   onClose?: () => void;
   /** Start minimized */
   defaultMinimized?: boolean;
+  /** Extra no-go margins (e.g. the whiteboard tool column on the left). */
+  extraInsets?: () => Partial<FloatInsets>;
+  /** Corner handle to resize; the size is remembered per panel (Nov 29). */
+  resizable?: boolean;
+  minWidth?: number;
+  minHeight?: number;
 };
 
 /**
@@ -273,6 +398,10 @@ export function FloatingPanel({
   open = true,
   onClose,
   defaultMinimized = false,
+  extraInsets,
+  resizable,
+  minWidth,
+  minHeight,
 }: FloatingPanelProps) {
   if (!open) return null;
   return (
@@ -287,6 +416,10 @@ export function FloatingPanel({
       className={className}
       onClose={onClose}
       defaultMinimized={defaultMinimized}
+      extraInsets={extraInsets}
+      resizable={resizable}
+      minWidth={minWidth}
+      minHeight={minHeight}
     >
       {children}
     </FloatingPanelInner>
@@ -305,8 +438,19 @@ function FloatingPanelInner({
   className,
   onClose,
   defaultMinimized = false,
+  extraInsets,
+  resizable = false,
+  minWidth = 260,
+  minHeight = 200,
 }: Omit<FloatingPanelProps, 'open'>) {
   const paneRef = useRef<HTMLDivElement | null>(null);
+  // The teacher's chosen size (resizable panels), else the panel's default.
+  const [size, setSize] = useState<{ w: number; h: number }>(() => {
+    if (!resizable) return { w: width, h: height };
+    const s = parseStoredSize(readFloatPref(`${storageKey}.size`));
+    return s ? { w: Math.max(minWidth, s.w), h: Math.max(minHeight, s.h) } : { w: width, h: height };
+  });
+  const resizeDrag = useRef<{ id: number; x: number; y: number; w: number; h: number; left: number; top: number } | null>(null);
   const [minimized, setMinimized] = useState(() => {
     const v = readFloatPref(`${storageKey}.min`);
     if (v === '1') return true;
@@ -314,7 +458,7 @@ function FloatingPanelInner({
     return defaultMinimized;
   });
 
-  const { pos, maxH, handleProps, reclamp } = useFloatDrag({ id: storageKey, paneRef, defaultPos });
+  const { pos, maxH, maxW, handleProps, reclamp, moveTo } = useFloatDrag({ id: storageKey, paneRef, defaultPos, extraInsets, insetKey: extraInsets ? 'extra' : '' });
 
   useEffect(() => {
     writeFloatPref(`${storageKey}.min`, minimized ? '1' : '0');
@@ -322,8 +466,8 @@ function FloatingPanelInner({
   }, [minimized, storageKey, reclamp]);
 
   const style = pos
-    ? { left: pos.x, top: pos.y, width: minimized ? minimizedWidth : width }
-    : { right: 16, bottom: 100, width: minimized ? minimizedWidth : width };
+    ? { left: pos.x, top: pos.y, width: minimized ? minimizedWidth : size.w }
+    : { right: 16, bottom: 100, width: minimized ? minimizedWidth : size.w };
 
   return (
     <div
@@ -331,8 +475,10 @@ function FloatingPanelInner({
       className={cn('float-panel', minimized && 'float-panel-minimized', className)}
       style={{
         ...style,
-        height: minimized ? undefined : maxH ? Math.min(height, maxH) : height,
+        ...(maxW ? { maxWidth: maxW } : {}),
+        height: minimized ? undefined : maxH ? Math.min(size.h, maxH) : size.h,
       }}
+      data-resizable={resizable ? '1' : undefined}
     >
       <div className="float-panel-header" {...handleProps} title="Drag to move">
         <span className="truncate text-2xs font-semibold text-slate-100">
@@ -362,6 +508,56 @@ function FloatingPanelInner({
         </div>
       </div>
       {!minimized && <div className="float-panel-body min-h-0 flex-1">{children}</div>}
+      {resizable && !minimized && (
+        <div
+          role="separator"
+          aria-label={`Resize ${title.toLowerCase()} panel`}
+          title="Drag to resize"
+          data-no-drag
+          data-testid="float-panel-resize"
+          className="float-panel-resize"
+          onPointerDown={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const r = paneRef.current?.getBoundingClientRect();
+            resizeDrag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, w: r?.width ?? size.w, h: r?.height ?? size.h, left: r?.left ?? 0, top: r?.top ?? 0 };
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              /* pointer capture is missing in a few embedded webviews */
+            }
+          }}
+          onPointerMove={(e) => {
+            const d = resizeDrag.current;
+            if (!d || d.id !== e.pointerId) return;
+            // Grow toward the pointer; against the screen edge the panel slides
+            // the other way so it can still grow (it opens at the right edge).
+            const vw = window.innerWidth, vh = window.innerHeight;
+            const w = Math.round(Math.max(minWidth, Math.min(vw - 16, d.w + e.clientX - d.x)));
+            const h = Math.round(Math.max(minHeight, Math.min(vh - 16, d.h + e.clientY - d.y)));
+            const left = Math.max(8, Math.min(d.left, vw - 8 - w));
+            const top = Math.max(8, Math.min(d.top, vh - 8 - h));
+            setSize({ w, h });
+            if (left !== d.left || top !== d.top) moveTo({ x: left, y: top }, false);
+          }}
+          onPointerUp={(e) => {
+            const d = resizeDrag.current;
+            if (!d || d.id !== e.pointerId) return;
+            resizeDrag.current = null;
+            setSize((cur) => {
+              writeFloatPref(`${storageKey}.size`, JSON.stringify({ w: cur.w, h: cur.h }));
+              return cur;
+            });
+            const r = paneRef.current?.getBoundingClientRect();
+            if (r) moveTo({ x: r.left, y: r.top });
+            reclamp();
+          }}
+          onPointerCancel={() => {
+            resizeDrag.current = null;
+          }}
+        />
+      )}
     </div>
   );
 }

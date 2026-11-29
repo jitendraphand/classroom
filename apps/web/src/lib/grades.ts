@@ -8,11 +8,25 @@
 /** Division value meaning "every division of the grade". */
 export const ALL_DIVISIONS = '*';
 
+/** Longest canonical grade ("7", "XII", "NURSERY"). */
+export const MAX_GRADE_LENGTH = 16;
+
+/**
+ * Longest raw campus / grade / division text an API accepts before it is
+ * normalised. Raw input may carry a prefix or spaces ("Grade 7",
+ * "Division A", "Airport Campus"); the normalisers then cut
+ * the canonical code to MAX_CAMPUS_LENGTH / MAX_GRADE_LENGTH /
+ * MAX_DIVISION_LENGTH, the same limits the admin master list uses. Keep API
+ * validators on this constant rather than a smaller literal: a max(16) on the
+ * extra-class divisions rejected a 17-letter division name (Nov 22).
+ */
+export const MAX_AUDIENCE_INPUT_LENGTH = 64;
+
 /** "Grade 7", " 7 ", "class 7" → "7"; "xii" → "XII". */
 export function normalizeGrade(raw: unknown): string {
   let s = String(raw ?? '').trim().replace(/\s+/g, ' ');
   s = s.replace(/^(grade|class|std\.?|standard)\s*/i, '');
-  return s.toUpperCase().slice(0, 16);
+  return s.toUpperCase().slice(0, MAX_GRADE_LENGTH);
 }
 
 /** Longest campus name accepted. */
@@ -38,7 +52,7 @@ export const MAX_DIVISION_LENGTH = 32;
  * Canonical division: trimmed, upper-cased, inner spaces removed.
  * " b " → "B"; "Mahaveer" / "MAHAVEER" → "MAHAVEER"; "Div A" / "Section-B" → "A" / "B";
  * "all" / "*" → "*". Comparisons everywhere go through this, so matching is
- * case-insensitive; `displayDivision` gives the friendly form back.
+ * case-insensitive; `displayDivision` shows the stored form unchanged.
  * The prefix is only stripped when followed by a separator, so words that
  * merely start with it ("Divya", "Second") are kept intact.
  */
@@ -51,18 +65,51 @@ export function normalizeDivision(raw: unknown): string {
     .slice(0, MAX_DIVISION_LENGTH);
 }
 
-/** Friendly form of a canonical division: "A" → "A", "GA" → "GA", "MAHAVEER" → "Mahaveer", "*" → "ALL". */
+/**
+ * Display form of a canonical division: exactly as stored ("A", "GA",
+ * "GROKTESTA", "MAHAVEER"); "*" → "ALL". No re-casing: the old "friendly"
+ * form turned the admin's "GROKTESTA" into "Groktesta" (Nov 7 trial).
+ * Where the master list's own label is at hand, show that label instead.
+ */
 export function displayDivision(d: string): string {
   if (d === ALL_DIVISIONS) return 'ALL';
-  // Two-letter codes stay as entered ("GA", not "Ga"). Longer words get a friendly form.
-  if (d.length > 2 && /^[A-Z]+$/.test(d)) return d.charAt(0) + d.slice(1).toLowerCase();
   return d;
 }
 
 export type Assignment = { campus: string; grade: string; division: string };
 
-/** Audience of a class / slot: one campus, one grade, some (or all) divisions. */
-export type Audience = { campus: string; grade: string; divisions: string[]; allDivisions: boolean };
+/**
+ * Audience of a class / slot: one grade, some (or all) divisions, and one or
+ * more campuses. `campus` is the first (primary) campus, kept on every row for
+ * indexes and older readers; `campuses` lists every campus (Nov 25: a slot or
+ * ad-hoc class may cover any combination of campuses). Rows written before
+ * `campuses` existed have it empty (or missing): read through audienceCampuses.
+ */
+export type Audience = { campus: string; campuses?: string[] | null; grade: string; divisions: string[]; allDivisions: boolean };
+
+/** Every campus of an audience, canonical and de-duplicated, primary first. */
+export function audienceCampuses(a: { campus?: string | null; campuses?: string[] | null }): string[] {
+  const out: string[] = [];
+  for (const c of [a.campus ?? '', ...(a.campuses ?? [])]) {
+    const n = normalizeCampus(c);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * Normalise a campus selection (string or list, any spelling) to canonical,
+ * de-duplicated codes in the given order: [primary, ...rest].
+ */
+export function parseCampusList(raw: string | string[] | null | undefined): string[] {
+  const items = Array.isArray(raw) ? raw : String(raw ?? '').split(/[,;]+/);
+  const out: string[] = [];
+  for (const c of items) {
+    const n = normalizeCampus(c);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
 
 /**
  * Parse "7-A, 7-B, 8-*" / "7A 7B 8 ALL" style text from the admin form, for
@@ -106,11 +153,17 @@ export function displayAssignment(a: Assignment): string {
   return `${a.campus} · ${a.grade}-${displayDivision(a.division)}`;
 }
 
-/** "CC · 7-A, B" or "CC · 7 (all divisions)". */
-export function formatAudience(campus: string, grade: string, divisions: string[], allDivisions: boolean): string {
-  const c = campus ? `${campus} · ` : '';
+/** "CC · 7-A, B" or "CC · 7 (all divisions)"; several campuses: "CC, NORTH · 7-A". */
+export function formatAudience(campus: string | string[], grade: string, divisions: string[], allDivisions: boolean): string {
+  const list = Array.isArray(campus) ? campus.filter(Boolean) : campus ? [campus] : [];
+  const c = list.length ? `${list.join(', ')} · ` : '';
   if (allDivisions) return `${c}${grade} (all divisions)`;
   return `${c}${grade}-${[...divisions].sort().map(displayDivision).join(', ')}`;
+}
+
+/** formatAudience for a row (every campus of a multi-campus audience). */
+export function formatAudienceOf(a: Audience): string {
+  return formatAudience(audienceCampuses(a), a.grade, a.divisions, a.allDivisions);
 }
 
 /**
@@ -121,11 +174,16 @@ export function formatAudience(campus: string, grade: string, divisions: string[
  */
 export function canTeachAudience(
   assignments: Assignment[],
-  campus: string,
+  campus: string | string[],
   grade: string,
   divisions: string[],
   allDivisions: boolean
 ): boolean {
+  // Several campuses: the teacher must be assigned the audience in each one.
+  if (Array.isArray(campus)) {
+    const list = parseCampusList(campus);
+    return list.length > 0 && list.every((c) => canTeachAudience(assignments, c, grade, divisions, allDivisions));
+  }
   const g = normalizeGrade(grade);
   const c = normalizeCampus(campus);
   const mine = assignments.filter((a) => normalizeCampus(a.campus) === c && normalizeGrade(a.grade) === g);
@@ -145,7 +203,7 @@ export function audienceIncludes(
   student: { campus: string; grade: string; division: string }
 ): boolean {
   const { campus, grade, division } = student;
-  if (normalizeCampus(audience.campus) !== normalizeCampus(campus)) return false;
+  if (!audienceCampuses(audience).includes(normalizeCampus(campus))) return false;
   if (normalizeGrade(audience.grade) !== normalizeGrade(grade)) return false;
   if (audience.allDivisions) return true;
   const d = normalizeDivision(division);
@@ -154,7 +212,8 @@ export function audienceIncludes(
 
 /** Do two audiences share at least one campus-grade-division? */
 export function audiencesOverlap(a: Audience, b: Audience): boolean {
-  if (normalizeCampus(a.campus) !== normalizeCampus(b.campus)) return false;
+  const bc = new Set(audienceCampuses(b));
+  if (!audienceCampuses(a).some((c) => bc.has(c))) return false;
   if (normalizeGrade(a.grade) !== normalizeGrade(b.grade)) return false;
   if (a.allDivisions || b.allDivisions) return true;
   const set = new Set(a.divisions.map(normalizeDivision));

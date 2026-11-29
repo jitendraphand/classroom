@@ -144,6 +144,32 @@ export function clampWhiteboardFloat(
   return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 }
 
+/**
+ * Narrowest class-video pane that still shows its whole header: grip, minimise
+ * and the 2 / 4 / 6 buttons (Nov 25: the "6" was cut off on a small pane).
+ */
+export const PEER_HEADER_MIN_W = 172;
+
+/**
+ * Snap a class-video pane to its tiles (Nov 25): 16:9 tiles that fill the
+ * width, the height follows, so there is no empty band beside or under the
+ * videos (2 tiles looked squashed / letterboxed). Never narrower than the
+ * header needs; the grid is centred when the header is the wider part.
+ */
+export function fitPaneToTiles(
+  pane: { w: number; h: number },
+  cols: number,
+  rows: number,
+  minW = PEER_HEADER_MIN_W
+): { paneW: number; paneH: number; tileW: number; tileH: number } {
+  const t = tilesInPane(pane.w, pane.h, cols, rows);
+  const c = Math.max(1, cols);
+  const r = Math.max(1, rows);
+  const paneW = Math.max(minW, WB_BORDER + WB_PAD + c * t.tileW + WB_GAP * (c - 1));
+  const paneH = WB_HEADER + WB_PAD + r * t.tileH + WB_GAP * (r - 1);
+  return { paneW, paneH, tileW: t.tileW, tileH: t.tileH };
+}
+
 /** Two stacked tiles, bottom-right, at most ~20% of the board, clear of the tools. */
 export function compactWhiteboardVideo(board: FloatRect, toolClear = WB_TOOL_CLEAR_PX): FloatRect {
   const margin = 8;
@@ -156,9 +182,12 @@ export function compactWhiteboardVideo(board: FloatRect, toolClear = WB_TOOL_CLE
     const paneH = WB_HEADER + WB_PAD + tileH * 2 + WB_GAP;
     return { paneW, paneH, tileW: tw, area: paneW * paneH };
   };
-  let tileW = Math.min(168, Math.max(72, maxW - WB_BORDER - WB_PAD));
+  // Nov 25: a little larger by default (192 px tiles) and never narrower than
+  // the header with its 2 / 4 / 6 buttons.
+  const minTile = PEER_HEADER_MIN_W - WB_BORDER - WB_PAD;
+  let tileW = Math.min(192, Math.max(minTile, maxW - WB_BORDER - WB_PAD));
   let m = measure(tileW);
-  for (let i = 0; i < 80 && (m.area > maxArea || m.paneW > maxW || m.paneH > maxH) && tileW > 72; i++) {
+  for (let i = 0; i < 80 && (m.area > maxArea || m.paneW > maxW || m.paneH > maxH) && tileW > minTile; i++) {
     tileW -= 2;
     m = measure(tileW);
   }
@@ -292,4 +321,65 @@ export function whiteboardShareDockPos(
     { toolClear, margin: 8 }
   );
   return { x: placed.x, y: placed.y };
+}
+
+/** A remembered spot is only reused when the pane still fits there whole (Nov 27). */
+export function fitsAt(pos: FloatPos, size: FloatSize, viewport: FloatSize, insets: Partial<FloatInsets> = {}): boolean {
+  const c = clampFloat(pos, size, viewport, insets);
+  return Math.abs(c.x - pos.x) <= 1 && Math.abs(c.y - pos.y) <= 1;
+}
+
+function overlapArea(a: FloatRect, b: FloatRect): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+/**
+ * Where to open a float so it does not land on another open one (Nov 27: on a
+ * whiteboard the roster, chat and video panel all opened stacked in one
+ * corner). Tries the wanted spot, the top and bottom right corners and a
+ * cascade; picks the first that covers nothing, else any free spot in the
+ * area (closest to the wanted one, so the left edge with the whiteboard's
+ * tool menus is used last), else the least covered. Always inside the area.
+ */
+export function findFreeSpot(
+  want: FloatPos,
+  size: FloatSize,
+  viewport: FloatSize,
+  others: FloatRect[],
+  insets: Partial<FloatInsets> = {}
+): FloatPos {
+  const clamp = (p: FloatPos) => clampFloat(p, size, viewport, insets);
+  const t = (insets.top ?? 0) + FLOAT_MARGIN;
+  const l = (insets.left ?? 0) + FLOAT_MARGIN;
+  const r = viewport.w - (insets.right ?? 0) - FLOAT_MARGIN - size.w;
+  const b = viewport.h - (insets.bottom ?? 0) - FLOAT_MARGIN - size.h;
+  // Right side first: the left edge holds the whiteboard's tool menus. A
+  // free spot elsewhere is found by the scan below, closest to `want`.
+  const candidates: FloatPos[] = [want, { x: r, y: t }, { x: r, y: b }];
+  for (let i = 1; i <= 6; i++) candidates.push({ x: r - i * 36, y: t + i * 36 });
+  const area = Math.max(1, size.w * size.h);
+  const coverAt = (c: FloatPos) => others.reduce((sum, o) => sum + overlapArea({ x: c.x, y: c.y, w: size.w, h: size.h }, o), 0) / area;
+  let best: { pos: FloatPos; cover: number } | null = null;
+  for (const c of candidates.map(clamp)) {
+    const cover = coverAt(c);
+    if (cover === 0) return c;
+    if (!best || cover < best.cover) best = { pos: c, cover };
+  }
+  // No usual spot is free: scan the area for one that is (closest to the
+  // wanted spot), else keep the least covered one.
+  const step = 16;
+  const start = clamp(want);
+  let free: { pos: FloatPos; d: number } | null = null;
+  for (let y = t; y <= Math.max(t, b); y += step) {
+    for (let x = l; x <= Math.max(l, r); x += step) {
+      const c = clamp({ x, y });
+      if (coverAt(c) > 0) continue;
+      const d = Math.hypot(c.x - start.x, c.y - start.y);
+      if (!free || d < free.d) free = { pos: c, d };
+    }
+  }
+  if (free) return free.pos;
+  return best!.pos;
 }

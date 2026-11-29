@@ -1,8 +1,9 @@
 import type { AttendanceRecord, ClassSession, Prisma, Student } from '@prisma/client';
+import { naturalCompare } from './naturalSort';
 import { prisma } from './db';
 import { attendanceStatus, STATUS_LABEL, tallyAttendance, totalConnectedMs, type AttendanceStatus } from './attendance';
 import { toCsv, type Cell } from './csv';
-import { audienceIncludes, formatAudience, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
+import { audienceCampuses, audienceIncludes, formatAudienceOf, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
 import { isAcademicYearLabel } from './academicYear';
 import { occurrenceBaseKey } from './occurrenceRuns';
 import { addDays, dateOnly, dateValue, daysBetween, formatHHMM, isLocalDate, localDateOf, localMinuteOf } from './schedule';
@@ -57,11 +58,12 @@ const ATTENDANCE_FIELDS = {
   leftAt: true,
   connectedMs: true,
   connectedSince: true,
+  connections: true,
   late: true,
 } as const;
 type ReportAttendance = Pick<
   AttendanceRecord,
-  'studentId' | 'firstJoinedAt' | 'admittedAt' | 'leftAt' | 'connectedMs' | 'connectedSince' | 'late'
+  'studentId' | 'firstJoinedAt' | 'admittedAt' | 'leftAt' | 'connectedMs' | 'connectedSince' | 'connections' | 'late'
 >;
 type SessionWith = ClassSession & { attendance: ReportAttendance[]; teacher: { name: string } };
 
@@ -72,10 +74,13 @@ function sessionWhere(f: ReportFilter): Prisma.ClassSessionWhereInput {
   return {
     sessionDate: { gte: dateValue(f.from), lte: dateValue(f.to) },
     ...(f.teacherId ? { teacherId: f.teacherId } : {}),
-    ...(f.campus ? { campus: f.campus } : {}),
     ...(f.grade ? { grade: f.grade } : {}),
     ...(f.subject ? { subject: { contains: f.subject, mode: 'insensitive' } } : {}),
-    ...(f.division ? { OR: [{ allDivisions: true }, { divisions: { has: f.division } }] } : {}),
+    AND: [
+      // Multi-campus classes match a campus filter on any of their campuses.
+      ...(f.campus ? [{ OR: [{ campus: f.campus }, { campuses: { has: f.campus } }] }] : []),
+      ...(f.division ? [{ OR: [{ allDivisions: true }, { divisions: { has: f.division } }] }] : []),
+    ],
     ...(f.classSessionId ? { id: f.classSessionId } : {}),
     ...(f.academicYear ? { academicYear: f.academicYear } : {}),
   };
@@ -147,7 +152,7 @@ async function sessionGrades(f: ReportFilter, extra: Prisma.ClassSessionWhereInp
 /** Students the system knew for this session's audience by the time it ended. */
 function knownStudents(cs: ClassSession, index: Map<string, ReportStudent[]>, division?: string) {
   const cutoff = (cs.endedAt ?? cs.scheduledEnd ?? new Date()).getTime();
-  const group = index.get(`${normalizeCampus(cs.campus)}|${normalizeGrade(cs.grade)}`) ?? [];
+  const group = audienceCampuses(cs).flatMap((c) => index.get(`${c}|${normalizeGrade(cs.grade)}`) ?? []);
   return group.filter(
     (s) =>
       audienceIncludes(cs, s) &&
@@ -214,18 +219,20 @@ function sessionRow(cs: SessionWith, students: Map<string, ReportStudent[]>, f: 
   const known = knownStudents(cs, students, f.division);
   const knownIds = new Set(known.map((s) => s.id));
   const recs = cs.attendance.filter((r) => !f.division || knownIds.has(r.studentId));
+  const statuses = recs.map((r) => ({ studentId: r.studentId, status: attendanceStatus(r) }));
+  // Admitted but never connected counts as absent, like having no record.
   const seen = new Set<string>();
-  for (const r of recs) {
-    if (r.studentId) seen.add(r.studentId);
+  for (const r of statuses) {
+    if (r.studentId && r.status !== 'absent') seen.add(r.studentId);
   }
-  const counts = tallyAttendance(recs.map((r) => ({ studentId: r.studentId, status: attendanceStatus(r) })));
+  const counts = tallyAttendance(statuses);
   const absent = cs.startedAt ? known.filter((s) => !seen.has(s.id)).length : 0;
   return {
     sessionId: cs.id,
     date: dateOnly(cs.sessionDate)!,
     subject: cs.subject,
     teacher: cs.teacher.name,
-    audience: formatAudience(cs.campus, cs.grade, cs.divisions, cs.allDivisions),
+    audience: formatAudienceOf(cs),
     type: cs.adHoc ? 'Ad-hoc' : cs.slotId ? 'Timetable' : 'Extra',
     scheduledStart: hhmm(cs.scheduledStart, tz),
     scheduledEnd: hhmm(cs.scheduledEnd, tz),
@@ -276,7 +283,7 @@ async function appendNotHeld(
         const born = createdAt.get(o.extra ? `override:${o.overrideId}` : `slot:${o.slotId}`);
         if (born != null && o.end.getTime() < born) continue;
         if (f.teacherId && o.teacherId !== f.teacherId) continue;
-        if (f.campus && o.campus !== f.campus) continue;
+        if (f.campus && !audienceCampuses(o).includes(f.campus)) continue;
         if (f.grade && o.grade !== f.grade) continue;
         if (f.division && !audienceIncludes(o, { campus: o.campus, grade: o.grade, division: f.division })) continue;
         if (f.subject && !o.subject.toLowerCase().includes(f.subject.toLowerCase())) continue;
@@ -285,7 +292,7 @@ async function appendNotHeld(
           date: o.date,
           subject: o.subject,
           teacher: teacherNames.get(o.teacherId) ?? '',
-          audience: formatAudience(o.campus, o.grade, o.divisions, o.allDivisions),
+          audience: formatAudienceOf(o),
           type: o.extra ? 'Extra' : 'Timetable',
           scheduledStart: formatHHMM(o.startMinute),
           scheduledEnd: formatHHMM(o.endMinute),
@@ -365,7 +372,7 @@ async function forEachDetailRow(f: ReportFilter, emit: (row: DetailRow) => void)
           date: dateOnly(cs.sessionDate)!,
           subject: cs.subject,
           teacher: cs.teacher.name,
-          audience: formatAudience(cs.campus, cs.grade, cs.divisions, cs.allDivisions),
+          audience: formatAudienceOf(cs),
           studentId: st.id,
           externalId: st.externalId,
           name: st.name,
@@ -388,9 +395,9 @@ function sortDetail(rows: DetailRow[]): DetailRow[] {
     (a, b) =>
       a.date.localeCompare(b.date) ||
       a.subject.localeCompare(b.subject) ||
-      a.gradeDivision.localeCompare(b.gradeDivision) ||
-      a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true }) ||
-      a.name.localeCompare(b.name)
+      naturalCompare(a.gradeDivision, b.gradeDivision) ||
+      naturalCompare(a.rollNumber, b.rollNumber) ||
+      naturalCompare(a.name, b.name)
   );
 }
 
@@ -463,9 +470,9 @@ function studentAccumulator() {
     for (const s of m.values()) s.attendancePct = s.classes ? Math.round(((s.present + s.late) / s.classes) * 1000) / 10 : null;
     return [...m.values()].sort(
       (a, b) =>
-        a.gradeDivision.localeCompare(b.gradeDivision) ||
-        a.rollNumber.localeCompare(b.rollNumber, undefined, { numeric: true }) ||
-        a.name.localeCompare(b.name)
+        naturalCompare(a.gradeDivision, b.gradeDivision) ||
+        naturalCompare(a.rollNumber, b.rollNumber) ||
+        naturalCompare(a.name, b.name)
     );
   };
   return { add, result };

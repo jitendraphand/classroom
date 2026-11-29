@@ -111,10 +111,12 @@ test('video panel rail uses a short label; full sentence stays in title/aria', (
   assert.match(controls, /aria-description/);
 });
 
-test('division display keeps two-letter codes as entered', () => {
+test('division display keeps the stored name exactly (no "Groktesta" re-casing)', () => {
   assert.equal(displayDivision('GA'), 'GA');
   assert.equal(displayDivision('A'), 'A');
-  assert.equal(displayDivision('MAHAVEER'), 'Mahaveer');
+  assert.equal(displayDivision('MAHAVEER'), 'MAHAVEER');
+  assert.equal(displayDivision('GROKTESTA'), 'GROKTESTA');
+  assert.equal(displayDivision('*'), 'ALL');
 });
 
 test('Live tab; Settings hidden when the sub-admin has none of its cards', () => {
@@ -134,7 +136,8 @@ test('whiteboard is full width; class videos float instead of embedding in a sid
   assert.doesNotMatch(host, /wb-video-slot/);
   const room = classroomViewSource();
   assert.doesNotMatch(room, /embedHost=\{wbOpen/);
-  assert.match(room, /dock=\{wbOpen \? null : dockArea\}/);
+  // Class home fills the stage; share and whiteboard float (no docking).
+  assert.match(room, /dock=\{videoOverlay \? null : dockArea\}/);
 });
 
 test('admin students search matches name or student ID case-insensitively', () => {
@@ -150,10 +153,10 @@ test('admin students search matches name or student ID case-insensitively', () =
   assert.match(page, /Search name or student ID/);
 });
 
-test('share/draw: request banner clears when the student is allowed; in-tab dock is top-left', () => {
+test('draw request banner clears when the student is allowed; in-tab dock is top-left', () => {
+  // No draw requests any more (Nov 27): no request banner either.
   const room = classroomViewSource();
-  assert.match(room, /stillAsking/);
-  assert.match(room, /share-draw-actions/);
+  assert.doesNotMatch(room, /stillAsking|asks to draw/);
   const hud = src('components/classroom/TeacherShareHud.tsx');
   assert.match(hud, /share_controls_v2/);
   assert.match(hud, /data-testid="share-inline-dock"/);

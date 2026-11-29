@@ -44,7 +44,6 @@ import {
   type LocalTrackPublication,
   type Participant,
   type RemoteParticipant,
-  type TrackPublication,
 } from 'livekit-client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
@@ -61,24 +60,27 @@ import {
 import { SESSION_CHECK_EVENT, SESSION_ENDED_EVENT, isEndedReason, loginHref } from '@/lib/sessionClient';
 import { useRoomState, type RosterInfo } from '@/hooks/useRoomState';
 import { compactViewport, studentChatBox, usePseudoFullscreen, useViewport } from '@/hooks/useStudentLayout';
-import { shortName } from '@/lib/displayNames';
+import { compactPersonLabel } from '@/lib/displayNames';
 import { Controls } from './Controls';
 import { LocalPreview } from './LocalPreview';
-import { DrawOverlay, ShareDrawingProvider, useDrawingActions, useShareDrawing } from './ShareDrawing';
-import { TeacherInkOverlay, TeacherInkProvider } from './TeacherInk';
+import { useDrawingActions } from './drawActions';
 import { WhiteboardMeetingBar } from './MeetingBar';
-import { SHARE_POSITION_NOTICE_KEY, inlineShareDockHint, sharePositionNoticeOpen } from '@/lib/shareChrome';
+import { MEETING_BAR_PX, SHARE_POSITION_NOTICE_KEY, inlineShareDockHint, sharePositionNoticeOpen } from '@/lib/shareChrome';
 import { ZoomPanSurface } from './ZoomPanSurface';
 import { WhiteboardHost, WhiteboardViewer, hasSavedBoard } from './Whiteboard';
 import { useChatThread } from './chatThread';
 // Chat UI loads on first open (the thread hook above keeps unread counts live).
 const ChatView = dynamic(() => import('./Chat').then((m) => m.ChatView), { ssr: false });
-import { useStudentFocus } from './useStudentFocus';
+import { exitFullscreenIfActive, useStudentFocus } from './useStudentFocus';
+
+import { useScreenWakeLock } from './useScreenWakeLock';
+import { PermissionBanner } from './PermissionBanner';
+import { queryMediaPermission, requestPermissionFromTap, requestSeparatePermission, type MediaAccessIssue } from '@/lib/permissions';
 import { countFocusAlerts, focusLabel, fullscreenGate, fullscreenGateText, isFocusAlert } from '@/lib/focusStatus';
 import { FloatingPanel } from './FloatingPanel';
 import { WB_TOOL_CLEAR_PX, shareControlsPlacement, showLocalSharePreview } from '@/lib/floatGeometry';
 import { isRosterDropped, selectTeacherVideos, videoHidden } from '@/lib/droppedVideos';
-import { candidateScreens, surfaceFromTrack, windowPositionsTrusted } from '@/lib/screenMask';
+import { candidateScreens, classTabOnCapturedScreen, surfaceFromTrack, windowPositionsTrusted } from '@/lib/screenMask';
 import { maskPipelineSupported, resolveScreenGeometry, startMaskPipeline, type MaskPipeline } from '@/lib/screenMaskPipeline';
 import {
   InlineShareDock,
@@ -95,22 +97,20 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { pageTitle, useTabTitle } from '@/hooks/useDocumentTitle';
 import { PageLoading } from '@/components/ui/Skeleton';
 import {
-  IconDoor,
   IconHand,
   IconHandDown,
   IconMic,
-  IconMicOff,
+  IconMicLock, IconMicOff,
   IconPen,
   IconPin,
   IconStar,
   IconScreen,
   IconSearch,
-  IconUserPlus,
+  IconUserMinus,
   IconUsers,
   IconVideo,
 } from '@/components/ui/Icons';
 import {
-  panelSlotsForCap,
   sortRoster,
   studentCapForSlots,
   teacherTabTitle,
@@ -129,6 +129,7 @@ import {
 } from './shareSideWindows';
 import { MIC_LOCKED_NO_TEACHER } from '@/lib/teacherPresenceLogic';
 import {
+  roomApiUrl,
   roomFetch,
   rememberClassroomRole,
   getClassroomRole,
@@ -153,7 +154,15 @@ import {
   shareUsesVp9,
 } from '@/lib/videoQuality';
 import { effectiveCamWanted } from '@/lib/camOnDemand';
-import { nextDataSaver } from '@/lib/dataSaver';
+import { CAMERA_STANDBY_GRACE_MS, cameraDeviceNeeded, cameraReportedOn } from '@/lib/cameraStandby';
+import { useTrueWithGrace } from '@/hooks/useTrueWithGrace';
+import { usePageHidden } from '@/hooks/usePageHidden';
+import { BACKGROUND_VIDEO_PAUSE_MS, nextDataSaver, spotlightCameraWanted } from '@/lib/dataSaver';
+import { useHiddenFor } from '@/hooks/useHiddenFor';
+import { useShareSnapshots } from './useShareSnapshots';
+import { nextOverlaySlots } from '@/lib/videoGrid';
+import { handOrder, ordinal } from '@/lib/handOrder';
+import { SlideSnapshotStage } from './SlideSnapshotStage';
 import { useDataSaver } from '@/hooks/useDataSaver';
 import { TeacherMediaDemand } from './TeacherMediaDemand';
 import { ClassInfoButton } from './ClassInfoButton';
@@ -177,12 +186,16 @@ import {
 } from '@/lib/studentPresenceLogic';
 
 /** Wait the server-assigned connect slot (lib/joinPacingLogic). */
-import { CameraErrorBanner, SelectivePublisher } from './SelectivePublisher';
+import { SelectivePublisher } from './SelectivePublisher';
+import { ClassAudioUnlock } from './ClassAudioUnlock';
 import { StudentMediaPrivacy } from './StudentMediaPrivacy';
 import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
+import { SpeakingStudentsFloat } from './SpeakingStudentsFloat';
+import { rosterMicState, speakingStudents, teacherUnmuteBlock, type RosterMicState } from '@/lib/speakingRules';
+import { useMicLive } from './useMicLive';
 import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './participantRoles';
 
 function sleepConnectDelay(body: unknown): Promise<void> {
@@ -272,7 +285,7 @@ function ParticipantGrid({
             <p className="mt-1 text-sm text-slate-400">Share your screen or open the whiteboard to fill this space for everyone.</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               {onShareScreen && (
-                <Button onPointerDown={onPrepareShare} onClick={onShareScreen}>
+                <Button data-no-auto-fullscreen onPointerDown={onPrepareShare} onClick={onShareScreen}>
                   Share screen
                 </Button>
               )}
@@ -382,49 +395,9 @@ export type EntireShareInfo = {
   /** Share controls (hands, chat, roster) are docked in this tab, not floating on the screen. */
   controlsInTab: boolean;
   hands: number;
+  /** Chrome/Edge: students see a frozen picture of the screen while this tab is in front. */
+  freeze?: boolean;
 };
-
-/**
- * Entire-screen share: the teacher's own picture cannot be shown here (it
- * would be captured again), so students' strokes are previewed on a dark box
- * of the screen's shape instead.
- */
-function EntireShareDrawingPreview() {
-  const d = useShareDrawing();
-  if (!d || (!d.strokes.length && !d.holder)) return null;
-  const aspect = typeof window !== 'undefined' && window.screen?.height ? window.screen.width / window.screen.height : 16 / 9;
-  return (
-    <div className="mt-3 text-left">
-      <p className="mb-1 inline-flex items-center gap-1 text-2xs font-semibold text-slate-300">
-        <IconPen size={12} />
-        {d.holder ? `${d.holder.name} ${d.holder.name.includes(', ') ? 'are' : 'is'} drawing` : 'Student drawing'} (what students see over your screen)
-      </p>
-      <div className="draw-preview" style={{ aspectRatio: String(aspect) }}>
-        <DrawOverlay aspect={aspect} interactive={false} />
-      </div>
-      <div className="relative z-10 mt-2 flex flex-wrap justify-center gap-2" data-testid="share-draw-actions">
-        {d.strokes.length > 0 && (
-          <button
-            type="button"
-            className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-2xs font-semibold text-slate-100 hover:bg-white/10"
-            onClick={() => void d.post({ action: 'clear' })}
-          >
-            Clear drawing
-          </button>
-        )}
-        {d.holder && (
-          <button
-            type="button"
-            className="rounded-lg border border-red-400/30 bg-red-500/10 px-2.5 py-1 text-2xs font-semibold text-red-200 hover:bg-red-500/20"
-            onClick={() => void d.post({ action: 'revoke' })}
-          >
-            Revoke {d.holder.name.includes(', ') ? 'all' : d.holder.name}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function EntireScreenShareCard({ onStop, info }: { onStop?: () => void; info?: EntireShareInfo }) {
   const controlsInTab = info?.controlsInTab ?? true;
@@ -434,13 +407,21 @@ function EntireScreenShareCard({ onStop, info }: { onStop?: () => void; info?: E
       className="video-tile relative flex h-full min-h-0 w-full items-center justify-center overflow-hidden bg-ink-950 p-4"
       style={controlsInTab ? { paddingTop: '5.5rem', paddingBottom: '6.5rem' } : undefined}
     >
-      <div className="max-w-md rounded-2xl border border-white/10 bg-surface-1/90 p-5 text-center shadow-lift">
+      <div className="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/10 bg-surface-1/90 p-5 text-center shadow-lift">
         <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-brand-500/20 text-brand-300">
           <IconScreen size={20} />
         </div>
         <p className="font-display text-base font-semibold">You&apos;re sharing your entire screen</p>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
           Students see your screen live. Your own preview is hidden here so it is not captured again.
+        </p>
+        <p
+          className={cn('mt-2 rounded-lg px-3 py-2 text-xs font-semibold leading-relaxed', info?.freeze ? 'bg-sky-500/15 text-sky-100' : 'bg-amber-500/15 text-amber-100')}
+          data-testid="share-freeze-note"
+        >
+          {info?.freeze
+            ? 'While you are in this tab, students see the last picture of your screen, paused. It goes live again as soon as you switch back to what you are sharing.'
+            : 'Students can see this tab while it is on the shared screen. Switch back quickly, or keep this tab on another monitor. (Chrome and Edge pause the picture for students instead.)'}
         </p>
         <p className="mt-2 text-xs leading-relaxed text-slate-400">
           {controlsInTab
@@ -453,7 +434,6 @@ function EntireScreenShareCard({ onStop, info }: { onStop?: () => void; info?: E
             {hands} raised {hands === 1 ? 'hand' : 'hands'}
           </p>
         )}
-        <EntireShareDrawingPreview />
         {onStop && (
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <Button variant="danger" size="sm" onClick={onStop}>
@@ -479,9 +459,6 @@ function TeacherShareTile({ trackRef }: { trackRef: ReturnType<typeof useTracks>
             No screen
           </div>
         )}
-        {/* What students draw, over the teacher's in-page preview (never on the real desktop). */}
-        <DrawOverlay interactive={false} />
-        <TeacherInkOverlay interactive={t.participant.isLocal} />
       </div>
       <div className="pointer-events-none absolute bottom-2 left-2 z-20 flex items-center gap-2 rounded-lg bg-black/65 px-2.5 py-1 text-xs backdrop-blur">
         <Avatar
@@ -498,6 +475,9 @@ function TeacherShareTile({ trackRef }: { trackRef: ReturnType<typeof useTracks>
     </div>
   );
 }
+
+/** How long a share-control notice stays up. */
+const HUD_NOTICE_MS = 12_000;
 
 export function TeacherScreenStage({ teacherIdentities, zoomable = false, drawing = false }: { teacherIdentities: string[]; zoomable?: boolean; drawing?: boolean }) {
   const tracks = useTracks(
@@ -532,9 +512,6 @@ export function TeacherScreenStage({ teacherIdentities, zoomable = false, drawin
                 ) : (
                   <div className="flex h-full items-center justify-center text-slate-400">No screen</div>
                 )}
-                {/* Students' drawing (and the allowed student's drawing surface). */}
-                <DrawOverlay />
-                <TeacherInkOverlay interactive={false} />
               </div>
             );
             // Students: local pinch / wheel zoom (one finger draws while drawing is allowed).
@@ -706,12 +683,13 @@ function RoomInner({
   displayName: string;
   onVisibilityChange: (v: boolean) => void;
   /** The class ended; teachers get that session's summary on the finished screen. */
-  onClassEnded: (classSessionId: string | null) => void;
+  onClassEnded: (classSessionId: string | null, endedBy?: 'teacher' | 'admin') => void;
   /** Student: the class view stops for good (left / ended / removed / another device). */
   onFinished: (r: FinishReason) => void;
 }) {
   const router = useRouter();
   const room = useRoomContext();
+  const micLive = useMicLive(room);
   const { localParticipant } = useLocalParticipant();
   const [studentVideoMode, setStudentVideoMode] = useState<StudentVideoMode>(() => {
     if (typeof window === 'undefined') return 'both';
@@ -861,6 +839,8 @@ function RoomInner({
       for (const t of timers.values()) window.clearTimeout(t);
     };
   }, [isTeacher, room, code]);
+  /** Student: is my camera on (lib/speakingRules). Sent with every heartbeat. */
+  const camReportRef = useRef(false);
   useEffect(() => {
     if (isTeacher || !room) return;
     let unload = false;
@@ -871,7 +851,7 @@ function RoomInner({
       void roomFetch(code, '/heartbeat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sid }),
+        body: JSON.stringify({ sid, cam: camReportRef.current }),
       }).catch(() => undefined);
     };
     send();
@@ -908,6 +888,8 @@ function RoomInner({
   // previous default. Nothing is captured or published until camOn is true.
   const [camOn, setCamOn] = useState(() => !isTeacher);
   const [screenOn, setScreenOn] = useState(false);
+  // Slide snapshots for students in "Audio only" (lib/slideSnapshot).
+  useShareSnapshots({ room, code, active: isTeacher && screenOn });
   const [chatUnread, setChatUnread] = useState(0);
   const [localCamStream, setLocalCamStream] = useState<MediaStream | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
@@ -934,22 +916,34 @@ function RoomInner({
   const [endingClass, setEndingClass] = useState(false);
   // No element fullscreen (iPhone Safari): same look, as a scroll-locked fixed page.
   usePseudoFullscreen(!isTeacher && focus.focusMode);
-  const [camError, setCamError] = useState<string | null>(null);
-  const [hudOpen, setHudOpen] = useState(false);
+  const [camIssue, setCamIssue] = useState<MediaAccessIssue | null>(null);
+  const [micIssue, setMicIssue] = useState<MediaAccessIssue | null>(null);
+  const [camRetryTick, setCamRetryTick] = useState(0);
+  const [micRetryTick, setMicRetryTick] = useState(0);
+  useScreenWakeLock(true);
   const [hudNotice, setHudNotice] = useState('');
+  const [hudOpen, setHudOpen] = useState(false);
+  // Share-control notices (pop-up blocked, no computer sound, ...) fade on their own.
+  useEffect(() => {
+    if (!hudNotice) return;
+    const t = window.setTimeout(() => setHudNotice(''), HUD_NOTICE_MS);
+    return () => window.clearTimeout(t);
+  }, [hudNotice]);
   /** Share tuned for a playing video (30 fps, motion) instead of slides. Remembered in this tab. */
   const [dataSaver, setDataSaver] = useDataSaver();
+  // Student: the spotlighted classmate's camera follows data saving like the
+  // teacher's camera (Share / Audio mode, or a page hidden for 20 s).
+  const pageLongHidden = useHiddenFor(BACKGROUND_VIDEO_PAUSE_MS);
+  const spotlightVideoOn = isTeacher || spotlightCameraWanted({ mode: dataSaver, backgroundPaused: pageLongHidden });
   // Video mode is manual and starts OFF for every share (slides by default).
   const [videoMode, setVideoModeState] = useState(false);
   const videoModeRef = useRef(videoMode);
   /** Teacher roster search (name / SID). */
   const [rosterQuery, setRosterQuery] = useState('');
-  // Large classes: render the roster / waiting list a page at a time (lib/rosterWindow).
+  // Large classes: render the roster a page at a time (lib/rosterWindow).
   const [rosterLimit, setRosterLimit] = useState(ROSTER_PAGE);
-  const [waitingLimit, setWaitingLimit] = useState(ROSTER_PAGE);
   useEffect(() => {
     setRosterLimit(ROSTER_PAGE);
-    setWaitingLimit(ROSTER_PAGE);
   }, [rosterQuery]);
   /** True while we intentionally change presentation stage (avoids teardown races). */
   const stageSwitchRef = useRef(false);
@@ -977,6 +971,11 @@ function RoomInner({
   // B1: duck the mic while the share's computer sound is loud (speaker bleed).
   useMicDuck(isTeacher, localParticipant, () => screenAudioRef.current?.track ?? null, (t) => setHudNotice(t));
   const [maskActive, setMaskActive] = useState(false);
+  /** Entire-screen share on Chrome/Edge: students see a frozen picture while this tab is in front. */
+  const [shareFreeze, setShareFreeze] = useState(false);
+  /** Floats on the whiteboard keep clear of its tool column (left) and meeting bar (right). */
+  const wbFloatInsets = useCallback(() => ({ left: WB_TOOL_CLEAR_PX, right: MEETING_BAR_PX }), []);
+  const wbAssetUrl = useCallback((id: string) => roomApiUrl(code, `/whiteboard/asset/${id}`), [code]);
   const [maskFallback, setMaskFallback] = useState<MaskFallback>('');
   /** One-time Wayland position note. The yellow strip under the pill is not used. */
   const [positionToast, setPositionToast] = useState(false);
@@ -1001,17 +1000,14 @@ function RoomInner({
   /** Student-camera cap chosen from the float, shown before the next poll confirms it. */
   const [sampleCap, setSampleCap] = useState<number | null>(null);
   const capQueue = useRef(Promise.resolve());
-  /** Class panel size (2/4/6 tiles, teacher included); student cap = slots − 1. */
-  const [panelSlots, setPanelSlots] = useState<PanelSlots | null>(() => {
-    try {
-      const v = sessionStorage.getItem(`peers_slots_${code.toUpperCase()}`);
-      if (v === '2' || v === '4' || v === '6') return Number(v) as PanelSlots;
-    } catch {
-      /* ignore */
-    }
-    return null;
-  });
-  const panelCapSynced = useRef(false);
+  /**
+   * Teacher video layout: on the class home the videos fill the stage (the
+   * teacher + 5 students); during a share or the whiteboard they are a
+   * floating window of 2 / 4 / 6 tiles (one button cycles; 2 at every start).
+   * The server's student-camera cap follows (tiles − 1), so only what is on
+   * screen is sent.
+   */
+  const [overlaySlots, setOverlaySlots] = useState<PanelSlots>(2);
   const chatStopped = state?.status === 'ENDED' || !!state?.ended;
   const chatActive = (isTeacher ? chatOpen && !screenOn : chatOpen) || hudChatOpen;
   const myParticipantId = state?.me?.id ?? null;
@@ -1033,6 +1029,8 @@ function RoomInner({
   const rawStage = state?.stageMode ?? 'idle';
   // Whiteboard product surface removed — treat legacy redis value as idle.
   const stageMode: 'idle' | 'screen' = rawStage === 'screen' ? 'screen' : 'idle';
+  // Teachers are never asked or forced into fullscreen (Nov 27), on any
+  // device or browser; students keep their fullscreen rules (useStudentFocus).
   // Stable arrays (same contents → same identity) so the children's LiveKit
   // listeners are not torn down and re-added on every render of this view.
   const teacherKey = (state?.admitted ?? [])
@@ -1054,6 +1052,47 @@ function RoomInner({
     onVisibilityChange(!!state?.me?.canPublishVideo);
   }, [state?.me?.canPublishVideo, onVisibilityChange]);
 
+  // Student camera standby (lib/cameraStandby): close the camera device while
+  // nothing needs it (not on the teacher's page / speaking / spotlighted /
+  // observed, and the self-view is not on screen), after a short grace.
+  const pageHiddenNow = usePageHidden();
+  const camServerWants = !isTeacher && (effectiveCamWanted(state?.me) || (!state?.me && (state?.me?.canPublishVideo ?? canPublishVideo)));
+  const camStreamLive = !!localCamStream?.getVideoTracks().some((t) => t.readyState === 'live');
+  // The camera opened fine at least once since the student switched it on.
+  const camWorkedRef = useRef(false);
+  if (!camOn) camWorkedRef.current = false;
+  else if (camStreamLive) camWorkedRef.current = true;
+  const camNeededNow = isTeacher
+    ? camOn
+    : cameraDeviceNeeded({
+        camOn,
+        serverWantsVideo: camServerWants,
+        selfPreviewShown: studentVideoMode === 'both' && !pageHiddenNow,
+      }) ||
+      // Open it once to confirm it works (permission, device), so standby can count it as on.
+      (camOn && !camWorkedRef.current);
+  const camDeviceNeeded = useTrueWithGrace(camNeededNow, CAMERA_STANDBY_GRACE_MS);
+  // Student: report camera on/off so the teacher can only unmute students
+  // whose camera is on, and the server mutes a student whose camera goes off.
+  // A camera in standby counts as on (it reopens the moment it is needed).
+  const camLive =
+    !isTeacher &&
+    cameraReportedOn({ camOn, live: camStreamLive, standby: !camDeviceNeeded, workedBefore: camWorkedRef.current });
+  useEffect(() => {
+    camReportRef.current = camLive;
+    if (isTeacher || !room) return;
+    const report = () =>
+      void roomFetch(code, '/camera', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on: camLive }),
+      }).catch(() => undefined);
+    report();
+    room.on(RoomEvent.Reconnected, report);
+    return () => {
+      room.off(RoomEvent.Reconnected, report);
+    };
+  }, [camLive, isTeacher, room, code]);
   const effectiveCanPublish = state?.me?.canPublishVideo ?? canPublishVideo;
   const effectiveMuted = state?.me?.mutedByTeacher ?? mutedByTeacher;
   // Students are force-muted while the teacher is not connected (enforced by
@@ -1092,18 +1131,23 @@ function RoomInner({
     if (effectiveMuted) setMicOn(false);
   }, [effectiveMuted]);
 
-  // Teacher: the mic usually goes live without a click on it (on at join), so
-  // the first tap or key press anywhere starts the noise-removal audio, and a
-  // mic published plain until then is republished cleaned up.
+  // First tap/key press (and returning to the tab on iOS Safari) starts/resumes
+  // the voice audio context cleanly without dropping the LiveKit room.
   useEffect(() => {
-    if (!isTeacher) return;
-    const prime = () => primeVoiceAudio(true);
+    const prime = () => primeVoiceAudio(isTeacher);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') prime();
+    };
     const opts = { capture: true, passive: true } as const;
     document.addEventListener('pointerdown', prime, opts);
     document.addEventListener('keydown', prime, opts);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', prime);
     return () => {
       document.removeEventListener('pointerdown', prime, opts);
       document.removeEventListener('keydown', prime, opts);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', prime);
     };
   }, [isTeacher]);
 
@@ -1149,65 +1193,10 @@ function RoomInner({
       } catch {
         /* ignore */
       }
-      onClassEnded(state?.classInfo?.classSessionId ?? classSessionIdRef.current);
+      onClassEnded(state?.classInfo?.classSessionId ?? classSessionIdRef.current, state?.endedBy);
     }
-  }, [state?.status, state?.ended, state?.classInfo?.classSessionId, room, onClassEnded, code]);
+  }, [state?.status, state?.ended, state?.classInfo?.classSessionId, state?.endedBy, room, onClassEnded, code]);
 
-  useEffect(() => {
-    if (!isTeacher || !room) return;
-    const pinnedRecently = new Map<string, number>();
-    const studentIdentities = new Set(
-      (state?.admitted ?? [])
-        .filter((a) => a.role === 'STUDENT')
-        .map((a) => a.livekitIdentity)
-    );
-    const visibleSet = new Set(state?.visibleIdentities ?? visibleIdentities);
-
-    const postPin = (identity: string, pinned: boolean) => {
-      // Rate-limit only the pinning direction; releases must always land so a
-      // muted student cannot hold a slot.
-      if (pinned) {
-        const last = pinnedRecently.get(identity) || 0;
-        if (Date.now() - last < 2000) return;
-      }
-      pinnedRecently.set(identity, Date.now());
-      void roomFetch(code, '/sample/pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identity, pinned }),
-      }).then((res) => {
-        if (res.ok) refresh();
-      });
-    };
-
-    const onSpeakers = (speakers: Participant[]) => {
-      for (const s of speakers) {
-        if (s.isLocal) continue;
-        if (!studentIdentities.has(s.identity)) continue;
-        // A crashed student must not be pulled back into the visible sample.
-        if (videoHidden(s.identity, { dropped: droppedStudents, now: Date.now(), liveRoster })) continue;
-        if (visibleSet.has(s.identity)) continue;
-        postPin(s.identity, true);
-      }
-    };
-
-    // Sticky speak-pins last "until mute". A student who speaks once and then
-    // mutes their own microphone must release their reserved slot, otherwise they
-    // keep publishing (and holding a slot) for the rest of the class.
-    const onTrackMuted = (pub: TrackPublication, participant: Participant) => {
-      if (!pub || pub.source !== Track.Source.Microphone) return;
-      const identity = participant?.identity;
-      if (!identity || !studentIdentities.has(identity)) return;
-      postPin(identity, false);
-    };
-
-    room.on(RoomEvent.ActiveSpeakersChanged, onSpeakers);
-    room.on(RoomEvent.TrackMuted, onTrackMuted);
-    return () => {
-      room.off(RoomEvent.ActiveSpeakersChanged, onSpeakers);
-      room.off(RoomEvent.TrackMuted, onTrackMuted);
-    };
-  }, [isTeacher, room, code, refresh, state?.admitted, state?.visibleIdentities, visibleIdentities, droppedStudents, liveRoster]);
 
   /** Cameras on demand: tell the server whether the student-video panel is shown. */
   const panelReported = useRef<boolean | null>(null);
@@ -1317,6 +1306,7 @@ function RoomInner({
       safeStop(screenAudio.track);
     }
     setMaskActive(false);
+    setShareFreeze(false);
     setMaskFallback('');
   }, []);
 
@@ -1795,9 +1785,23 @@ function RoomInner({
       // anything is published.
       const early = await controlsPromise.catch(() => null);
       let fallback: MaskFallback = '';
+      // Freeze (Chrome/Edge): while the classroom tab is in front and focused
+      // on the captured screen, students keep the last picture of the screen
+      // instead of seeing the classroom page (lib/screenMask classTabOnCapturedScreen).
+      const shareScreens = maskPipelineSupported() ? await resolveScreenGeometry() : null;
+      const shouldFreeze = () => {
+        if (typeof document === 'undefined' || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+        const { width = 0, height = 0 } = media.getSettings();
+        return classTabOnCapturedScreen({
+          isExtended: (window.screen as Screen & { isExtended?: boolean }).isExtended,
+          screens: shareScreens,
+          tabCenter: { x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 },
+          frame: { width, height },
+        });
+      };
       if (early) {
         const { width: fw, height: fh } = media.getSettings();
-        const screens = maskPipelineSupported() ? await resolveScreenGeometry() : null;
+        const screens = shareScreens;
         let pipPos = { x: 0, y: 0 };
         try {
           pipPos = { x: early.window.screenX, y: early.window.screenY };
@@ -1821,6 +1825,7 @@ function RoomInner({
             // The toolbar plus any chat / roster / video side windows.
             getWindows: () => [maskWindowRef.current, ...sideWindows()],
             screens,
+            frozen: shouldFreeze,
             onUnsafe: (win) => {
               // Frame already blacked out. A side window whose position can no
               // longer be read is closed on its own; the toolbar takes
@@ -1838,7 +1843,15 @@ function RoomInner({
           if (!mask) fallback = 'unsupported';
         }
       }
-      if (mask) {
+      // No floating controls to hide, but the freeze still needs the frame
+      // pipeline (Chrome/Edge). Firefox / Safari publish the raw capture.
+      let freezeOnly = false;
+      if (!mask && maskPipelineSupported()) {
+        mask = startMaskPipeline(media, { getWindows: () => [], screens: [], onUnsafe: () => undefined, frozen: shouldFreeze });
+        freezeOnly = !!mask;
+      }
+      setShareFreeze(!!mask);
+      if (mask && !freezeOnly) {
         maskRef.current = mask;
         setMaskActive(true);
         controlsReady = Promise.resolve(early);
@@ -1848,6 +1861,10 @@ function RoomInner({
         early?.close();
         controlsReady = Promise.resolve(null);
         setMaskFallback(fallback || 'unsupported');
+        if (mask) {
+          maskRef.current = mask;
+          await mask.ready;
+        }
       }
     }
 
@@ -1912,6 +1929,8 @@ function RoomInner({
       maskWindowRef.current = null;
       rawShareRef.current = null;
       setMaskActive(false);
+      setShareFreeze(false);
+    setShareFreeze(false);
       const controls = await controlsReady.catch(() => null);
       controls?.close();
       shareSurfaceRef.current = '';
@@ -1981,6 +2000,7 @@ function RoomInner({
   }, [localParticipant, screenOn, isTeacher, postStage, endShareSession, attachShareSurface, room, resumeParkedShare]);
 
   async function leave() {
+    void exitFullscreenIfActive();
     // Student: show "You left" first (the server's removal from LiveKit would
     // otherwise arrive first and read as "removed by the teacher").
     if (!isTeacher) onFinished('left');
@@ -2011,6 +2031,7 @@ function RoomInner({
         return;
       }
       setEndAsk(false);
+      void exitFullscreenIfActive();
       room?.disconnect();
       // Teacher: stay on the "Class finished" screen (it has a Dashboard button)
       // instead of jumping straight back to the dashboard.
@@ -2022,49 +2043,81 @@ function RoomInner({
     }
   }
 
-  async function rotateSample() {
-    await fetch('/api/sample/rotate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-    });
+  /**
+   * Student-video pages (lib/videoPages): Prev (-1) / Next (+1). Only the
+   * new page's students then send camera video. Replaces the random rotation.
+   */
+  async function turnVideoPage(delta: number) {
+    try {
+      const res = await roomFetch(code, '/video-page', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delta }),
+      });
+      if (!res.ok) setHudNotice('Could not change the page of student videos. Please retry.');
+    } catch {
+      setHudNotice('Could not reach the server. Please retry.');
+    }
     refresh();
   }
 
-  async function muteStudent(participantId: string, muted: boolean) {
+  /**
+   * Mute / unmute one student. Unmute is one student at a time and only while
+   * their camera is on (server answers 409 "Camera must be on"); several
+   * students can be unmuted together, one click each (Nov 25).
+   */
+  async function muteStudent(participantId: string, muted: boolean): Promise<boolean> {
+    const who = (state?.admitted ?? []).find((p) => p.id === participantId);
+    if (!muted && who) {
+      const block = teacherUnmuteBlock({ camOn: who.camOn });
+      if (block) {
+        setHudNotice(`${who.displayName}: ${block}`);
+        return false;
+      }
+    }
     setMuteOverrides((cur) => ({ ...cur, [participantId]: muted }));
-    const ok = await roomFetch(code, '/mute', {
+    const res = await roomFetch(code, '/mute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ participantId, muted }),
-    })
-      .then((r) => r.ok)
-      .catch(() => false);
+    }).catch(() => null);
+    const ok = !!res?.ok;
     if (!ok) {
       setMuteOverrides((cur) => {
         const next = { ...cur };
         delete next[participantId];
         return next;
       });
+      const err = res ? await res.json().then((d: { error?: string }) => d?.error, () => undefined) : undefined;
+      setHudNotice(`${who?.displayName ? `${who.displayName}: ` : ''}${err || (muted ? 'Could not mute' : 'Could not unmute')}`);
     }
     refresh();
+    return ok;
   }
 
-  async function muteAllStudents(muted: boolean) {
+  /** Mute every student. There is no "unmute all" (Nov 25). */
+  async function muteAllStudents() {
     await roomFetch(code, '/mute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ all: true, muted }),
+      body: JSON.stringify({ all: true, muted: true }),
     });
     refresh();
   }
 
-  async function admitStudents(ids?: string[], all?: boolean) {
-    await roomFetch(code, '/admit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(all ? { all: true } : { participantIds: ids }),
-    });
+  async function removeStudent(participantId: string) {
+    try {
+      const res = await roomFetch(code, '/leave', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ participantId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setHudNotice(res.ok
+        ? 'Student removed from the class. They can join again from the school app.'
+        : data.error || 'Could not remove student. Please retry.');
+    } catch {
+      setHudNotice('Could not reach the server. Please retry.');
+    }
     refresh();
   }
 
@@ -2083,13 +2136,7 @@ function RoomInner({
       closeSideWindow('videos');
       return;
     }
-    let slots: 2 | 4 | 6 = 4;
-    try {
-      const v = sessionStorage.getItem(`peers_slots_${code.toUpperCase()}`);
-      if (v === '2' || v === '6') slots = Number(v) as 2 | 6;
-    } catch {
-      /* ignore */
-    }
+    const slots = overlaySlots;
     const r = openSideWindow('videos', {
       anchor: shareWindowRef.current,
       requireTrustedPosition: !!maskRef.current,
@@ -2108,7 +2155,6 @@ function RoomInner({
   const [wbOpen, setWbOpen] = useState(false);
   /** Student videos stay up when the board opens. The meeting bar can hide them. */
   const [wbVideosOn, setWbVideosOn] = useState(true);
-  const [wbAllMuted, setWbAllMuted] = useState(false);
   /** In-tab class panel while sharing without a separate videos window. */
   const [shareVideosOn, setShareVideosOn] = useState(true);
   // Fresh teacher session: reopen a board this tab still has, or clear a stale flag.
@@ -2128,42 +2174,7 @@ function RoomInner({
     void roomFetch(code, '/whiteboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'off' }) });
   }, [code, releaseParkedShare]);
 
-  // Waiting room toggle (per class session, saved on the server). Off admits
-  // everyone waiting and lets new students straight in (still muted).
-  const [waitingRoomOverride, setWaitingRoomOverride] = useState<boolean | null>(null);
-  const waitingRoomOn = waitingRoomOverride ?? state?.waitingRoomOn ?? true;
-  useEffect(() => {
-    if (waitingRoomOverride !== null && state?.waitingRoomOn === waitingRoomOverride) setWaitingRoomOverride(null);
-  }, [waitingRoomOverride, state?.waitingRoomOn]);
-  async function setWaitingRoom(on: boolean) {
-    setWaitingRoomOverride(on);
-    const res = await roomFetch(code, '/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ waitingRoomOn: on }),
-    }).catch(() => null);
-    if (!res?.ok) {
-      setWaitingRoomOverride(null);
-      setHudNotice('Could not change the waiting room.');
-    } else {
-      setHudNotice(on ? 'Waiting room on: you admit each student.' : 'Waiting room off: students enter directly (muted).');
-    }
-    refresh();
-  }
-
-  // One unit for the panel buttons and the header: on entry, size the panel
-  // from the room's student cap (dashboard value) unless this tab already
-  // chose one, then make the server cap match the panel (slots − 1) once.
   const serverCap = state?.maxVisibleVideos;
-  useEffect(() => {
-    if (!isTeacher || !serverCap) return;
-    const slots = panelSlots ?? panelSlotsForCap(serverCap);
-    if (!panelSlots) setPanelSlots(slots);
-    if (panelCapSynced.current) return;
-    panelCapSynced.current = true;
-    if (serverCap !== studentCapForSlots(slots)) setStudentCameraCap(studentCapForSlots(slots));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isTeacher, serverCap, panelSlots]);
 
   function setStudentCameraCap(studentSlots: number) {
     const maxVisibleVideos = Math.min(6, Math.max(1, studentSlots));
@@ -2196,6 +2207,14 @@ function RoomInner({
     if (isTeacher) return;
     const next = !handRaised;
     setHandOverride(next);
+    if (next) {
+      void queryMediaPermission('microphone').then(async (q) => {
+        if (q.state === 'prompt') {
+          const res = await requestSeparatePermission('microphone');
+          if (!res.ok) setMicIssue(res.issue);
+        }
+      });
+    }
     try {
       const res = await roomFetch(code, '/hand', {
         method: 'POST',
@@ -2224,7 +2243,6 @@ function RoomInner({
       return Object.keys(next).length === ids.length ? cur : next;
     });
   }, [state?.admitted]);
-  const waitingCount = state?.waiting?.length ?? 0;
   // Roster panel: students only (the teacher is not listed), raised hands
   // first by raise time, then pinned, then by name. Two devices of one
   // student count once, same rule as admin "Students connected".
@@ -2245,15 +2263,21 @@ function RoomInner({
     }))
   );
   const studentCount = rosterStudents.length;
+  // Teacher speaking pop-up (Nov 25): every student the teacher has unmuted.
+  const speakers = isTeacher
+    ? speakingStudents(rosterStudents, (id) => videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })).map((p) => ({
+        identity: p.livekitIdentity,
+        name: p.displayName,
+      }))
+    : [];
+  const handRank = handOrder(rosterStudents);
   const rosterWin = rosterWindow(filterPeople(rosterStudents, rosterQuery), rosterLimit);
-  const waitingWin = rosterWindow(filterPeople(state?.waiting ?? [], rosterQuery), waitingLimit);
   const shownRoster = rosterWin.shown;
-  const shownWaiting = waitingWin.shown;
   /** Raised hands, earliest first: shown in the chat panel so they stay in
    * sight while the roster is closed. */
   const raisedHands = rosterStudents
     .filter((p) => p.handRaised)
-    .map((p) => ({ id: p.id, displayName: p.displayName }));
+    .map((p) => ({ id: p.id, displayName: p.displayName, gradeDivision: p.gradeDivision, rollNumber: p.rollNumber }));
   // Teacher: raised hands and unread chat in the tab title, so they show in
   // the tab strip / taskbar while the teacher looks at the shared display.
   const handsN = isTeacher ? raisedHands.length : 0;
@@ -2326,6 +2350,32 @@ function RoomInner({
       window.removeEventListener('resize', read);
     };
   }, [isTeacher]);
+
+  // Teacher video layout (see overlaySlots): fill the stage on the class
+  // home, a floating 2 / 4 / 6 window while sharing or on the whiteboard.
+  const videoOverlay = isTeacher && (shareLayout || wbOpen);
+  const teacherSlots: PanelSlots = videoOverlay ? overlaySlots : 6;
+  const wasOverlay = useRef(false);
+  useEffect(() => {
+    if (videoOverlay && !wasOverlay.current) {
+      // Every share / whiteboard starts with the small window, open.
+      setOverlaySlots(2);
+      setShareVideosOn(true);
+      setWbVideosOn(true);
+    }
+    wasOverlay.current = videoOverlay;
+  }, [videoOverlay]);
+  useEffect(() => {
+    if (!isTeacher || !serverCap) return;
+    const want = studentCapForSlots(teacherSlots);
+    if (serverCap !== want && sampleCap !== want) setStudentCameraCap(want);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTeacher, serverCap, teacherSlots]);
+  const closeVideoWindow = () => {
+    if (sideWindow('videos')) closeSideWindow('videos');
+    else if (wbOpen) setWbVideosOn(false);
+    else setShareVideosOn(false);
+  };
 
   /** One spotlighted student at a time. Null clears it. */
   async function setSpotlight(participantId: string | null) {
@@ -2401,63 +2451,26 @@ function RoomInner({
   }
   /** Raised hand → give the student the floor: unmute them, then lower the hand. */
   async function letSpeak(participantId: string) {
-    await muteStudent(participantId, false);
-    await lowerHand(participantId);
+    // Camera off: the hand stays up, the teacher sees "Camera must be on".
+    if (await muteStudent(participantId, false)) await lowerHand(participantId);
   }
   const mutedStudentIds = useMemo(
     () => new Set((state?.admitted ?? []).filter((p) => p.role === 'STUDENT' && p.mutedByTeacher).map((p) => p.id)),
     [state?.admitted]
   );
-  // —— Student drawing on the shared screen (ShareDrawing.tsx, lib/drawLogic.ts) ——
+  // —— Student drawing permission: whiteboard only (drawActions.ts, lib/drawLogic.ts) ——
   const drawActions = useDrawingActions(code);
-  const drawHolders = state?.drawHolders ?? (state?.drawHolder ? [state.drawHolder] : []);
-  const drawHolderNames = drawHolders.map((h) => h.name);
-  // Teacher views label every drawer; a student keeps their own allow (timer).
-  const drawHolder =
-    isTeacher && drawHolders.length > 1 && drawHolders[0]
-      ? { ...drawHolders[0], name: drawHolderNames.join(', ') }
-      : (state?.drawHolder ?? null);
-  const sharingNow = isTeacher
-    ? screenOn || stageMode === 'screen' || wbOpen
-    : effectiveStage === 'screen' || !!state?.whiteboard;
-  const [drawOverride, setDrawOverride] = useState<'off' | 'requested' | 'drawing' | null>(null);
-  const serverDrawState: 'off' | 'requested' | 'drawing' = state?.me?.canDraw
-    ? 'drawing'
-    : state?.me?.drawRequested
-      ? 'requested'
-      : 'off';
-  useEffect(() => {
-    if (drawOverride !== null && drawOverride === serverDrawState) setDrawOverride(null);
-  }, [drawOverride, serverDrawState]);
-  const myDrawState = drawOverride ?? serverDrawState;
-  // Tell a student when their drawing stops without them asking (teacher
-  // revoked it, the time ran out, or the share stopped).
-  const prevServerDraw = useRef(serverDrawState);
+  // Annotation (Nov 27): the teacher lets a student annotate the whiteboard
+  // from the roster; students cannot ask. Allowed students get the
+  // annotation tools on their board.
+  const myDrawState: 'off' | 'drawing' = state?.me?.canDraw ? 'drawing' : 'off';
+  const prevServerDraw = useRef(myDrawState);
   useEffect(() => {
     const prev = prevServerDraw.current;
-    prevServerDraw.current = serverDrawState;
-    if (isTeacher || prev !== 'drawing' || serverDrawState === 'drawing') return;
-    if (drawOverride === 'off') return; // I pressed Stop drawing myself.
-    setHudNotice('Your teacher stopped your drawing.');
-  }, [isTeacher, serverDrawState, drawOverride]);
-  async function toggleDraw() {
-    if (isTeacher) return;
-    const prev = myDrawState;
-    if (prev === 'drawing') {
-      setDrawOverride('off');
-      const res = await roomFetch(code, '/draw', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'release' }),
-      }).catch(() => null);
-      if (!res?.ok) setDrawOverride(null);
-    } else {
-      setDrawOverride(prev === 'requested' ? 'off' : 'requested');
-      const err = await drawActions.request(prev !== 'requested');
-      if (err) setDrawOverride(null);
-    }
-    refresh();
-  }
+    prevServerDraw.current = myDrawState;
+    if (isTeacher || prev === myDrawState) return;
+    setHudNotice(myDrawState === 'drawing' ? 'Your teacher lets you annotate the whiteboard. Use the pen on the left.' : 'Your teacher turned off annotation for you.');
+  }, [isTeacher, myDrawState]);
   async function allowDrawing(participantId: string) {
     const err = await drawActions.allow(participantId);
     if (err) setHudNotice(err);
@@ -2468,51 +2481,31 @@ function RoomInner({
     if (err) setHudNotice(err);
     refresh();
   }
-  async function clearDrawing() {
-    const err = await drawActions.clear();
-    if (err) setHudNotice(err);
-  }
-  // Teacher: a toast for each new request to draw (in this tab and in share controls).
-  const drawRequesters = useMemo(
-    () =>
-      (state?.admitted ?? [])
-        .filter((p) => p.role === 'STUDENT' && p.drawRequested)
-        .sort((a, b) => (a.drawRequestedAt ?? 0) - (b.drawRequestedAt ?? 0)),
-    [state?.admitted]
-  );
-  const seenDrawReq = useRef<Set<string>>(new Set());
-  const [drawToast, setDrawToast] = useState<{ id: string; name: string } | null>(null);
-  useEffect(() => {
-    if (!isTeacher) return;
-    const ids = new Set(drawRequesters.map((p) => p.id));
-    const fresh = drawRequesters.find((p) => !seenDrawReq.current.has(p.id));
-    seenDrawReq.current = ids;
-    if (fresh) {
-      setDrawToast({ id: fresh.id, name: fresh.displayName });
-      setHudNotice(`${fresh.displayName} asks to draw on your screen. Allow in the roster.`);
-      return;
-    }
-    if (drawToast && !ids.has(drawToast.id)) setDrawToast(null);
-    setHudNotice((n) => {
-      if (!n || !n.includes(' asks to draw on your screen.')) return n;
-      const stillAsking = drawRequesters.find((p) => n.startsWith(p.displayName));
-      if (stillAsking) return n;
-      const next = drawRequesters[0];
-      return next ? `${next.displayName} asks to draw on your screen. Allow in the roster.` : '';
-    });
-  }, [isTeacher, drawRequesters, drawToast]);
-  useEffect(() => {
-    if (!drawToast) return;
-    const t = window.setTimeout(() => setDrawToast(null), 12_000);
-    return () => window.clearTimeout(t);
-  }, [drawToast]);
+
+
+  // Student: the measured height of the controls box, as --student-controls-h
+  // on the stage. On a portrait phone the controls are a row at the bottom and
+  // the status + class-info corner (.stage-bottom-left) sits just above them.
+  const studentControlsObs = useRef<ResizeObserver | null>(null);
+  const studentControlsRef = useCallback((el: HTMLDivElement | null) => {
+    studentControlsObs.current?.disconnect();
+    studentControlsObs.current = null;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const stage = el.parentElement;
+    const apply = () => stage?.style.setProperty('--student-controls-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    apply();
+    const obs = new ResizeObserver(apply);
+    obs.observe(el);
+    studentControlsObs.current = obs;
+  }, []);
 
   const micLimitOn = (state?.micLimit ?? 0) > 0;
   const micWaiting = !!state?.me?.micWaiting;
-  const showAskToSpeak = !isTeacher && micLimitOn && effectiveMuted && !state?.me?.micGranted;
-  // No mic cap: asking to speak raises the hand, and the teacher's raised-hands
+  // Students ask to speak with Raise hand (the separate "Ask to speak" button
+  // was removed on Nov 22: it duplicated the hand). The teacher's raised-hands
   // bar has "Let … speak" (unmutes and lowers it).
-  const askByHand = !isTeacher && !micLimitOn && effectiveMuted;
+  // Shown with or without a mic limit (Nov 22).
+  const askByHand = !isTeacher && effectiveMuted;
   const controlsProps = {
     micOn: micOn && !effectiveMuted,
     camOn,
@@ -2521,7 +2514,13 @@ function RoomInner({
       if ((effectiveMuted || micLockedNoTeacher) && !isTeacher) return;
       const turningOff = micOn;
       // In the click itself: Safari starts audio processing only from a tap.
-      if (!turningOff) primeVoiceAudio(isTeacher);
+      if (!turningOff) {
+        primeVoiceAudio(isTeacher);
+        setMicIssue(null);
+        setMicRetryTick((t) => t + 1);
+      } else {
+        setMicIssue(null);
+      }
       setMicOn((v) => !v);
       if (!isTeacher && micLimitOn && !effectiveMuted && turningOff) {
         void roomFetch(code, '/mic', {
@@ -2531,7 +2530,15 @@ function RoomInner({
         }).then(() => refresh());
       }
     },
-    onToggleCam: () => setCamOn((v) => !v),
+    onToggleCam: () => {
+      if (!camOn) {
+        setCamIssue(null);
+        setCamRetryTick((t) => t + 1);
+      } else {
+        setCamIssue(null);
+      }
+      setCamOn((v) => !v);
+    },
     onToggleScreen: () => {
       // Screen share and whiteboard are exclusive: starting a share closes the board.
       if (!screenOn && wbOpen) closeWhiteboard({ keepParkedShare: true });
@@ -2577,22 +2584,6 @@ function RoomInner({
     videoPanelLabel: isTeacher ? undefined : studentVideoModeLabel(studentVideoMode),
     videoPanelShortLabel: isTeacher ? undefined : studentVideoModeShortLabel(studentVideoMode),
     onCycleVideoPanel: isTeacher ? undefined : () => setStudentVideoMode((m) => nextStudentVideoMode(m)),
-    askToSpeakLabel: micWaiting
-      ? state?.me?.micPosition
-        ? `Waiting (#${state.me.micPosition})`
-        : 'Waiting'
-      : 'Ask to speak',
-    onAskToSpeak: showAskToSpeak
-      ? () => {
-          void roomFetch(code, '/mic', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ want: !micWaiting }),
-          }).then(() => refresh());
-        }
-      : askByHand && !handRaised
-        ? () => void toggleHand()
-        : undefined,
     micWaitNote:
       !isTeacher && micWaiting
         ? `Waiting to speak${state?.me?.micPosition ? ` (#${state.me.micPosition})` : ''}`
@@ -2607,28 +2598,10 @@ function RoomInner({
     showScreenShare: isTeacher,
     handRaised,
     onToggleHand: isTeacher ? undefined : toggleHand,
-    drawState: !isTeacher && sharingNow ? myDrawState : undefined,
-    onToggleDraw: isTeacher ? undefined : () => void toggleDraw(),
     dataSaver: isTeacher ? undefined : dataSaver,
     onCycleDataSaver: isTeacher ? undefined : () => setDataSaver(nextDataSaver(dataSaver)),
   };
-  const withDrawing = (node: ReactNode) => (
-    <ShareDrawingProvider
-      code={code}
-      active={isTeacher ? screenOn || stageMode === 'screen' : effectiveStage === 'screen' && !state?.whiteboard}
-      holder={drawHolder}
-      myIdentity={state?.me?.livekitIdentity ?? localParticipant.identity}
-      canDraw={!isTeacher && myDrawState === 'drawing' && !!state?.me?.canDraw}
-      desktopInk={!!state?.desktopInk}
-    >
-      <TeacherInkProvider
-        active={isTeacher ? screenOn : effectiveStage === 'screen' && !state?.whiteboard}
-        publish={isTeacher}
-      >
-        {node}
-      </TeacherInkProvider>
-    </ShareDrawingProvider>
-  );
+  const withDrawing = (node: ReactNode) => node;
 
   // —— Student path: always fullscreen stage + floating teacher cam + float chrome ——
   if (!isTeacher) {
@@ -2663,26 +2636,37 @@ function RoomInner({
           camWanted={effectiveCamWanted(state?.me) || (!state?.me && effectiveCanPublish)}
           mutedByTeacher={effectiveMuted || micLockedNoTeacher}
           camDesired={camOn}
+          camDeviceNeeded={camDeviceNeeded}
           micDesired={micOn}
           localCamStream={localCamStream}
           setLocalCamStream={setLocalCamStream}
-          onCameraError={setCamError}
+          onCameraIssue={setCamIssue}
+          onMicIssue={setMicIssue}
+          camRetryTick={camRetryTick}
+          micRetryTick={micRetryTick}
         />
         <StudentMediaPrivacy
           teacherIdentities={teacherIdentities}
           studentIdentities={studentIdentities}
           spotlightIdentity={state?.spotlight?.identity ?? null}
+          observerIdentities={state?.observerIdentities}
+          allowTeacherCam={state?.me?.camForTeacher ?? true}
+          spotlightCamWanted={spotlightVideoOn}
         />
         <RoomAudioRenderer />
+        <ClassAudioUnlock />
 
-        {/* Status and class details share one row, so the phone's "Muted by
-            teacher" pill (below it) never covers the info button. Class
+        {/* Status and class details: one row in the lower-left corner (Nov 22).
+            The controls are on the right edge (or a bottom row on a portrait
+            phone, which this row clears via --student-controls-h). Class
             details hide under the fullscreen cover, same as the video float. */}
-        <div className="stage-top-left">
+        <div className="stage-bottom-left" data-testid="student-status-corner">
           <div className="stage-fullscreen-badge">{badge}</div>
           {!covered && (
             <ClassInfoButton
+              placement="up"
               teacherName={state?.classInfo?.teacherName || state?.teacherName || null}
+              teacherGender={state?.classInfo?.teacherGender || state?.teacherGender || null}
               subject={state?.classInfo ? state.classInfo.subject : state?.name || null}
               audience={state?.classInfo?.audience || null}
               scheduledStart={state?.classInfo?.scheduledStart ?? null}
@@ -2691,9 +2675,32 @@ function RoomInner({
           )}
         </div>
 
-        {camError && camOn && (
-          <CameraErrorBanner message={camError} onDismiss={() => setCamError(null)} />
-        )}
+        <PermissionBanner
+          issues={[
+            camOn ? camIssue : null,
+            micOn || micIssue?.kind === 'denied' ? micIssue : null,
+          ].filter((x): x is MediaAccessIssue => !!x)}
+          onRetryCamera={() => {
+            // Ask straight from this tap (lib/permissions requestPermissionFromTap).
+            void requestPermissionFromTap('camera').then((r) => {
+              if (!r.ok) return setCamIssue(r.issue);
+              setCamIssue(null);
+              setCamOn(true);
+              setCamRetryTick((t) => t + 1);
+            });
+          }}
+          onRetryMic={() => {
+            primeVoiceAudio(false);
+            void requestPermissionFromTap('microphone').then((r) => {
+              if (!r.ok) return setMicIssue(r.issue);
+              setMicIssue(null);
+              setMicOn(true);
+              setMicRetryTick((t) => t + 1);
+            });
+          }}
+          onDismissCamera={() => setCamIssue(null)}
+          onDismissMic={() => setMicIssue(null)}
+        />
 
         {/* Left fullscreen or switched away: cover the class (audio keeps
             playing; teacher video and screen are not rendered underneath). */}
@@ -2743,6 +2750,7 @@ function RoomInner({
             <WhiteboardViewer
               identity={state?.me?.livekitIdentity ?? localParticipant.identity}
               canAnnotate={myDrawState === 'drawing' && !!state?.me?.canDraw}
+              assetUrl={wbAssetUrl}
               requestSnapshot={() =>
                 void roomFetch(code, '/whiteboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'req' }) })
               }
@@ -2755,7 +2763,9 @@ function RoomInner({
                 return j?.packets ?? [];
               }}
             />
-          ) : covered ? null : showTeacherScreen ? (
+          ) : covered ? null : showTeacherScreen && dataSaver === 'audio-only' ? (
+            <SlideSnapshotStage code={code} />
+          ) : showTeacherScreen ? (
             <TeacherScreenStage teacherIdentities={teacherIdentities} zoomable drawing={myDrawState === 'drawing'} />
           ) : teacherOnStage ? (
             <TeacherStageCamera
@@ -2789,11 +2799,12 @@ function RoomInner({
           />
         )}
         {!covered && state?.spotlight && state.spotlight.identity !== state.me?.livekitIdentity && (
-          <SpotlightFloat identity={state.spotlight.identity} name={state.spotlight.name} />
+          <SpotlightFloat identity={state.spotlight.identity} name={state.spotlight.name} videoOff={!spotlightVideoOn} />
         )}
 
         {/* Student controls: a vertical panel on the right edge, on every device. */}
         <div
+          ref={studentControlsRef}
           className="stage-float-chrome is-rail"
           data-float-bound={viewport.w <= 700 && viewport.h > viewport.w ? 'bottom' : 'right'}
         >
@@ -2840,6 +2851,36 @@ function RoomInner({
     );
   }
 
+  /** Teacher (i): class details on hover / tap, replacing the header (Nov 25). */
+  const teacherInfoEl = (placement: 'left' | 'up') => {
+    const slots = teacherSlots;
+    const v = videosShown(shownVisibles.length, slots);
+    const live = [
+      'Live',
+      stageMode === 'screen' ? 'stage: screen' : null,
+      focusAlertCount > 0 ? `${focusAlertCount} not in fullscreen` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return (
+      <ClassInfoButton
+        hover
+        compact
+        placement={placement}
+        subject={state?.classInfo ? state.classInfo.subject : state?.name || null}
+        audience={state?.classInfo?.audience || null}
+        scheduledStart={state?.classInfo?.scheduledStart ?? null}
+        scheduledEnd={state?.classInfo?.scheduledEnd ?? null}
+        extra={[
+          { k: 'Class code', v: code },
+          { k: 'Videos shown', v: `${v.shown}/${v.total}` },
+          { k: 'Students', v: `${studentCount}` },
+          { k: 'Status', v: live },
+        ]}
+      />
+    );
+  };
+
   const shareHudEl = (over: Partial<TeacherShareHudProps>) => (
           <TeacherShareHud
             videoMode={videoMode}
@@ -2855,26 +2896,31 @@ function RoomInner({
               return !isRosterDropped(p.livekitIdentity, droppedStudents, Date.now());
             }).map((p) => ({
               ...p,
+              micLive: micLive.has(p.livekitIdentity),
               reconnecting: !!p.reconnecting || reconnectingIds.has(p.livekitIdentity),
             }))}
-            waiting={(state?.waiting ?? []).map((w) => ({
-              id: w.id,
-              displayName: rosterLabel(w),
-              role: 'STUDENT',
-              sid: w.sid ?? null,
-            }))}
-            waitingCount={waitingCount}
-            onAdmit={(id) => void admitStudents([id])}
-            onAdmitAll={() => void admitStudents(undefined, true)}
-            waitingRoomOn={waitingRoomOn}
-            onWaitingRoom={(on) => void setWaitingRoom(on)}
+            onRemove={(id) => void removeStudent(id)}
             teacherMicOn={micOn && !effectiveMuted}
             onToggleTeacherMic={() => {
-              if (!micOn) primeVoiceAudio(true);
+              if (!micOn) {
+                primeVoiceAudio(true);
+                setMicIssue(null);
+                setMicRetryTick((t) => t + 1);
+              } else {
+                setMicIssue(null);
+              }
               setMicOn((v) => !v);
             }}
             teacherCamOn={camOn}
-            onToggleTeacherCam={() => setCamOn((v) => !v)}
+            onToggleTeacherCam={() => {
+              if (!camOn) {
+                setCamIssue(null);
+                setCamRetryTick((t) => t + 1);
+              } else {
+                setCamIssue(null);
+              }
+              setCamOn((v) => !v);
+            }}
             sideWindowsAllowed={sideWindowsAllowed}
             sideWindowsNeedTrust={maskActive}
             videosOpen={sideWindowsAllowed ? !!videosWin : shareVideosOn}
@@ -2884,14 +2930,9 @@ function RoomInner({
             }}
             onStopSharing={() => void toggleScreen()}
             onMuteStudent={(id, muted) => void muteStudent(id, muted)}
-            onMuteAll={(muted) => void muteAllStudents(muted)}
+            onMuteAll={() => void muteAllStudents()}
             onLowerHand={(id) => void lowerHand(id)}
             onTogglePin={(id, on) => void togglePin(id, on)}
-            drawHolderName={drawHolder?.name ?? null}
-            onAllowDraw={(id) => void allowDrawing(id)}
-            onRevokeDraw={(id) => void revokeDrawing(id)}
-            onClearDrawing={() => void clearDrawing()}
-            drawPreview={sideWindowsAllowed && !!shareMount ? 'video' : 'strokes'}
             chatUnread={chatUnread}
             onChatOpenChange={setHudChatOpen}
             chat={
@@ -2906,14 +2947,19 @@ function RoomInner({
                 onLowerHand={(id) => void lowerHand(id)}
               />
             }
-            notice={shareMount ? hudNotice || undefined : undefined}
+            notice={hudNotice || undefined}
             toolbarTitle={maskFallback === 'position' ? MONITOR_POSITION_HINT : undefined}
+            mini={maskActive}
             {...over}
           />
   );
 
   return withDrawing(
-    <div className="h-dvh-safe max-h-dvh-safe flex flex-col overflow-hidden bg-surface-0/40">
+    <div
+      className="h-dvh-safe max-h-dvh-safe flex flex-col overflow-hidden bg-surface-0/40"
+      // Right inset for fixed toasts / banners: clear of the whiteboard meeting bar (Nov 25).
+      style={{ ['--wb-bar-right' as string]: wbOpen ? `${MEETING_BAR_PX}px` : '0px' }}
+    >
       <SelectivePublisher
         isTeacher
         canPublishVideo={effectiveCanPublish}
@@ -2922,9 +2968,19 @@ function RoomInner({
         micDesired={micOn}
         localCamStream={localCamStream}
         setLocalCamStream={setLocalCamStream}
-        onCameraError={setCamError}
+        onCameraIssue={(issue) => {
+          setCamIssue(issue);
+          if (issue && screenOn) setHudNotice(`${issue.title}: ${issue.hint}`);
+        }}
+        onMicIssue={(issue) => {
+          setMicIssue(issue);
+          if (issue && screenOn) setHudNotice(`${issue.title}: ${issue.hint}`);
+        }}
+        camRetryTick={camRetryTick}
+        micRetryTick={micRetryTick}
       />
       <RoomAudioRenderer />
+      <ClassAudioUnlock />
       {state?.spotlight && (
         <SpotlightFloat
           identity={state.spotlight.identity}
@@ -2936,6 +2992,7 @@ function RoomInner({
           })}
         />
       )}
+      {isTeacher && speakers.length > 0 && <SpeakingStudentsFloat speakers={speakers} whiteboard={wbOpen} />}
       {wbOpen && (
         <WhiteboardHost
           code={code}
@@ -2947,19 +3004,28 @@ function RoomInner({
 
       {/* Top bar */}
       {/* Above every floating panel (z-60 > floats 34–55) and marked as the top
-          bound, so panels are clamped below it and never cover Admit. */}
-      <header
-        data-float-bound="top"
-        className="relative z-[60] flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-white/[0.06] bg-surface-1/95 px-3 py-2 backdrop-blur-xl sm:px-4 sm:py-2.5"
+          bound, so panels are clamped below it and never cover the hands bar. */}
+      {/* Teacher whiteboard (Nov 26): raised hands and notices float at the
+          bottom right instead of sitting above the board, so the writing area
+          never jumps up or down while the teacher writes. */}
+      <div
+        data-whiteboard-chrome
+        data-float-bound={isTeacher && wbOpen ? undefined : 'top'}
+        data-wb-notices={isTeacher && wbOpen ? 'float' : undefined}
+        className={isTeacher && wbOpen ? 'wb-notice-stack' : 'relative z-[60] shrink-0'}
+        style={isTeacher && wbOpen ? { right: MEETING_BAR_PX + 26 } : undefined}
       >
-        {isTeacher && waitingCount > 0 && (
-          <WaitingAdmitBar
-            waiting={state?.waiting ?? []}
-            onAdmit={(id) => void admitStudents([id])}
-            onAdmitAll={() => void admitStudents(undefined, true)}
-            onOpenRoster={screenOn ? undefined : openRoster}
-          />
+      {/* Teacher (Nov 25): no title/badges block, so the whiteboard gets the
+          height. Class details live in the (i) button (meeting bar / dock);
+          the header only appears for the raised-hands bar. */}
+      {(!isTeacher || raisedHands.length > 0) && (
+      <header
+        className={cn(
+          'relative z-[60] flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-white/[0.06] bg-surface-1/95 backdrop-blur-xl',
+          isTeacher ? 'px-2 py-1' : 'px-3 py-2 sm:px-4 sm:py-2.5'
         )}
+        data-testid="classroom-header"
+      >
         {isTeacher && raisedHands.length > 0 && (
           <RaisedHandsBar
             hands={raisedHands}
@@ -2969,85 +3035,59 @@ function RoomInner({
             onOpenRoster={screenOn ? undefined : openRoster}
           />
         )}
+        {!isTeacher && (
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={isTeacher ? 'brand' : 'neutral'}>
-              {isTeacher ? 'Teacher' : 'Student'}
-            </Badge>
-            <Badge tone="success" pulse>
-              Live
-            </Badge>
-            {isTeacher && stageMode === 'screen' && (
-              <Badge tone="neutral">Stage · Screen</Badge>
-            )}
-            {isTeacher && focusAlertCount > 0 && (
-              <Badge tone="warning" className="whitespace-nowrap">
-                {focusAlertCount} not in fullscreen
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={isTeacher ? 'brand' : 'neutral'}>
+                {isTeacher ? 'Teacher' : 'Student'}
               </Badge>
-            )}
+              <Badge tone="success" pulse>
+                Live
+              </Badge>
+              {isTeacher && stageMode === 'screen' && (
+                <Badge tone="neutral">Stage · Screen</Badge>
+              )}
+              {isTeacher && focusAlertCount > 0 && (
+                <Badge tone="warning" className="whitespace-nowrap">
+                  {focusAlertCount} not in fullscreen
+                </Badge>
+              )}
+            </div>
+            <h1 className="mt-0.5 truncate font-display text-base font-semibold tracking-tight sm:text-xl [@media(max-height:480px)]:text-sm">
+              {state?.name || 'Classroom'}
+            </h1>
+            <p className="truncate text-2xs text-slate-400 sm:text-xs [@media(max-height:480px)]:hidden">
+              Code <span className="font-mono text-brand-300">{code}</span>
+              {isTeacher ? (
+                <>
+                  {' · '}
+                  <span title="Tiles in the Class panel, including you (the 2 / 4 / 6 buttons use the same count)">
+                    {(() => {
+                      const slots =
+                        teacherSlots;
+                      const v = videosShown(shownVisibles.length, slots);
+                      return `${v.shown}/${v.total} videos shown`;
+                    })()}
+                  </span>
+                  {' · '}
+                  {studentCount} student{studentCount === 1 ? '' : 's'}
+                </>
+              ) : (
+                <>
+                  {' · '}
+                  <span className="text-emerald-300">Live</span>
+                </>
+              )}
+            </p>
           </div>
-          <h1 className="mt-0.5 truncate font-display text-base font-semibold tracking-tight sm:text-xl [@media(max-height:480px)]:text-sm">
-            {state?.name || 'Classroom'}
-          </h1>
-          <p className="truncate text-2xs text-slate-400 sm:text-xs [@media(max-height:480px)]:hidden">
-            Code <span className="font-mono text-brand-300">{code}</span>
-            {isTeacher ? (
-              <>
-                {' · '}
-                <span title="Tiles in the Class panel, including you (the 2 / 4 / 6 buttons use the same count)">
-                  {(() => {
-                    const slots =
-                      panelSlots ?? panelSlotsForCap(sampleCap ?? state?.maxVisibleVideos ?? 5);
-                    const v = videosShown(shownVisibles.length, slots);
-                    return `${v.shown}/${v.total} videos shown`;
-                  })()}
-                </span>
-                {' · '}
-                {studentCount} student{studentCount === 1 ? '' : 's'}
-                {waitingCount > 0 ? ` · ${waitingCount} waiting` : ''}
-              </>
-            ) : (
-              <>
-                {' · '}
-                <span className="text-emerald-300">Live</span>
-              </>
-            )}
-          </p>
-        </div>
-
+        )}
       </header>
-      {isTeacher && (
-        <span className="sr-only" aria-live="polite">
-          {waitingCount > 0
-            ? `${waitingCount} ${waitingCount === 1 ? 'student is' : 'students are'} waiting to join`
-            : ''}
-        </span>
       )}
 
       {isTeacher && takeoverToast && (
         <div className="teacher-toast" role="status" data-testid="takeover-toast">
           <span className="flex-1">{takeoverToast}</span>
           <button type="button" className="text-xs text-slate-400 hover:text-white" onClick={() => setTakeoverToast(null)} aria-label="Dismiss">
-            ✕
-          </button>
-        </div>
-      )}
-      {isTeacher && drawToast && (
-        <div className="teacher-toast z-[120]" role="status">
-          <IconPen size={16} className="shrink-0 text-amber-300" />
-          <span className="flex-1">
-            <b>{drawToast.name}</b> asks to draw on your screen
-          </span>
-          <Button
-            size="sm"
-            onClick={() => {
-              void allowDrawing(drawToast.id);
-              setDrawToast(null);
-            }}
-          >
-            Allow
-          </Button>
-          <button type="button" className="text-xs text-slate-400 hover:text-white" onClick={() => setDrawToast(null)} aria-label="Dismiss">
             ✕
           </button>
         </div>
@@ -3072,10 +3112,13 @@ function RoomInner({
           </button>
         </div>
       )}
-      {hudNotice && isTeacher && !hudOpen && (
+      {/* While sharing, the share controls show this notice themselves; a
+          second banner here covered the in-tab share dock and ate its clicks. */}
+      {hudNotice && isTeacher && !hudOpen && !(screenOn && !wbOpen) && (
         <div
           role="status"
-          className="flex shrink-0 items-center gap-2 border-b border-amber-400/25 bg-amber-500/10 px-3 py-1.5 text-2xs text-amber-100 sm:px-4"
+          data-testid="teacher-notice"
+          className="teacher-banner"
         >
           <span className="flex-1">{hudNotice}</span>
           <button
@@ -3088,10 +3131,34 @@ function RoomInner({
         </div>
       )}
 
-      {camError && camOn && (
-        <CameraErrorBanner message={camError} onDismiss={() => setCamError(null)} />
-      )}
+      <PermissionBanner
+        issues={[
+          camOn ? camIssue : null,
+          micOn ? micIssue : null,
+        ].filter((x): x is MediaAccessIssue => !!x)}
+        onRetryCamera={() => {
+          // Ask straight from this tap (lib/permissions requestPermissionFromTap).
+          void requestPermissionFromTap('camera').then((r) => {
+            if (!r.ok) return setCamIssue(r.issue);
+            setCamIssue(null);
+            setCamOn(true);
+            setCamRetryTick((t) => t + 1);
+          });
+        }}
+        onRetryMic={() => {
+          primeVoiceAudio(true);
+          void requestPermissionFromTap('microphone').then((r) => {
+            if (!r.ok) return setMicIssue(r.issue);
+            setMicIssue(null);
+            setMicOn(true);
+            setMicRetryTick((t) => t + 1);
+          });
+        }}
+        onDismissCamera={() => setCamIssue(null)}
+        onDismissMic={() => setMicIssue(null)}
+      />
 
+      </div>
       {/* Main stage — screen share fills the middle when active */}
       <div
         ref={stageWrapRef}
@@ -3136,6 +3203,7 @@ function RoomInner({
                 }}
                 onOpenWhiteboard={isTeacher ? controlsProps.onToggleWhiteboard : undefined}
                 entireShareInfo={{
+                  freeze: shareFreeze,
                   controlsInTab: !shareMount,
                   hands: raisedHands.length,
                 }}
@@ -3158,89 +3226,21 @@ function RoomInner({
           storageKey="teacher_roster"
           open={rosterOpen && !screenOn}
           onClose={() => setRosterOpen(false)}
-          width={320}
+          // Wide enough for a name plus every row icon (mic, pin, hand, pen,
+          // spotlight, remove) without wrapping (Nov 29); the teacher can resize.
+          width={430}
           height={480}
-          defaultPos={() => ({ x: Math.max(8, window.innerWidth - 340), y: 72 })}
-          badge={
-            waitingCount > 0 ? (
-              <span className="rounded-full bg-amber-500 px-1.5 text-[9px] font-bold text-white">
-                {waitingCount}
-              </span>
-            ) : null
-          }
+          resizable
+          minWidth={300}
+          minHeight={220}
+          defaultPos={() => ({ x: Math.max(8, window.innerWidth - 450), y: 72 })}
+          extraInsets={wbOpen ? wbFloatInsets : undefined}
         >
           <div className="flex h-full min-h-0 flex-col space-y-3 overflow-hidden">
-            {/* Waiting students first, so Admit is the first thing in the roster. */}
-            {waitingCount > 0 && (
-              <div className="shrink-0 rounded-xl border border-amber-400/30 bg-amber-500/10 p-1.5" data-no-drag>
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <h3 className="text-2xs font-semibold uppercase tracking-wider text-amber-200">
-                    Waiting ({waitingCount})
-                  </h3>
-                  {waitingCount > 1 && (
-                    <button
-                      type="button"
-                      className="roster-admit-all"
-                      onClick={() => void admitStudents(undefined, true)}
-                      aria-label={`Admit all ${waitingCount} waiting students`}
-                      title="Admit everyone waiting"
-                    >
-                      <IconUserPlus size={12} />
-                      All
-                    </button>
-                  )}
-                </div>
-                <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto">
-                  {shownWaiting.map((p) => (
-                    <li key={p.id} className="roster-row" title={rosterLabel(p)}>
-                      <Avatar name={p.displayName} size="xs" />
-                      <span className="roster-name" title={p.displayName}>{p.displayName}</span>
-                      {p.gradeDivision && <span className="roster-meta">{p.gradeDivision}</span>}
-                      {p.late && <span className="roster-chip roster-chip-red">Late</span>}
-                      <span className="roster-actions">
-                        <RosterIconButton
-                          label={`Admit ${p.displayName}`}
-                          tone="warn"
-                          onClick={() => void admitStudents([p.id])}
-                        >
-                          <IconUserPlus size={14} />
-                        </RosterIconButton>
-                      </span>
-                    </li>
-                  ))}
-                  {waitingWin.hidden > 0 && (
-                    <li>
-                      <button type="button" className="roster-more" onClick={() => setWaitingLimit((n) => n + ROSTER_PAGE)}>
-                        Show {waitingWin.next} more ({waitingWin.hidden} not shown; search finds anyone)
-                      </button>
-                    </li>
-                  )}
-                </ul>
-              </div>
-            )}
             <div className="flex shrink-0 flex-wrap items-center gap-2" data-no-drag>
-              <Button size="sm" variant="warning" onClick={() => muteAllStudents(true)}>
+              <Button size="sm" variant="warning" onClick={() => muteAllStudents()}>
                 Mute all
               </Button>
-              <Button size="sm" variant="secondary" onClick={() => muteAllStudents(false)}>
-                Unmute all
-              </Button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={waitingRoomOn}
-                className={cn('waiting-toggle ml-auto', waitingRoomOn ? 'is-on' : 'is-off')}
-                onClick={() => void setWaitingRoom(!waitingRoomOn)}
-                aria-label={waitingRoomOn ? 'Waiting room on. Turn off to let students in directly' : 'Waiting room off. Turn on to admit students yourself'}
-                title={
-                  waitingRoomOn
-                    ? 'Waiting room on: you admit each student. Click to turn off (admits everyone waiting).'
-                    : 'Waiting room off: students enter directly, muted. Click to turn on.'
-                }
-              >
-                <IconDoor size={13} />
-                <span>{waitingRoomOn ? 'Waiting room' : 'Direct entry'}</span>
-              </button>
             </div>
             <label className="roster-search shrink-0" data-no-drag>
               <IconSearch size={13} aria-hidden />
@@ -3297,49 +3297,77 @@ function RoomInner({
                 return (
                   <li
                     key={p.id}
-                    className={cn('roster-row', (raised || p.drawRequested || p.drawing) && 'roster-row-raised')}
+                    className={cn('roster-row', (raised || p.drawing) && 'roster-row-raised')}
                     title={rosterLabel(p)}
                   >
-                    {(p.drawing || p.drawRequested) && (
-                      <span
-                        className={cn('roster-hand', p.drawing && 'text-sky-300')}
-                        title={p.drawing ? 'Drawing on your screen' : 'Asks to draw'}
-                        aria-label={p.drawing ? 'Drawing on your screen' : 'Asks to draw'}
-                      >
+                    {p.drawing && (
+                      <span className="roster-hand text-sky-300" title="Annotating the whiteboard" aria-label="Annotating the whiteboard">
                         <IconPen size={13} />
                       </span>
                     )}
                     {raised && (
-                      <span className="roster-hand" title="Hand raised" aria-label="Hand raised">
-                        <IconHand size={13} />
+                      <span
+                        className="roster-hand-badge"
+                        data-testid="roster-hand"
+                        title={`Hand raised (${ordinal(handRank.get(p.id) ?? 1)})`}
+                        aria-label={`Hand raised, ${ordinal(handRank.get(p.id) ?? 1)}`}
+                      >
+                        <IconHand size={12} />
+                        {handRank.get(p.id) ?? ''}
                       </span>
                     )}
                     <Avatar name={p.displayName} size="xs" />
-                    <span className="roster-name" title={p.displayName}>{p.displayName}</span>
-                    {p.gradeDivision && <span className="roster-meta">{p.gradeDivision}</span>}
-                    {focus && (
-                      <span
-                        className={cn('roster-chip', isFocusAlert(p.focus) ? 'roster-chip-warn' : '')}
-                        title={focus}
-                      >
-                        {focus}
-                      </span>
-                    )}
-                    {(reconnectingIds.has(p.livekitIdentity) || p.reconnecting) && (
-                      <span className="roster-chip roster-chip-warn" title="Reconnecting">
-                        Reconnecting
-                      </span>
-                    )}
-                    {p.late && <span className="roster-chip roster-chip-red">Late</span>}
+                    {/* Name with its status labels underneath (Nov 29), so the
+                        name keeps its room and the row icons always fit. */}
+                    <span className="roster-main">
+                      <span className="roster-name" title={p.displayName}>{p.displayName}</span>
+                      {(focus || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
+                        <span className="roster-chips">
+                          {focus && (
+                            <span
+                              className={cn('roster-chip', isFocusAlert(p.focus) ? 'roster-chip-warn' : '')}
+                              title={focus}
+                            >
+                              {focus}
+                            </span>
+                          )}
+                          {(reconnectingIds.has(p.livekitIdentity) || p.reconnecting) && (
+                            <span className="roster-chip roster-chip-warn" title="Reconnecting">
+                              Reconnecting
+                            </span>
+                          )}
+                          {p.late && <span className="roster-chip roster-chip-red">Late</span>}
+                        </span>
+                      )}
+                    </span>
                     <span className="roster-actions">
-                      <RosterIconButton
-                        label={p.mutedByTeacher ? `Unmute ${p.displayName}` : `Mute ${p.displayName}`}
-                        tone={p.mutedByTeacher ? 'warn' : 'plain'}
-                        pressed={!!p.mutedByTeacher}
-                        onClick={() => muteStudent(p.id, !p.mutedByTeacher)}
-                      >
-                        {p.mutedByTeacher ? <IconMicOff size={14} /> : <IconMic size={14} />}
-                      </RosterIconButton>
+                      {(() => {
+                        // Three states (Nov 25): locked · allowed (mic off) · live.
+                        const mic = rosterMicState({
+                          name: p.displayName,
+                          mutedByTeacher: !!p.mutedByTeacher,
+                          micLive: micLive.has(p.livekitIdentity),
+                          camOn: p.camOn,
+                        });
+                        return (
+                          <RosterIconButton
+                            label={mic.label}
+                            tone={mic.state}
+                            pressed={mic.state !== 'locked'}
+                            disabled={mic.disabled}
+                            testId={`roster-mic-${mic.state}`}
+                            onClick={() => void muteStudent(p.id, mic.action === 'mute')}
+                          >
+                            {mic.state === 'locked' ? (
+                              <IconMicLock size={14} />
+                            ) : mic.state === 'allowed' ? (
+                              <IconMicOff size={14} />
+                            ) : (
+                              <IconMic size={14} />
+                            )}
+                          </RosterIconButton>
+                        );
+                      })()}
                       <RosterIconButton
                         label={p.pinned ? `Unpin ${p.displayName}'s video` : `Pin ${p.displayName}'s video`}
                         tone={p.pinned ? 'on' : 'plain'}
@@ -3357,15 +3385,23 @@ function RoomInner({
                           <IconHandDown size={14} />
                         </RosterIconButton>
                       )}
-                      {p.drawing ? (
-                        <button type="button" className="roster-chip roster-chip-red" onClick={() => void revokeDrawing(p.id)}>
-                          Revoke
-                        </button>
-                      ) : p.drawRequested ? (
-                        <button type="button" className="roster-chip roster-chip-warn" onClick={() => void allowDrawing(p.id)}>
-                          Allow
-                        </button>
-                      ) : null}
+                      {/* Annotation is the teacher's choice (Nov 27): students cannot ask. */}
+                      <RosterIconButton
+                        label={
+                          p.drawing
+                            ? `Stop ${p.displayName} annotating`
+                            : wbOpen
+                              ? `Let ${p.displayName} annotate the whiteboard`
+                              : 'Open the whiteboard to let students annotate'
+                        }
+                        tone={p.drawing ? 'on' : 'plain'}
+                        pressed={!!p.drawing}
+                        disabled={!p.drawing && !wbOpen}
+                        testId="roster-annotate"
+                        onClick={() => void (p.drawing ? revokeDrawing(p.id) : allowDrawing(p.id))}
+                      >
+                        <IconPen size={13} />
+                      </RosterIconButton>
                       <RosterIconButton
                         label={state?.spotlight?.participantId === p.id ? `Stop spotlight on ${p.displayName}` : `Spotlight ${p.displayName} (shown large to the class)`}
                         tone={state?.spotlight?.participantId === p.id ? 'on' : 'plain'}
@@ -3374,6 +3410,8 @@ function RoomInner({
                       >
                         <IconStar size={13} />
                       </RosterIconButton>
+                      {/* Last on the row (Nov 29), as a symbol, two taps. */}
+                      <RemoveStudentButton name={p.displayName} onRemove={() => void removeStudent(p.id)} />
                     </span>
                   </li>
                 );
@@ -3396,10 +3434,15 @@ function RoomInner({
           onClose={() => setChatOpen(false)}
           width={320}
           height={420}
+          resizable
+          minWidth={280}
+          minHeight={240}
           defaultPos={() => ({
             x: Math.max(8, window.innerWidth - 340),
-            y: Math.max(8, window.innerHeight - 540),
+            // Whiteboard: near the top, not at the bottom of a tall tablet screen.
+            y: wbOpen ? 72 : Math.max(8, window.innerHeight - 540),
           })}
+          extraInsets={wbOpen ? wbFloatInsets : undefined}
           badge={
             chatUnread > 0 || raisedHands.length > 0 ? (
               <span className="inline-flex items-center gap-1">
@@ -3442,6 +3485,7 @@ function RoomInner({
         visibleIdentities={shownVisibles}
         droppedStudents={droppedStudents}
         liveRoster={liveRoster}
+        keepIdentities={speakers.map((s) => s.identity)}
         spotlightIdentity={
           state?.spotlight &&
           !videoHidden(state.spotlight.identity, { dropped: droppedStudents, now: Date.now(), liveRoster })
@@ -3450,14 +3494,15 @@ function RoomInner({
         }
         selfName={displayName}
         selfStream={localCamStream}
-        slots={panelSlots}
-        onSlotsChange={(studentSlots) => {
-          setPanelSlots(panelSlotsForCap(studentSlots));
-          void setStudentCameraCap(studentSlots);
-        }}
+        fill={!videoOverlay}
+        slots={overlaySlots}
+        onCycleSlots={() => setOverlaySlots((n) => nextOverlaySlots(n))}
+        onClose={closeVideoWindow}
+        videoPage={state?.videoPage ?? null}
+        onVideoPage={(delta) => void turnVideoPage(delta)}
         // Whiteboard: floating, draggable panel like share mode — the board
         // keeps full width instead of docking videos in a right-hand column.
-        dock={wbOpen ? null : dockArea}
+        dock={videoOverlay ? null : dockArea}
         minLeft={wbOpen ? WB_TOOL_CLEAR_PX : 0}
         videosHidden={(wbOpen && !wbVideosOn) || (screenOn && !wbOpen && !sideWindowsAllowed && !shareVideosOn)}
         whiteboard={wbOpen}
@@ -3514,11 +3559,25 @@ function RoomInner({
         <WhiteboardMeetingBar
           micOn={micOn && !effectiveMuted}
           onToggleMic={() => {
-            if (!micOn) primeVoiceAudio(isTeacher);
+            if (!micOn) {
+              primeVoiceAudio(isTeacher);
+              setMicIssue(null);
+              setMicRetryTick((t) => t + 1);
+            } else {
+              setMicIssue(null);
+            }
             setMicOn((v) => !v);
           }}
           camOn={camOn}
-          onToggleCam={() => setCamOn((v) => !v)}
+          onToggleCam={() => {
+            if (!camOn) {
+              setCamIssue(null);
+              setCamRetryTick((t) => t + 1);
+            } else {
+              setCamIssue(null);
+            }
+            setCamOn((v) => !v);
+          }}
           chatUnread={chatUnread}
           chatOpen={chatOpen}
           onToggleChat={() => setChatOpen((v) => !v)}
@@ -3526,54 +3585,36 @@ function RoomInner({
           focusAlerts={focusAlertCount}
           rosterOpen={rosterOpen}
           onToggleRoster={() => setRosterOpen((v) => !v)}
-          waiting={(state?.waiting ?? []).map((w) => ({ id: w.id, displayName: rosterLabel(w) }))}
-          onAdmit={(id) => void admitStudents([id])}
-          onAdmitAll={() => void admitStudents(undefined, true)}
-          requests={(state?.admitted ?? [])
-            .filter((p) => p.role === 'STUDENT' && p.drawRequested && !p.drawing && !isRosterDropped(p.livekitIdentity, droppedStudents, Date.now()))
-            .map((p) => ({ id: p.id, displayName: rosterLabel(p) }))}
-          drawers={(state?.admitted ?? [])
-            .filter((p) => p.role === 'STUDENT' && p.drawing && !isRosterDropped(p.livekitIdentity, droppedStudents, Date.now()))
-            .map((p) => ({ id: p.id, displayName: rosterLabel(p) }))}
-          onAllowDraw={(id) => void allowDrawing(id)}
-          onRevokeDraw={(id) => void revokeDrawing(id)}
-          allMuted={wbAllMuted}
-          onToggleMuteAll={() => {
-            setWbAllMuted((v) => {
-              void muteAllStudents(!v);
-              return !v;
-            });
-          }}
+          info={teacherInfoEl('left')}
           videosOn={wbVideosOn}
           onToggleVideos={() => setWbVideosOn((v) => !v)}
           onStopWhiteboard={() => {
             if (wbStopRef.current) wbStopRef.current();
             else closeWhiteboard();
           }}
-          onEndClass={() => void endClass()}
         />
       )}
 
       {/* Bottom dock — hidden while the whiteboard meeting bar owns these actions. */}
       {!wbOpen && (
-      <footer data-float-bound="bottom" data-testid="teacher-dock" className="relative z-[80] shrink-0 border-t border-white/[0.06] bg-surface-1/90 px-3 py-2.5 backdrop-blur-xl sm:px-4">
+      <footer data-float-bound="bottom" data-testid="teacher-dock" className="relative z-[80] flex shrink-0 items-center gap-2 border-t border-white/[0.06] bg-surface-1/90 px-3 py-2.5 backdrop-blur-xl sm:px-4">
+        <div className="shrink-0">{teacherInfoEl('up')}</div>
+        <div className="min-w-0 flex-1">
         <Controls
           {...controlsProps}
           onPrepareScreenShare={() => {
             if (!screenOn && canShareScreen()) preopenShareControls();
           }}
           onEnd={endClass}
-          onRotateSample={rotateSample}
-          onMuteAll={() => muteAllStudents(true)}
-          onUnmuteAll={() => muteAllStudents(false)}
+          onMuteAll={() => muteAllStudents()}
           onToggleChat={screenOn ? undefined : toggleChat}
           chatOpen={chatOpen}
           chatUnread={chatUnread}
           onToggleRoster={screenOn ? undefined : toggleRoster}
           rosterOpen={rosterOpen}
-          rosterBadge={waitingCount}
           handsCount={raisedHands.length}
         />
+        </div>
       </footer>
       )}
       {endAsk && (
@@ -3616,52 +3657,6 @@ async function requestScreenDetails() {
   }
 }
 
-/**
- * Waiting students, pinned first in the teacher header (always visible, above
- * every floating panel, also while sharing). Admits directly; "Roster" opens
- * the full list.
- */
-function WaitingAdmitBar({
-  waiting,
-  onAdmit,
-  onAdmitAll,
-  onOpenRoster,
-}: {
-  waiting: Array<{ id: string; displayName: string } & RosterInfo>;
-  onAdmit: (id: string) => void;
-  onAdmitAll: () => void;
-  onOpenRoster?: () => void;
-}) {
-  const first = waiting[0];
-  if (!first) return null;
-  const n = waiting.length;
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="order-first flex w-full min-w-0 items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-xs text-amber-50"
-    >
-      <IconUsers size={14} className="shrink-0 text-amber-300" />
-      <span className="min-w-0 flex-1 truncate font-semibold">
-        {n === 1 ? `${first.displayName} is waiting` : `${n} students waiting`}
-      </span>
-      <Button variant="warning" size="sm" onClick={() => onAdmit(first.id)} title={`Admit ${rosterLabel(first)}`}>
-        {n === 1 ? 'Admit' : `Admit ${shortName(first.displayName)}`}
-      </Button>
-      {n > 1 && (
-        <Button variant="warning" size="sm" onClick={onAdmitAll}>
-          Admit all ({n})
-        </Button>
-      )}
-      {onOpenRoster && (
-        <Button variant="ghost" size="sm" onClick={onOpenRoster} aria-label="Open roster">
-          Roster
-        </Button>
-      )}
-    </div>
-  );
-}
-
 /** Raised hands in the header: give the first student the floor, or lower the hand. */
 function RaisedHandsBar({
   hands,
@@ -3670,7 +3665,7 @@ function RaisedHandsBar({
   onLower,
   onOpenRoster,
 }: {
-  hands: Array<{ id: string; displayName: string }>;
+  hands: Array<{ id: string; displayName: string } & RosterInfo>;
   mutedIds: Set<string>;
   onLetSpeak: (id: string) => void;
   onLower: (id: string) => void;
@@ -3683,11 +3678,11 @@ function RaisedHandsBar({
     <div className="raised-hands-toast order-first" role="status" aria-live="polite" data-testid="raised-hands-toast" aria-label="Raised hands">
       <IconHand size={14} className="shrink-0 text-violet-200" />
       <span className="min-w-0 flex-1 truncate font-semibold">
-        {n === 1 ? `${first.displayName} raised a hand` : `${n} hands raised · ${shortName(first.displayName)} first`}
+        {n === 1 ? `${first.displayName} raised a hand` : `${n} hands raised · ${compactPersonLabel(first, hands)} first`}
       </span>
       {mutedIds.has(first.id) && (
         <Button variant="secondary" size="sm" onClick={() => onLetSpeak(first.id)} title={`Unmute ${first.displayName} and lower the hand`}>
-          Let {shortName(first.displayName)} speak
+          Let {compactPersonLabel(first, hands)} speak
         </Button>
       )}
       <Button variant="ghost" size="sm" onClick={() => onLower(first.id)} aria-label={`Lower hand for ${first.displayName}`}>
@@ -3739,6 +3734,7 @@ export function ClassroomRoom({ code }: { code: string }) {
   const [tokenData, setTokenData] = useState<TokenPayload | null>(null);
   const [error, setError] = useState('');
   const [classEnded, setClassEnded] = useState(false);
+  const [endedByAdmin, setEndedByAdmin] = useState(false);
   /** Student: why the class view stopped for good (static screen, zero requests). */
   const [finished, setFinished] = useState<FinishReason | null>(null);
   const [isTeacher, setIsTeacher] = useState(false);
@@ -3964,8 +3960,9 @@ export function ClassroomRoom({ code }: { code: string }) {
   }, [isTeacher, schoolStudent, router]);
 
   const [endedSessionId, setEndedSessionId] = useState<string | null>(null);
-  const markEnded = useCallback((classSessionId: string | null) => {
+  const markEnded = useCallback((classSessionId: string | null, endedBy?: 'teacher' | 'admin') => {
     setClassEnded(true);
+    if (endedBy === 'admin') setEndedByAdmin(true);
     if (classSessionId) setEndedSessionId(classSessionId);
     setTokenData(null);
   }, []);
@@ -4060,6 +4057,10 @@ export function ClassroomRoom({ code }: { code: string }) {
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (classEnded || finished) void exitFullscreenIfActive();
+  }, [classEnded, finished]);
+
   /** "Use this device instead": deliberately take the class back (kicks the other connection). */
   const takeBack = useCallback(async () => {
     setTakingBack(true);
@@ -4129,7 +4130,7 @@ export function ClassroomRoom({ code }: { code: string }) {
   }
 
   if (classEnded) {
-    const endCopy = classEndedCopy(isTeacher);
+    const endCopy = classEndedCopy(isTeacher, endedByAdmin ? 'admin' : undefined);
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6" data-finished="ended">
         <div className="max-w-md rounded-2xl border border-white/10 bg-surface-1 p-8 text-center shadow-lift">
@@ -4380,8 +4381,8 @@ function StudentFinished({
     window.dispatchEvent(new Event(CLASS_FINISHED_EVENT));
   }, []);
   useEffect(() => {
-    // A student who left can rejoin, so that screen stays open.
-    if ((showForm && !formDone) || eligible === null || reason === 'left') return;
+    // A student who left or was removed can rejoin, so that screen stays open.
+    if ((showForm && !formDone) || eligible === null || reason === 'left' || reason === 'removed') return;
     try {
       window.close();
     } catch {
@@ -4395,13 +4396,13 @@ function StudentFinished({
         <p className="font-display text-2xl font-semibold tracking-tight">{copy.title}</p>
         <p className="mt-2 text-sm text-slate-400">{copy.body}</p>
         {showForm && !formDone && <FeedbackForm code={code} onDone={() => setFormDone(true)} />}
-        {reason === 'left' && (
+        {(reason === 'left' || reason === 'removed') && (
           <a
             href={schoolStudent ? '/student' : `/join/${code}`}
             className="btn-primary mt-5 inline-flex px-4 py-2 text-sm"
             data-testid="rejoin-class"
           >
-            Rejoin class
+            {reason === 'removed' ? 'Join again' : 'Rejoin class'}
           </a>
         )}
       </div>
@@ -4409,15 +4410,40 @@ function StudentFinished({
   );
 }
 
-/** "Name · Roll 12 · 7-B · late" for compact lists (share HUD). */
+/** Roster / compact lists show the student's name only (Nov 25: no campus, grade or roll). */
 function rosterLabel(p: { displayName: string } & RosterInfo): string {
-  const bits = [p.displayName];
-  if (p.rollNumber) bits.push(`Roll ${p.rollNumber}`);
-  if (p.gradeDivision) bits.push(p.gradeDivision);
-  if (p.late) bits.push('late');
-  if (p.viaSchoolApp && !p.onTimetable) bits.push(p.adHocClass ? 'outside class audience' : 'not on timetable');
-  if (!p.viaSchoolApp) bits.push('guest');
-  return bits.join(' · ');
+  return p.displayName;
+}
+
+/** How long the armed Remove waits for the second tap. */
+const REMOVE_ARM_MS = 4000;
+
+/**
+ * Remove a student from the class: a symbol at the end of the roster row.
+ * First tap arms it (solid red, "Tap again to remove"), a second tap within
+ * REMOVE_ARM_MS removes; otherwise it disarms. One stray tap never removes.
+ */
+function RemoveStudentButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), REMOVE_ARM_MS);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <RosterIconButton
+      label={armed ? `Tap again to remove ${name} from the class` : `Remove ${name} from the class`}
+      tone={armed ? 'armed' : 'danger'}
+      testId={armed ? 'roster-remove-armed' : 'roster-remove'}
+      onClick={() => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        onRemove();
+      }}
+    >
+      <IconUserMinus size={14} />
+    </RosterIconButton>
+  );
 }
 
 /** Small square icon button for roster rows, with tooltip and aria-label. */
@@ -4427,21 +4453,28 @@ function RosterIconButton({
   children,
   tone = 'plain',
   pressed,
+  disabled,
+  testId,
 }: {
   label: string;
   onClick: () => void;
   children: ReactNode;
-  tone?: 'plain' | 'warn' | 'on';
+  tone?: 'plain' | 'warn' | 'on' | 'danger' | 'armed' | RosterMicState;
   pressed?: boolean;
+  /** Greyed out; the label is the tooltip that says why (e.g. "Camera must be on"). */
+  disabled?: boolean;
+  testId?: string;
 }) {
   return (
     <button
       type="button"
-      className={cn('roster-icon-btn', tone !== 'plain' && `roster-icon-btn-${tone}`)}
-      onClick={onClick}
+      className={cn('roster-icon-btn', tone !== 'plain' && `roster-icon-btn-${tone}`, disabled && 'cursor-not-allowed opacity-40')}
+      onClick={disabled ? undefined : onClick}
       aria-label={label}
       title={label}
       aria-pressed={pressed}
+      aria-disabled={disabled || undefined}
+      data-testid={testId}
     >
       {children}
     </button>

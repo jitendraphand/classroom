@@ -23,6 +23,7 @@ infra/livekit.yaml
 
 # Admin bootstrap / reset password files (scripts/create-admin.sh). Never commit.
 secrets/
+backups/
 apps/web/secrets/
 dump.rdb
 OPENCODE_*.txt
@@ -32,6 +33,7 @@ OPENCODE_*.txt
 
 # Noise-suppression worklets/models copied from node_modules at dev/build time
 apps/web/public/audio/vendor/
+apps/web/public/pdfjs/
 
 # AI teacher audit logs (per run)
 apps/ai-teacher/*.jsonl

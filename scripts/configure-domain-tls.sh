@@ -111,6 +111,11 @@ ${DOMAIN} {
 	# HTTPS only from now on (this host is always served over TLS by Caddy).
 	header Strict-Transport-Security "max-age=31536000"
 	header -Server
+	# Largest legitimate request is a whiteboard snapshot (~6 MB of base64);
+	# the app caps other routes at 1 MiB itself (apps/web/src/lib/bodyLimit.ts).
+	request_body {
+		max_size 8MB
+	}
 	# Never compress SSE: the encoder buffers it and Caddy logs an
 	# incomplete response when the stream ends mid-chunk.
 	@compressible not path */messages/stream
@@ -156,6 +161,12 @@ ${LIVEKIT_HOST} {
 }
 CADDY
 
+# Keep generated server configuration in sync on every setup path, including
+# configure-sslip-tls.sh (which delegates to the domain setup). No services
+# are started here. Secrets were ensured above; do not rotate them twice.
+chmod 600 "$ENV_FILE"
+ROTATE_SECRETS=0 "$ROOT/scripts/sync-livekit-keys.sh"
+
 echo "Updated .env and infra/Caddyfile for HTTPS domain ${DOMAIN}:"
 echo "  APP_URL=${APP_URL_VAL}"
 echo "  NEXT_PUBLIC_LIVEKIT_URL=${LK_URL}"
@@ -169,7 +180,6 @@ echo "  ${DOMAIN}         → ${PUBLIC_IP}  (A or AAAA)"
 echo "  ${LIVEKIT_HOST}   → ${PUBLIC_IP}  (A or AAAA)"
 echo
 echo "Next:"
-echo "  ./scripts/sync-livekit-keys.sh"
 echo "  docker compose --profile tls up --build -d"
 echo
 echo "Firewall reminder (with Caddy):"

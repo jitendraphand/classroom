@@ -11,11 +11,13 @@ import { api } from '@/lib/clientFetch';
 import { nextPollDelay } from '@/lib/studentCheck';
 import { formatDate, formatTime } from '@/lib/timeFormat';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
+import { formatTeacherName } from '@/lib/teacherSalutation';
 
 type ClassInfo = {
   subject: string;
   audience: string;
   teacherName: string | null;
+  teacherGender?: 'male' | 'female' | null;
   date: string;
   start: string | null;
   end: string | null;
@@ -38,6 +40,11 @@ type Route = {
   | { kind: 'ended'; cls: ClassInfo; next: ClassInfo | null }
   | { kind: 'none'; next: ClassInfo | null }
 );
+
+function teacherLine(cls: Pick<ClassInfo, 'teacherName' | 'teacherGender'>, style: 'plain' | 'possessive' = 'possessive') {
+  if (!cls.teacherName) return '';
+  return formatTeacherName(cls.teacherName, cls.teacherGender, style);
+}
 
 function time(iso: string | null) {
   return formatTime(iso);
@@ -64,7 +71,7 @@ function countdown(ms: number) {
 
 /**
  * Landing page after the school-app link: routes the student to their class's
- * waiting room, a countdown, "class ended" or "no class right now", and moves
+ * class, a countdown, "class ended" or "no class right now", and moves
  * them on automatically when a class opens (see the auto-check below).
  */
 export default function StudentHome() {
@@ -107,7 +114,7 @@ export default function StudentHome() {
    * Auto-check: poll the cheap, read-only GET /api/student/check (10–15 s with
    * jitter; ~4–6 s while checked in and waiting for the teacher; on time for a
    * countdown) and only call the full POST /api/student/route — which checks
-   * the student in and moves them to the waiting room — when the routing
+   * the student in and moves them into the class — when the routing
    * signature changes. Paused while the tab is hidden; checks at once when it
    * becomes visible again.
    */
@@ -198,7 +205,7 @@ export default function StudentHome() {
     next ? (
       <p className="mt-4 text-sm text-slate-300">
         Next: <strong className="text-white">{next.subject}</strong> · {day(next.start)} at {time(next.start)}
-        {next.teacherName ? ` · ${next.teacherName}` : ''}
+        {next.teacherName ? ` · ${teacherLine(next)}` : ''}
       </p>
     ) : (
       <p className="mt-4 text-sm text-slate-500">No classes scheduled in the next 7 days.</p>
@@ -206,7 +213,7 @@ export default function StudentHome() {
 
   let body: React.ReactNode;
   if (route.kind === 'room') {
-    body = <p className="text-slate-300">Taking you to the waiting room…</p>;
+    body = <p className="text-slate-300">Taking you to your class…</p>;
   } else if (route.kind === 'waiting_for_teacher') {
     body = (
       <>
@@ -222,7 +229,7 @@ export default function StudentHome() {
           {route.cls.start ? ` · ${time(route.cls.start)}${route.cls.end ? `–${time(route.cls.end)}` : ''}` : ''}
         </p>
         <p className="mt-4 text-sm text-slate-300">
-          Waiting for {route.cls.teacherName || 'your teacher'} to open the class. You&apos;ll go in automatically —
+          Waiting for {teacherLine(route.cls, 'plain') || 'your teacher'} to open the class. You&apos;ll go in automatically —
           keep this page open.
         </p>
       </>
@@ -235,9 +242,9 @@ export default function StudentHome() {
         <h2 className="mt-3 font-display text-xl font-semibold">{route.cls.subject}</h2>
         <p className="mt-1 text-sm text-slate-400">
           {time(route.cls.start)}–{time(route.cls.end)}
-          {route.cls.teacherName ? ` · ${route.cls.teacherName}` : ''}
+          {route.cls.teacherName ? ` · ${teacherLine(route.cls)}` : ''}
         </p>
-        <p className="mt-6 text-xs uppercase tracking-wider text-slate-500">Waiting room opens in</p>
+        <p className="mt-6 text-xs uppercase tracking-wider text-slate-500">Class opens in</p>
         <p className="mt-1 font-display text-4xl font-bold tabular-nums text-brand-300" aria-live="polite">
           {countdown(left)}
         </p>

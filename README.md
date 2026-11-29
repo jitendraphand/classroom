@@ -1,6 +1,6 @@
 # Classroom — Live Online Teaching (MVP)
 
-Privacy-minded live classes: teachers sign in, students join with a room code, waiting-room admit, **selective student video** (only a rotating sample publishes to LiveKit), **in-class chat** (student→teacher + teacher broadcast/DM), screen share, mute controls. **No recording.**
+Privacy-minded live classes: teachers sign in, students join with a room code, waiting-room admit, **selective student video** (only the students on the teacher's current video page publish to LiveKit), **in-class chat** (student→teacher + teacher broadcast/DM), screen share, mute controls. **No recording.**
 
 ## Architecture
 
@@ -22,21 +22,31 @@ flowchart LR
 
 | Service | Role |
 |---------|------|
-| **web** | Next.js 15 App Router (Node cluster) — teacher/student UI, auth, room APIs, sample rotation |
+| **web** | Next.js 15 App Router (Node cluster) — teacher/student UI, auth, room APIs, student-video pages |
 | **livekit** | Open-source WebRTC SFU |
 | **postgres** | Teachers, rooms, participants, chat messages |
 | **redis** | Waiting/admitted sets, visible-sample identities, stage, hands |
 
 > **Networking:** `docker-compose.yml` uses `network_mode: host` on a single Linux VM so LiveKit WebRTC UDP/TCP bind on the host NICs and services talk over `127.0.0.1`. Ideal for local demos **and** bare public-IP VPS deploys (see [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md)). Optional **Caddy** TLS uses the same host networking via Compose profile `tls` ([docs/DEPLOY-CADDY.md](docs/DEPLOY-CADDY.md)).
 
-### How sampled video works
+### How student video works (pages)
 
-1. Every admitted student may keep **camera on locally** (preview on their device).
-2. Redis holds a **visible sample** of size `N` (`MAX_VISIBLE_STUDENT_VIDEOS`, default **6** (hard max **6**), overridable per room).
-3. Only students whose LiveKit identity is in that set **publish** camera tracks to LiveKit.
-4. The server **rotates** the sample every `SAMPLE_ROTATION_SECONDS` (default **8**), or when the teacher clicks **Rotate sample**.
-5. When a **student speaks**, the teacher client pins them into the visible sample (`POST /api/rooms/{code}/sample/pin`) so their camera publishes; pins last ~18s and are preferred during random rotation.
-6. Teachers can **Mute all students** / **Unmute all**; students muted by the teacher cannot unmute themselves.
+1. Every admitted student may keep the **camera on**. The device itself is
+   closed while nothing needs it (camera standby, below), but the camera still
+   counts as on.
+2. The teacher's video panel shows up to **N** students (`MAX_VISIBLE_STUDENT_VIDEOS`,
+   hard max **6**; the panel's 2 / 4 / 6 size sets it, one tile is the teacher).
+   Students with their camera on are listed in roster order and split into
+   **pages**; the teacher moves with **‹ / ›** in the panel header ("2/9").
+3. Only the students on the current page (plus any the teacher **pinned**, who
+   keep a tile on every page) **publish** camera video, and only while the panel
+   is shown. Everyone else sends no video at all. The SFU grant enforces it.
+4. There is **no random rotation**: a page changes only when the teacher turns
+   it, or when a student on it joins, leaves or turns their camera on/off
+   (picked up within a couple of seconds).
+5. A **student the teacher unmutes** sends camera video while unmuted (the
+   speaking pop-up), wherever they are in the pages.
+6. Teachers can **Mute all** students from the roster (there is no unmute-all); students muted by the teacher cannot unmute themselves.
 7. **Chat** (sidebar): students message the teacher only; teachers broadcast to everyone or DM one student. History lives in Postgres for the life of the class (cleared from API when room is ENDED). Delivered as a server LiveKit data packet (+ SSE fallback and a slow safety poll). Students cannot publish LiveKit data at all: their messages, hands and drawing go through the API, which checks permissions and relays them.
 8. UI always shows **“In class · may be visible”** so students feel present even when not in the sample.
 9. **Audio** and **screen share** are not limited by the sample (teacher mute still applies).
@@ -92,16 +102,35 @@ Defined in `apps/web/src/lib/videoQuality.ts`:
 
 | Track | Capture | Encoding |
 |---|---|---|
-| Teacher camera | 1280×720, 30 fps | simulcast 320×180 @15 fps ≤140 kbps · 640×360 @24 fps ≤500 kbps · 720p @30 fps ≤1.5 Mbps |
-| Student camera | 320×180, 15 fps | single layer ≤200 kbps |
-| Screen share | up to 1920×1080, 15 fps | simulcast 1280×720 @10 fps ≤500 kbps · captured size (≤1080p) @15 fps ≤1.5 Mbps; single layer when the capture's short side is under 900 px, on Firefox publishers, or if the layered publish fails |
+| Teacher camera | 640×360, 15 fps | simulcast 640×360 ≤300 kbps · 320×180 @12 fps ≤90 kbps (students take the small layer while a share is on) |
+| Student camera | 320×180, 12 fps | single layer ≤120 kbps, sent only while the teacher shows it (its page in the video panel, speaking, or spotlighted) |
+| Screen share, slides | up to 1920×1080, 15 fps | Chromium: VP9 `L2T3_KEY` (full + half resolution, 3 temporal layers) ≤2.5 Mbps with a VP8 backup; other browsers: VP8 simulcast 1280×720 ≤1.2 Mbps + captured size |
+| Screen share, video mode | ≤1280×720, 24 fps | ≤1.5 Mbps top / ≤1 Mbps low |
 
-Subscribers use `adaptiveStream` (the SFU forwards the layer that fits the
-element, kept playing in background tabs) and publishers use `dynacast`
-(unreceived layers are not encoded).
-The screen share's low layer stays at 720p (not 540p) so slide text remains
-legible on phones and small windows; full-screen students on ≥1080-line
-displays (or HiDPI) receive the 1080p layer, the admin tiles the 720p one.
+All values are in `apps/web/src/lib/videoQuality.ts` (`MEDIA_PROFILE=low` lowers
+them; see docs/CONSTRAINED-DEPLOY.md). Subscribers use `adaptiveStream` (the
+SFU forwards the layer that fits the element) and publishers use `dynacast`
+(unreceived layers are not encoded). Phones get the half-resolution share layer.
+
+Students save data with the **Quality** button (Full → Low → Share → Audio:
+audio only, no teacher camera and no live screen share). In Audio, a student
+whose teacher is sharing sees a **still picture of the share** that updates
+when the screen changes: the teacher's browser sends a small WebP/JPEG (a text
+slide measured ~66 KB at 1280×720) only when the picture changed, at most
+every 10 s, and audio-only students download it when told it changed. The
+spotlighted classmate's camera follows the same data-saver rules as the
+teacher's camera.
+
+**Camera standby (students):** a student's camera device is closed when
+nothing needs it, that is when they are not on the teacher's current video
+page (or the panel is hidden), not unmuted, not spotlighted or observed, and
+their own self-view is not on screen. It closes after 10 s and reopens the
+moment it is needed (about a second to reopen). The camera still counts as on
+(pages, unmute), so the student does nothing; phones save the battery and heat
+of a camera nobody sees. A device that reports
+Save-Data or a 2G link starts in Audio only, 3G in Low. A student page hidden
+for 20 s (another app, minimised browser, locked phone) stops receiving the
+teacher's video until the student is back; audio keeps playing.
 
 ## School management
 
@@ -135,14 +164,20 @@ displays (or HiDPI) receive the 1080p layer, the admin tiles the 720p one.
   See **[docs/SCHOOL_APP_INTEGRATION.md](docs/SCHOOL_APP_INTEGRATION.md)**.
   Divisions may be letters or words ("Mahaveer"), matched case-insensitively.
   The "no class right now" / "class ended" / countdown pages move the student
-  into the waiting room automatically when a class opens.
+  into the class automatically when it opens.
   The school's student ID is the identity key; roll number is display only.
   The student is routed to the class open now for their grade-division
   (combined / all-division and ad-hoc classes included), a countdown for a
-  later class today, or "no class right now". They still wait for the teacher
-  to admit them; the roster shows name, roll no, grade-division, timetable and
-  late badges. A student session cannot enter another grade-division's class.
+  later class today, or "no class right now". The roster shows name, roll
+  no, grade-division, timetable and late badges. A student session cannot
+  enter another grade-division's class.
   Manual code + name join is off (`ALLOW_MANUAL_STUDENT_JOIN=false`; dev only).
+- **No waiting room** (removed Nov 2026): every student goes straight into
+  their own class with no approval, muted. That covers late arrivals (no time
+  cut-off while the class runs; they are marked late), students who pressed
+  **Leave** and come back, dropped connections and device switches. The
+  teacher's **Remove** takes a student out of the class now; they can join
+  again from the school app. Classes have no size limit.
 - **Attendance** per student per class: first joined, admitted, left, total
   connected time (LiveKit webhook joins/leaves, union across reconnects and
   duplicate tabs), late (after start + `LATE_GRACE_MINUTES`), status
@@ -155,10 +190,43 @@ displays (or HiDPI) receive the 1080p layer, the admin tiles the 720p one.
   grade/division dropdown (timetable slots and one-off changes, teacher
   assignments, attendance and student filters, the teacher's ad-hoc start, and
   roster import validation). See **[docs/GRADES_DIVISIONS.md](docs/GRADES_DIVISIONS.md)**.
-- **Student drawing on the shared screen**: a student taps the pen ("Request to
-  draw"), the teacher Allows/Revokes in the roster (in-page or Share controls);
-  one student at a time, 3 minutes max, freehand strokes in red/yellow/blue are
-  shown to everyone with the drawer's name. **One student layout** on every
+- **Whiteboard: one long page** (Nov 2026): fixed width, fixed top edge, and it
+  keeps going as the teacher scrolls down (wheel, two fingers, PgUp/PgDn, the
+  scroll rail, "↑ Top"). Students see the band the teacher is on, scaled to
+  their screen width (taller screens show a little more below). **Insert**
+  takes a picture or a **PDF**: each PDF page (up to 40) becomes a picture,
+  stacked down the board below what is already written; one Undo removes the
+  import. Pictures are uploaded once (`/whiteboard/asset`, kept in Redis for
+  the class, deleted at the end) and fetched by every viewer, so data packets
+  and board snapshots stay small. Export: PNG of what is on screen, PDF of
+  every page cut into screen-high sheets. Teacher notices (raised hands,
+  permissions) float at the bottom right over the board, so the writing area
+  never moves.
+- **Student annotation on the whiteboard** (Nov 2026): the teacher decides.
+  Every student row in the roster has a pen button: **Let <name> annotate**
+  turns the pen tools on for that student only, and the same button stops it
+  (the whiteboard meeting bar also lists who is annotating). Students have no
+  button to ask. It lasts until the teacher stops it or closes the board, and
+  works only while the whiteboard is open (drawing on a screen share was
+  removed). The teacher's board has no zoom; it only scrolls.
+- **Join form** (temporary, until the school app signs links): first name,
+  last name, then **campus, grade, division**, all from the admin's master
+  lists (Admin → Grades & divisions). There is no "foundation": a division is
+  whatever the admin names it (A, B, Mahaveer…). Only grades 6–10 and the three
+  campuses are created on a new server; divisions are never created
+  automatically.
+- **Lip sync**: each person's camera and microphone are published as one
+  stream (`stream: "av"`) and LiveKit runs with `room.sync_streams: true`, so
+  browsers keep them in step (a little delay is added to whichever is early).
+  On desktops the camera is also held back by the noise-removal delay
+  (Chrome/Edge), so the voice is never behind the face.
+- **In-app browsers** (opened inside a school app, WhatsApp, Instagram…): the
+  camera/microphone notice tells the student to open the link in Chrome or
+  Safari, since those built-in browsers often cannot use them.
+- **Camera / microphone permission**: "Allow camera / microphone" asks the
+  browser straight from the tap. If the browser still shows no popup (it was
+  blocked, or Chrome stopped asking after the popup was closed a few times),
+  the notice says so and gives the steps for that browser and device. **One student layout** on every
   device/OS/browser (right-side control panel, floating teacher video, floating
   chat). See **[docs/STUDENT_DRAWING_AND_LAYOUT.md](docs/STUDENT_DRAWING_AND_LAYOUT.md)**.
 - **Absent is only known for known students**: a student exists in the system
@@ -224,10 +292,10 @@ curl -s http://localhost:3000/api/health
 2. Dashboard → **Start class** → you land directly in the classroom (camera starts off; turn it on from the dock)
 3. In the classroom header: **Copy invite link** / **Copy code**
 4. **Student** (incognito / second browser) → a signed test link from
-   `node apps/web/scripts/make-join-link.mjs …` (see docs/SCHOOL_APP_INTEGRATION.md §6) → waiting room.
+   `node apps/web/scripts/make-join-link.mjs …` (see docs/SCHOOL_APP_INTEGRATION.md §6) → straight into the class.
    (Or set `ALLOW_MANUAL_STUDENT_JOIN=true` for the old http://localhost:3000/join/{CODE} → name flow.)
 5. Teacher **N waiting · Admit** (or Roster → Admit / Admit all) → student enters class (floating teacher cam + float controls)
-6. Try **Chat**, mute / mute-all, screen share (+ Video mode), **Rotate sample**, speak as a student to force pin into sample
+6. Try **Chat**, mute / mute-all, screen share (+ Video mode), the video panel's **‹ / ›** pages, unmute a student to see them in the speaking pop-up
 
 ### Stop
 
@@ -277,6 +345,20 @@ docker compose --profile tls up --build -d
 Opens `https://…` and `wss://livekit.…`. Firewall: **80/443**, **7881/tcp**, **50000–60000/udp**; do **not** expose **3000** or **7880** publicly. Full steps: [docs/DEPLOY-CADDY.md](docs/DEPLOY-CADDY.md).
 
 
+## Backups
+
+Attendance, students, timetable and staff accounts live in Postgres only.
+Back it up every night and keep a copy off the server:
+
+```bash
+./scripts/backup-db.sh                     # dump to ./backups (newest 14 kept)
+BACKUP_COPY_CMD='rclone copy "$1" remote:classroom-backups' ./scripts/backup-db.sh
+./scripts/backup-db.sh --restore backups/classroom-<stamp>.dump   # asks first
+```
+
+Cron (as root): `17 2 * * * cd /path/to/classroom && ./scripts/backup-db.sh >> /var/log/classroom-backup.log 2>&1`.
+Try a restore on a scratch server now and then; a backup nobody has restored is a guess.
+
 ## URLs & ports
 
 | URL | Purpose |
@@ -299,8 +381,7 @@ See `.env.example`. Important:
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `MAX_VISIBLE_STUDENT_VIDEOS` | `6` | Default sample size for new rooms (hard-capped at 6) |
-| `SAMPLE_ROTATION_SECONDS` | `8` | Auto-rotation interval for visible student cameras (5–10s recommended) |
-| `SPEAKER_PIN_TTL_SECONDS` | `18` | How long an active-speaker pin protects a student from random ejection |
+| `SAMPLE_ROTATION_SECONDS` | `8` | How often the current video page is recomputed from the roster and camera flags (pages never rotate on their own) |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | generated | Admin credential for the SFU. Generated into `.env` and the gitignored `infra/livekit.yaml` by `scripts/sync-livekit-keys.sh` |
 | `APP_URL` / `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Browser-facing app origin — `http://PUBLIC_IP:3000` (bare IP) or `https://DOMAIN` (Caddy) |
 | `NEXT_PUBLIC_LIVEKIT_URL` | `ws://localhost:7880` | Browser-facing LiveKit — `ws://PUBLIC_IP:7880` or `wss://livekit.DOMAIN` |
@@ -311,7 +392,7 @@ See `.env.example`. Important:
 | `COOKIE_SECURE` | derived from `APP_URL` | `false` for HTTP / bare IP; `true` behind HTTPS (Caddy) |
 | `NEXTAUTH_SECRET` | generated | JWT signing for admin / teacher sessions |
 | `APP_TIMEZONE` | `Asia/Kolkata` | Time zone of the timetable |
-| `WAITING_ROOM_EARLY_MINUTES` | `10` | A timetabled class can be opened / its waiting room opens this many minutes early |
+| `WAITING_ROOM_EARLY_MINUTES` | `10` | A timetabled class can be opened / students can join this many minutes early (name kept for existing deployments) |
 | `LATE_GRACE_MINUTES` | `5` | Students arriving later than class start + this are marked late |
 | `SCHOOL_APP_JWT_ISSUER` | _(unset)_ | Required `iss` of school-app join tokens (joining is disabled until set) |
 | `SCHOOL_APP_JWT_PUBLIC_KEY` / `SCHOOL_APP_JWT_PUBLIC_KEY_FILE` | _(unset)_ | School app's Ed25519/RSA public key (PEM). Preferred; disables HS256 |
@@ -366,7 +447,7 @@ See `.env.example`. Important:
 
 | File | Purpose |
 |------|---------|
-| `apps/web/src/lib/sample.ts` | Visible-sample rotation in Redis |
+| `apps/web/src/lib/sample.ts`, `lib/videoPages.ts` | Student-video pages (who may publish camera) in Redis |
 | `apps/web/src/components/classroom/ClassroomRoom.tsx` | LiveKit room, selective publish, student float UI |
 | `apps/web/src/app/api/auth/clear-student/route.ts` | Clear student cookie for rejoin |
 | `apps/web/src/app/api/rooms/[code]/*/route.ts` | Join, admit, token, mute, state, end |
@@ -391,7 +472,7 @@ DATABASE_URL=postgresql://… REDIS_URL=redis://…/1 npm run test:integration
 ## Versions
 
 - **LiveKit server:** `livekit/livekit-server:v1.13.9` (aligned with `livekit-client` 2.x)
-- **Next.js:** 15.5, **Prisma:** 5.22, **Node:** 20
+- **Next.js:** 15.5, **Prisma:** 5.22, **Node:** 22
 - **livekit-client:** `^2.6` (resolves to 2.22.x in lockfile)
 
 ## Known limitations (MVP)

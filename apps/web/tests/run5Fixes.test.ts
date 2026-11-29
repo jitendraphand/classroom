@@ -105,12 +105,12 @@ test('whiteboard mode: meeting bar stops the board; roster chips can allow and d
   assert.match(room, /!wbOpen && \(/);
   const bar = src('components/classroom/MeetingBar.tsx');
   assert.match(bar, /aria-label="Stop whiteboard sharing"/);
-  assert.match(bar, /aria-label="End class"/);
-  assert.match(bar, /wbm-draw-allow/);
-  assert.match(bar, /wbm-draw-deny/);
+  // Nov 29: no Leave/End (the class home has it after Stop) and no annotate
+  // menu (the roster pen button allows and stops annotating).
+  assert.doesNotMatch(bar, /LeaveEndMenu|onEndClass|onLeave/);
+  assert.doesNotMatch(bar, /wbm-perm|wbm-draw-stop|wbm-draw-allow|wbm-draw-deny/);
   const hud = src('components/classroom/TeacherShareHud.tsx');
-  assert.match(hud, /hud-draw-allow/);
-  assert.match(hud, /hud-draw-deny/);
+  assert.doesNotMatch(hud, /hud-draw-allow|hud-draw-deny|drawRequested/);
   const wbRoute = src('app/api/rooms/[code]/whiteboard/route.ts');
   assert.match(wbRoute, /endDrawingSession/);
 });
@@ -126,5 +126,6 @@ test('waiting room Leave leaves (no reload into the same page) and shows Rejoin'
 test('fullscreen cover keeps the whiteboard mounted underneath', () => {
   const room = classroomViewSource();
   assert.match(room, /\{state\?\.whiteboard && !teacherGone \? \(/);
-  assert.match(room, /\) : covered \? null : showTeacherScreen \? \(/);
+  // Audio only (data saver) shows a placeholder instead of the share; the cover still wins.
+  assert.match(room, /\) : covered \? null : showTeacherScreen && dataSaver === 'audio-only' \? \(/);
 });

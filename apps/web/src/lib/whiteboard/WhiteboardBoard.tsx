@@ -8,17 +8,23 @@
  *  - 'edit'     teacher: every tool, selection, laser, pages, background, zoom/pan, image, export
  *  - 'annotate' student allowed to draw: pen colours + erase own strokes
  *  - 'view'     student / admin preview: render only (and the teacher's laser)
- * The page always fits the viewport the same way on every device; zoom/pan is
- * viewer-local (pinch / wheel / drag, Reset button): nothing is sent, and
- * strokes map back through the transform so annotation stays exact.
+ * One long page (Nov 2026): fixed width (PAGE_W) and a fixed top edge; the
+ * teacher scrolls down (wheel, two fingers, Pan tool, PgDn, the scroll bar) and
+ * the page keeps going (to BOARD_MAX_H). The teacher's band is sent as a
+ * `view` op and every student shows that band at their own screen width. On
+ * top of that, zoom/pan is viewer-local (pinch / Ctrl+wheel / drag, Reset
+ * button): nothing is sent, and strokes map back through the transform so
+ * annotation stays exact. Pictures and PDF pages are uploaded once
+ * (`uploadImage`) and referenced as `asset:<id>`.
  *
  * Ink feels immediate: every pointer sample (coalesced events, plus the
  * browser's predicted points) is painted on the next frame, while the network
- * still gets one `pts` op per BATCH_MS. A stylus records pressure. Holding the
+ * still gets one `pts` op per BATCH_MS. Lines have an even width (no stylus
+ * pressure: Nov 27). Holding the
  * pen still at the end of a stroke snaps a rough line / box / circle /
  * triangle into a clean shape.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import {
   BACKGROUNDS,
   BATCH_MS,
@@ -26,6 +32,8 @@ import {
   PAGE_W,
   PALETTE,
   PointBatcher,
+  clampScroll,
+  contentBottom,
   currentPage,
   hitItem,
   inkFor,
@@ -33,7 +41,7 @@ import {
   itemBounds,
   itemsInRect,
   newId,
-  pressurePct,
+  pageBand,
   transformItem,
   type Background,
   type Item,
@@ -41,10 +49,11 @@ import {
   type ShapeKind,
   type StrokeItem,
 } from './model';
-import { LayeredRenderer, drawLaser, fitView, renderPageToCanvas, toPage, type View } from './render';
+import { LayeredRenderer, bandView, drawLaser, preloadImages, renderPageToCanvas, toPage, visibleH, type View } from './render';
 import { SNAP_HOLD_MS, SNAP_STILL_PX, recognizeShape } from './recognize';
 import { jpegsToPdf } from './pdf';
 import { FlyoutBar, barBtn, type FlyoutGroup } from './FlyoutBar';
+import { DRAW_GROUP_LABEL, DRAW_GROUP_TOOLS, drawGroupIcon } from './toolGroups';
 import { WbIcon, type WbIconName } from './icons';
 import { ZP_IDENTITY, clampZP, isZoomed, panBy, pinchZP, wheelFactor, zoomAt, type ZoomPan } from '../zoomPan';
 import type { WhiteboardSession } from './session';
@@ -65,6 +74,14 @@ type Props = {
   waitingLabel?: string;
   /** Hide the Stop button in the tool column (the host shows it elsewhere). */
   hideStop?: boolean;
+  /** Disable viewer zoom/pan (pinch, wheel, drag, Reset button). Used by the admin observer. */
+  disableZoom?: boolean;
+  /**
+   * Teacher: store an image for the class; resolves to the item `src`
+   * (`asset:<id>`) or null when the upload failed. Without it pictures are
+   * embedded as small data URLs and PDF import is not offered.
+   */
+  uploadImage?: (blob: Blob) => Promise<string | null>;
 };
 
 export const WIDTHS = [2, 4, 8, 14, 24];
@@ -109,13 +126,60 @@ function unionBounds(items: Item[]): Box | null {
 
 const xfBox = (b: Box, t: Xf): Box => ({ x: (b.x - t.ox) * t.s + t.ox + t.dx, y: (b.y - t.oy) * t.s + t.oy + t.dy, w: b.w * t.s, h: b.h * t.s });
 
-export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onClose, style, waitingLabel, hideStop }: Props) {
+/**
+ * Board cursors (Nov 29): drawn, not the system crosshair, which some systems
+ * draw white (invisible on a white board). A dark line inside a white outline
+ * shows on white and black backgrounds alike. The keyword after the image is
+ * the fallback where custom cursors are not allowed.
+ */
+const svgCursor = (body: string, x: number, y: number, fallback: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>${body}</svg>`)}") ${x} ${y}, ${fallback}`;
+const halo = (d: string) => `<path d='${d}' stroke='white' stroke-width='4' stroke-linecap='round' fill='none'/><path d='${d}' stroke='%23111' stroke-width='1.6' stroke-linecap='round' fill='none'/>`.replace(/%23/g, '#');
+export const CURSOR_DRAW = svgCursor(`${halo('M12 3v6M12 15v6M3 12h6M15 12h6')}<circle cx='12' cy='12' r='2' fill='#111' stroke='white' stroke-width='1.2'/>`, 12, 12, 'crosshair');
+export const CURSOR_ERASER = svgCursor(`<circle cx='12' cy='12' r='8' fill='none' stroke='white' stroke-width='4'/><circle cx='12' cy='12' r='8' fill='rgba(255,255,255,0.25)' stroke='#111' stroke-width='1.6'/>`, 12, 12, 'cell');
+export const CURSOR_TEXT = svgCursor(halo('M9 4h6M12 4v16M9 20h6'), 12, 12, 'text');
+
+/** No text selection, no iOS long-press menu or magnifier on the board. */
+const NO_SELECT: CSSProperties = { userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } as CSSProperties;
+
+/** Teacher's band leaves at most this often while scrolling. */
+const VIEW_SEND_MS = 100;
+/** PDF pages are placed this wide on the 1920-wide page. */
+const PDF_PAGE_W = 1600;
+
+export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onClose, style, waitingLabel, hideStop, disableZoom = false, uploadImage }: Props) {
   const version = useSyncExternalStore(
     (fn) => session.subscribe(fn),
     () => session.version,
     () => session.version
   );
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // iPad (Apple Pencil / long press): no text selection, no Copy / Translate
+  // menu and no magnifier while writing. Only the text tool's box may select.
+  useEffect(() => {
+    const root = rootRef.current;
+    const doc = root?.ownerDocument;
+    if (!root || !doc) return;
+    const block = (e: Event) => {
+      const t = e.target as Node | null;
+      if (!t || !root.contains(t)) return;
+      const tag = (t as HTMLElement).tagName;
+      if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+      e.preventDefault();
+    };
+    doc.addEventListener('selectstart', block);
+    // A selection that started elsewhere must not grow across the board.
+    const clear = () => {
+      const sel = doc.getSelection();
+      if (sel && !sel.isCollapsed && sel.anchorNode && root.contains(sel.anchorNode)) sel.removeAllRanges();
+    };
+    doc.addEventListener('selectionchange', clear);
+    return () => {
+      doc.removeEventListener('selectstart', block);
+      doc.removeEventListener('selectionchange', clear);
+    };
+  }, []);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [tool, setToolState] = useState<Tool>('pen');
@@ -125,7 +189,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   const [fill, setFill] = useState(false);
   // Viewer-local zoom / pan on top of the fitted page (lib/zoomPan.ts).
   const [zp, setZp] = useState<ZoomPan>(ZP_IDENTITY);
-  const minZoom = mode === 'edit' ? 0.5 : 1;
+  const minZoom = 1;
   const pointers = useRef(new Map<number, [number, number]>());
   const [preview, setPreview] = useState<Item[]>([]);
   const [textAt, setTextAt] = useState<{ x: number; y: number; sx: number; sy: number } | null>(null);
@@ -136,6 +200,10 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   const [, setStackTick] = useState(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const editing = mode !== 'view';
+  // Teacher's scroll position (page units from the top edge); students follow page.y.
+  const [scrollY, setScrollY] = useState(() => pageBand(page).y);
+  const [busy, setBusy] = useState<string | null>(null);
+  const canvasId = useId();
 
   const setTool = (t: Tool) => {
     setToolState(t);
@@ -153,11 +221,19 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     return () => ro?.disconnect();
   }, []);
 
-  const view: View = useMemo(() => {
-    const base = fitView(size.w, size.h);
-    return { scale: base.scale * zp.s, tx: base.tx * zp.s + zp.x, ty: base.ty * zp.s + zp.y };
-  }, [size.w, size.h, zp]);
-  const zoomBy = (factor: number, sx = size.w / 2, sy = size.h / 2) => setZp((t) => zoomAt(t, factor, sx, sy, size.w, size.h, minZoom));
+  const followY = page.y ?? 0;
+  const followH = page.vh ?? PAGE_H;
+  const base: View = useMemo(
+    () => (mode === 'edit' ? bandView(size.w, size.h, { y: scrollY, h: PAGE_H }, 'edit') : bandView(size.w, size.h, pageBand({ id: '', bg: 'white', items: [], y: followY, vh: followH }), 'follow')),
+    [mode, size.w, size.h, scrollY, followY, followH]
+  );
+  const view: View = useMemo(() => ({ scale: base.scale * zp.s, tx: base.tx * zp.s + zp.x, ty: base.ty * zp.s + zp.y }), [base, zp]);
+  /** Height of the teacher's band in page units (what students are shown). */
+  const bandH = mode === 'edit' && size.w && size.h ? Math.max(100, visibleH(base, size.h)) : followH;
+  const scrollTo = useCallback((y: number) => setScrollY(clampScroll(y, bandH)), [bandH]);
+  const scrollBy = useCallback((dy: number) => setScrollY((v) => clampScroll(v + dy, bandH)), [bandH]);
+  // Teachers have no zoom (Nov 27): the page is always the full width; they only scroll.
+  const zoomBy = (factor: number, sx = size.w / 2, sy = size.h / 2) => { if (!disableZoom && mode !== 'edit') setZp((t) => zoomAt(t, factor, sx, sy, size.w, size.h, minZoom)); };
   const resetZoom = () => setZp(ZP_IDENTITY);
 
   // Selection: ids still on the current page (a remote delete or a page change drops them).
@@ -212,13 +288,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     if (!it || it.k !== 'stroke') return [];
     const n = it.pts.length;
     const pts = [it.pts[n - 2]!, it.pts[n - 1]!, ...pend, ...pred];
-    const tail: StrokeItem = { ...it, id: 'live-tail', pts };
-    if (it.pr) {
-      const last = it.pr[it.pr.length - 1] ?? 50;
-      const pp = d.batcher.peekPressure();
-      tail.pr = [last, ...pp, ...pred.filter((_, i) => i % 2 === 0).map(() => pp[pp.length - 1] ?? last)];
-    } else delete tail.pr;
-    return [tail];
+    return [{ ...it, id: 'live-tail', pts }];
   };
 
   paintRef.current = () => {
@@ -337,6 +407,33 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   );
   const act = useCallback((op: Op) => actAll([op]), [actAll]);
 
+  // Teacher: another page (or a board restored on rejoin) starts where it was left.
+  useEffect(() => {
+    if (mode === 'edit') setScrollY(pageBand(currentPage(session.doc)).y);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, page.id]);
+  // Teacher: tell students which band is on screen (throttled; the last one always leaves).
+  const viewSent = useRef({ key: '', at: 0, timer: 0 });
+  useEffect(() => {
+    if (mode !== 'edit' || !size.w || !size.h) return;
+    const vs = viewSent.current;
+    const go = () => {
+      vs.timer = 0;
+      const pg = currentPage(session.doc);
+      const y = Math.round(clampScroll(scrollY, bandH));
+      const key = `${pg.id}|${y}|${bandH}`;
+      if (key === vs.key) return;
+      vs.key = key;
+      vs.at = Date.now();
+      send([{ k: 'view', p: pg.id, y, h: bandH }]);
+    };
+    if (vs.timer) window.clearTimeout(vs.timer);
+    const wait = VIEW_SEND_MS - (Date.now() - vs.at);
+    if (wait <= 0) go();
+    else vs.timer = window.setTimeout(go, wait);
+  }, [mode, scrollY, bandH, size.w, size.h, page.id, send, session]);
+  useEffect(() => () => window.clearTimeout(viewSent.current.timer), []);
+
   const undo = () => {
     const e = undoRef.current.pop();
     if (!e) return;
@@ -441,7 +538,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   };
 
   const onDown = (e: React.PointerEvent) => {
-    if (textAt) return;
+    if (textAt || (disableZoom && !editing)) return;
     try {
       (e.target as Element).setPointerCapture?.(e.pointerId);
     } catch {
@@ -449,6 +546,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     }
     pointers.current.set(e.pointerId, local(e));
     if (pointers.current.size >= 2) {
+      if (disableZoom) return;
       // Second finger: pinch-zoom / two-finger pan (any mode). A stroke the
       // first finger just started is kept as drawn so far.
       const d = drag.current;
@@ -477,12 +575,9 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     if (t === 'pen' || t === 'hl') {
       const id = newId(mode === 'edit' ? 't' : 's');
       const w = t === 'hl' ? width * 3 : width;
-      // A stylus records pressure (pen strokes only; the highlighter stays even).
-      const withPressure = t === 'pen' && e.pointerType === 'pen';
       const item: StrokeItem = { k: 'stroke', id, by: identity, tool: t, c: color, w, pts: [Math.round(pt.x), Math.round(pt.y)] };
-      if (withPressure) item.pr = [pressurePct(e.pressure)];
       send([{ k: 'add', p: pg.id, item }]);
-      const batcher = new PointBatcher(pg.id, id, withPressure);
+      const batcher = new PointBatcher(pg.id, id);
       const timer = window.setInterval(() => flushPts(), BATCH_MS);
       drag.current = { kind: t, batcher, item, timer };
       armSnap(pt.x, pt.y, true);
@@ -526,12 +621,19 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   };
 
   const onMove = (e: React.PointerEvent) => {
+    if (disableZoom && !editing) return;
     const prev = pointers.current.get(e.pointerId);
     if (prev && pointers.current.size >= 2) {
+      if (disableZoom) return;
       const next = local(e);
       const other = [...pointers.current.entries()].find(([id]) => id !== e.pointerId)?.[1];
       pointers.current.set(e.pointerId, next);
-      if (other) setZp((t) => pinchZP(t, prev, other, next, other, size.w, size.h, minZoom));
+      if (!other) return;
+      if (mode === 'edit') {
+        // Teacher: two fingers only scroll the long page (no zoom).
+        const dyMid = (next[1] - prev[1]) / 2;
+        if (dyMid) scrollBy(-dyMid / viewRef.current.scale);
+      } else setZp((t) => pinchZP(t, prev, other, next, other, size.w, size.h, minZoom));
       return;
     }
     if (prev) pointers.current.set(e.pointerId, local(e));
@@ -543,7 +645,12 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     }
     if (!d) return;
     if (d.kind === 'hand') {
-      if (d.panFrom) setZp(panBy(d.panFrom.t, e.clientX - d.panFrom.x, e.clientY - d.panFrom.y, size.w, size.h, minZoom));
+      if (d.panFrom && mode === 'edit') {
+        // Teacher: up/down scrolls the long page (no zoom, so nothing to pan sideways).
+        const dy = e.clientY - d.panFrom.y;
+        d.panFrom = { x: e.clientX, y: e.clientY, t: d.panFrom.t };
+        if (dy) scrollBy(-dy / viewRef.current.scale);
+      } else if (d.panFrom) setZp(panBy(d.panFrom.t, e.clientX - d.panFrom.x, e.clientY - d.panFrom.y, size.w, size.h, minZoom));
       return;
     }
     if (d.kind === 'laser') {
@@ -558,7 +665,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
       const list = typeof ne.getCoalescedEvents === 'function' ? ne.getCoalescedEvents() : [];
       for (const ce of list.length ? list : [ne]) {
         const p = pageXY(ce.clientX, ce.clientY);
-        d.batcher.push(p.x, p.y, ce.pressure);
+        d.batcher.push(p.x, p.y);
       }
       const pred = typeof ne.getPredictedEvents === 'function' ? ne.getPredictedEvents() : [];
       d.predicted = pred.slice(0, 3).flatMap((pe) => {
@@ -661,8 +768,13 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   };
 
   const onWheel = (e: React.WheelEvent) => {
-    // Teacher: Ctrl+wheel (plain wheel is free for the page). Viewers: wheel zooms.
-    if (mode === 'edit' && !(e.ctrlKey || e.metaKey)) return;
+    if (disableZoom) return;
+    // Teacher: the wheel (with or without Ctrl) only scrolls the long page. Viewers: wheel zooms.
+    if (mode === 'edit') {
+      const px = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * size.h : e.deltaY;
+      if (px) scrollBy(px / viewRef.current.scale);
+      return;
+    }
     const [sx, sy] = local(e);
     zoomBy(wheelFactor(e.deltaY, e.deltaMode), sx, sy);
   };
@@ -708,8 +820,9 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
         e.preventDefault();
         deleteSelection();
       } else if (e.key === 'Escape') setSelection([]);
-      else if (e.key === 'PageDown') goPage(1);
-      else if (e.key === 'PageUp') goPage(-1);
+      else if (e.key === 'PageDown') scrollBy(bandH * 0.85);
+      else if (e.key === 'PageUp') scrollBy(-bandH * 0.85);
+      else if (e.key === 'Home' && !mod) scrollTo(0);
       else if (!mod && !e.altKey) {
         const map: Record<string, Tool> = { v: 'select', p: 'pen', h: 'hl', l: 'laser', e: 'eraser', t: 'text' };
         if (map[k]) setTool(map[k]!);
@@ -741,29 +854,87 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     act({ k: 'add', p: currentPage(session.doc).id, item: { k: 'text', id: newId('t'), by: identity, c: color, size: 24 + width * 4, x: Math.round(at.x), y: Math.round(at.y), text } });
   };
 
+  /** Upload an image (asset) or, without an uploader / on failure, embed a small data URL. */
+  const imageSrc = async (canvas: HTMLCanvasElement): Promise<string> => {
+    if (uploadImage) {
+      const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.85));
+      const src = blob ? await uploadImage(blob).catch(() => null) : null;
+      if (src) return src;
+    }
+    return canvas.toDataURL('image/jpeg', 0.8);
+  };
+
   const insertImage = (file: File) => {
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const max = 1280;
-        const k = Math.min(1, max / Math.max(img.width, img.height));
-        const c = document.createElement('canvas');
-        c.width = Math.max(1, Math.round(img.width * k));
-        c.height = Math.max(1, Math.round(img.height * k));
-        c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-        const src = c.toDataURL('image/jpeg', 0.8);
-        const fit = Math.min(1, (PAGE_W * 0.7) / c.width, (PAGE_H * 0.7) / c.height);
-        const w = Math.round(c.width * fit), h = Math.round(c.height * fit);
-        const id = newId('t');
-        act({ k: 'add', p: currentPage(session.doc).id, item: { k: 'img', id, by: identity, src, x: Math.round((PAGE_W - w) / 2), y: Math.round((PAGE_H - h) / 2), w, h } });
-        // Placed in the middle and selected, ready to move or resize.
-        setToolState('select');
-        setSelection([id]);
+        void (async () => {
+          const max = 1600;
+          const k = Math.min(1, max / Math.max(img.width, img.height));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(img.width * k));
+          c.height = Math.max(1, Math.round(img.height * k));
+          c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+          setBusy('Adding picture…');
+          const src = await imageSrc(c).finally(() => setBusy(null));
+          // In the middle of what the teacher sees, ready to move or resize.
+          const fit = Math.min(1, (PAGE_W * 0.7) / c.width, (bandH * 0.7) / c.height);
+          const w = Math.round(c.width * fit), h = Math.round(c.height * fit);
+          const id = newId('t');
+          act({ k: 'add', p: currentPage(session.doc).id, item: { k: 'img', id, by: identity, src, x: Math.round((PAGE_W - w) / 2), y: Math.round(scrollY + (bandH - h) / 2), w, h } });
+          setToolState('select');
+          setSelection([id]);
+        })();
       };
       img.src = String(reader.result);
     };
     reader.readAsDataURL(file);
+  };
+
+  /**
+   * PDF: every page becomes a picture, stacked down the page below what is
+   * already written; the teacher is taken to the first one. One undo removes
+   * the whole import.
+   */
+  const importPdf = async (file: File) => {
+    if (!uploadImage) return;
+    const pg = currentPage(session.doc);
+    const startY = Math.max(40, contentBottom(pg) + 80);
+    scrollTo(startY - 40);
+    const ops: Op[] = [];
+    let y = startY;
+    try {
+      const { renderPdfPages, PDF_MAX_PAGES } = await import('./pdfImport');
+      setBusy('Opening PDF…');
+      const total = await renderPdfPages(file, async (pic, i, n) => {
+        setBusy(`Adding PDF page ${i + 1} of ${n}…`);
+        const src = await uploadImage(pic.blob).catch(() => null);
+        if (!src) throw new Error('upload');
+        const w = PDF_PAGE_W, h = Math.round((pic.h * PDF_PAGE_W) / pic.w);
+        const op: Op = { k: 'add', p: pg.id, item: { k: 'img', id: newId('t'), by: identity, src, x: Math.round((PAGE_W - w) / 2), y, w, h, bd: 1 } };
+        send([op]);
+        ops.push(op);
+        y += h + 40;
+      });
+      setBusy(total > PDF_MAX_PAGES ? `Added the first ${PDF_MAX_PAGES} of ${total} pages` : null);
+      if (total > PDF_MAX_PAGES) window.setTimeout(() => setBusy(null), 5000);
+    } catch (e) {
+      const msg = e instanceof Error && e.message === 'upload' ? 'Could not upload a PDF page. Check the connection and try again.' : 'Could not open this PDF.';
+      setBusy(msg);
+      window.setTimeout(() => setBusy(null), 5000);
+    }
+    if (ops.length) {
+      const ids = ops.map((o) => (o as Extract<Op, { k: 'add' }>).item.id);
+      undoRef.current.push({ redo: ops, undo: [{ k: 'del', p: pg.id, ids }] });
+      redoRef.current = [];
+      setStackTick((n) => n + 1);
+    }
+  };
+
+  const onFile = (f: File) => {
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) void importPdf(f);
+    else insertImage(f);
   };
 
   const download = (name: string, url: string) => {
@@ -774,18 +945,26 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     a.click();
     a.remove();
   };
-  const exportPng = () => {
+  /** What the teacher sees now. */
+  const exportPng = async () => {
+    const pg = currentPage(session.doc);
+    await preloadImages(pg.items);
     const c = document.createElement('canvas');
-    renderPageToCanvas(currentPage(session.doc), c);
+    renderPageToCanvas(pg, c, undefined, { y: Math.round(scrollY), h: bandH });
     download(`whiteboard-page-${session.doc.cur + 1}.png`, c.toDataURL('image/png'));
   };
+  /** Every page, cut into screen-high sheets down to the last thing written. */
   const exportPdf = async () => {
     const pages: { jpeg: Uint8Array; w: number; h: number }[] = [];
     for (const p of session.doc.pages) {
-      const c = document.createElement('canvas');
-      renderPageToCanvas(p, c);
-      const blob: Blob | null = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
-      if (blob) pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), w: PAGE_W, h: PAGE_H });
+      await preloadImages(p.items);
+      const sheets = Math.min(100, Math.max(1, Math.ceil(contentBottom(p) / PAGE_H)));
+      for (let i = 0; i < sheets && pages.length < 300; i++) {
+        const c = document.createElement('canvas');
+        renderPageToCanvas(p, c, undefined, { y: i * PAGE_H, h: PAGE_H });
+        const blob: Blob | null = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+        if (blob) pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), w: PAGE_W, h: PAGE_H });
+      }
     }
     const pdf = jpegsToPdf(pages);
     const url = URL.createObjectURL(new Blob([pdf as BlobPart], { type: 'application/pdf' }));
@@ -793,7 +972,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
-  const cursor = !editing ? (isZoomed(zp) ? 'grab' : 'default') : tool === 'hand' ? 'grab' : tool === 'text' ? 'text' : tool === 'select' ? 'default' : tool === 'laser' ? 'none' : 'crosshair';
+  const cursor = !editing ? (!disableZoom && isZoomed(zp) ? 'grab' : 'default') : tool === 'hand' ? 'grab' : tool === 'text' ? CURSOR_TEXT : tool === 'select' ? 'default' : tool === 'laser' ? 'none' : tool === 'eraser' || tool === 'area' ? CURSOR_ERASER : CURSOR_DRAW;
   const btn = (active: boolean, extra?: CSSProperties): CSSProperties => barBtn(active, { minWidth: 38, height: 38, fontSize: 13, ...extra });
   const icon = (n: WbIconName) => <WbIcon name={n} />;
   const toolBtn = (t: Tool) => (
@@ -833,19 +1012,12 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     { id: 'select', label: TOOL_LABEL.select, icon: icon('select'), active: tool === 'select', onClick: () => setTool('select'), testId: 'wb-tool-select' },
     {
       id: 'draw',
-      label: 'Draw: pen, highlighter, text',
-      icon: icon(tool === 'hl' ? 'highlighter' : tool === 'text' ? 'text' : 'pen'),
-      active: isTool('pen', 'hl', 'text'),
+      label: DRAW_GROUP_LABEL,
+      icon: icon(drawGroupIcon(tool)),
+      active: isTool(...DRAW_GROUP_TOOLS),
       testId: 'wb-group-draw',
-      content: (
-        <>
-          {toolBtn('pen')}
-          {toolBtn('hl')}
-          {toolBtn('text')}
-        </>
-      ),
+      content: <>{DRAW_GROUP_TOOLS.map((t) => toolBtn(t))}</>,
     },
-    { id: 'laser', label: TOOL_LABEL.laser, icon: icon('laser'), active: tool === 'laser', onClick: () => setTool('laser'), testId: 'wb-tool-laser' },
     {
       id: 'shapes',
       label: 'Shapes: line, arrow, rectangle, ellipse, triangle',
@@ -885,10 +1057,10 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
       content: (
         <>
           <div style={{ display: 'flex', gap: 4 }}>
-            <button type="button" style={btn(false)} onClick={() => goPage(-1)} disabled={session.doc.cur === 0} aria-label="Previous page" title="Previous page (PgUp)">
+            <button type="button" style={btn(false)} onClick={() => goPage(-1)} disabled={session.doc.cur === 0} aria-label="Previous page" title="Previous page">
               {icon('prev')}
             </button>
-            <button type="button" style={btn(false)} onClick={() => goPage(1)} disabled={session.doc.cur >= session.doc.pages.length - 1} aria-label="Next page" title="Next page (PgDn)">
+            <button type="button" style={btn(false)} onClick={() => goPage(1)} disabled={session.doc.cur >= session.doc.pages.length - 1} aria-label="Next page" title="Next page">
               {icon('next')}
             </button>
             <button type="button" style={btn(false)} onClick={newPage} aria-label="New page" title="New page">
@@ -907,25 +1079,16 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     },
     {
       id: 'view',
-      label: 'Zoom, pan, image and export',
+      label: 'Pan, image and export',
       icon: icon('view'),
       active: isTool('hand'),
       content: (
         <>
           {toolBtn('hand')}
-          <button type="button" style={btn(false)} onClick={() => zoomBy(1 / 1.25)} aria-label="Zoom out" title="Zoom out (Ctrl+wheel)">
-            {icon('zoomOut')}
-          </button>
-          <button type="button" style={btn(false)} onClick={resetZoom} aria-label="Fit page" title="Fit page">
-            {Math.round(zp.s * 100)}%
-          </button>
-          <button type="button" style={btn(false)} onClick={() => zoomBy(1.25)} aria-label="Zoom in" title="Zoom in">
-            {icon('zoomIn')}
-          </button>
-          <button type="button" style={btn(false)} onClick={() => fileRef.current?.click()} aria-label="Insert image" title="Insert image">
+          <button type="button" style={btn(false)} onClick={() => fileRef.current?.click()} aria-label={uploadImage ? 'Insert image or PDF' : 'Insert image'} title={uploadImage ? 'Insert a picture or a PDF (pages go down the board)' : 'Insert image'} data-testid="wb-insert">
             {icon('image')}
           </button>
-          <button type="button" style={btn(false, { padding: '0 8px' })} onClick={exportPng} aria-label="Export PNG" title="Export this page as PNG">
+          <button type="button" style={btn(false, { padding: '0 8px' })} onClick={() => void exportPng()} aria-label="Export PNG" title="Export what is on screen as PNG">
             {icon('download')} PNG
           </button>
           <button type="button" style={btn(false, { padding: '0 8px' })} onClick={() => void exportPdf()} aria-label="Export PDF" title="Export all pages as PDF">
@@ -965,12 +1128,13 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   }
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', background: '#0b0f14', overflow: 'hidden', ...style }} data-whiteboard={mode}>
+    <div ref={rootRef} style={{ position: 'relative', width: '100%', height: '100%', background: '#0b0f14', overflow: 'hidden', ...NO_SELECT, ...style }} data-whiteboard={mode} onContextMenu={(e) => e.preventDefault()}>
       <div ref={wrapRef} style={{ position: 'absolute', inset: 0, left: mode === 'view' ? 0 : barW }}>
         <canvas
           ref={canvasRef}
+          id={canvasId}
           data-testid="wb-canvas"
-          style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none', cursor }}
+          style={{ width: '100%', height: '100%', display: 'block', touchAction: disableZoom ? 'auto' : 'none', cursor }}
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
@@ -980,17 +1144,32 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
         {mode === 'view' && !session.ready && (
           <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: '#94a3b8', fontSize: 14 }}>{waitingLabel ?? 'Loading whiteboard…'}</div>
         )}
-        {mode !== 'edit' && isZoomed(zp) && (
+        {!disableZoom && mode !== 'edit' && isZoomed(zp) && (
           <button type="button" data-testid="wb-reset-zoom" onClick={resetZoom} style={{ ...btn(false), position: 'absolute', right: 10, bottom: 10, zIndex: 4, background: 'rgba(17,24,39,0.9)', padding: '0 12px' }}>
             Reset zoom
           </button>
         )}
         {selBar}
+        {mode === 'edit' && size.h > 0 && (
+          <ScrollRail
+            top={scrollY}
+            band={bandH}
+            total={Math.max(contentBottom(page) + bandH, scrollY + bandH * 2)}
+            height={size.h}
+            onScroll={scrollTo}
+            controls={canvasId}
+          />
+        )}
+        {busy && (
+          <div role="status" data-testid="wb-busy" style={{ position: 'absolute', left: '50%', top: 10, transform: 'translateX(-50%)', zIndex: 5, padding: '6px 12px', borderRadius: 999, background: 'rgba(17,24,39,0.92)', color: '#e2e8f0', fontSize: 13, border: '1px solid rgba(255,255,255,0.14)', pointerEvents: 'none' }}>
+            {busy}
+          </div>
+        )}
         {textAt && (
           <textarea
             autoFocus
             data-testid="wb-text"
-            style={{ position: 'absolute', left: textAt.sx, top: textAt.sy, minWidth: 200, minHeight: 40, font: `${(24 + width * 4) * view.scale}px system-ui`, color, background: 'rgba(255,255,255,0.85)', border: '1px dashed #2563eb', outline: 'none', zIndex: 3 }}
+            style={{ userSelect: 'text', WebkitUserSelect: 'text', position: 'absolute', left: textAt.sx, top: textAt.sy, minWidth: 200, minHeight: 40, font: `${(24 + width * 4) * view.scale}px system-ui`, color, background: 'rgba(255,255,255,0.85)', border: '1px dashed #2563eb', outline: 'none', zIndex: 3 }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -1017,7 +1196,67 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
           }
         />
       )}
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) insertImage(f); e.target.value = ''; }} />
+      <input ref={fileRef} type="file" data-testid="wb-file" accept={uploadImage ? 'image/png,image/jpeg,image/webp,application/pdf,.pdf' : 'image/png,image/jpeg,image/webp'} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />
     </div>
+  );
+}
+
+/**
+ * Teacher's scroll bar for the long page (right edge): the thumb is the band
+ * on screen; the track grows with the content so there is always room below.
+ * Drag the thumb or press the track; "Top" jumps back to the top edge.
+ */
+function ScrollRail({ top, band, total, height, onScroll, controls }: { top: number; band: number; total: number; height: number; onScroll: (y: number) => void; controls: string }) {
+  const track = Math.max(40, height - 16);
+  const thumb = Math.max(28, (band / total) * track);
+  const at = Math.min(track - thumb, (top / Math.max(1, total - band)) * (track - thumb));
+  const dragRef = useRef<{ y: number; top: number } | null>(null);
+  const toY = (clientY: number, rect: DOMRect) => ((clientY - rect.top - thumb / 2) / Math.max(1, track - thumb)) * (total - band);
+  return (
+    <>
+      <div
+        data-testid="wb-scroll"
+        aria-label="Scroll the board"
+        role="scrollbar"
+        aria-orientation="vertical"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(total - band)}
+        aria-valuenow={Math.round(top)}
+        aria-controls={controls}
+        style={{ position: 'absolute', right: 4, top: 8, width: 12, height: track, zIndex: 4, borderRadius: 6, background: 'rgba(15,23,42,0.18)', touchAction: 'none', cursor: 'pointer' }}
+        onPointerDown={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const inThumb = e.clientY - rect.top >= at && e.clientY - rect.top <= at + thumb;
+          if (!inThumb) onScroll(toY(e.clientY, rect));
+          dragRef.current = { y: e.clientY, top: inThumb ? top : toY(e.clientY, rect) };
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            /* ignore */
+          }
+        }}
+        onPointerMove={(e) => {
+          const d = dragRef.current;
+          if (!d) return;
+          onScroll(d.top + ((e.clientY - d.y) / Math.max(1, track - thumb)) * (total - band));
+        }}
+        onPointerUp={() => (dragRef.current = null)}
+        onPointerCancel={() => (dragRef.current = null)}
+      >
+        <div style={{ position: 'absolute', left: 1, right: 1, top: at, height: thumb, borderRadius: 5, background: 'rgba(37,99,235,0.75)' }} />
+      </div>
+      {top > 1 && (
+        <button
+          type="button"
+          data-testid="wb-scroll-top"
+          onClick={() => onScroll(0)}
+          title="Back to the top of the board (Home)"
+          aria-label="Back to the top of the board"
+          style={{ ...barBtn(false, { minWidth: 38, height: 30, fontSize: 12 }), position: 'absolute', right: 22, top: 8, zIndex: 4, background: 'rgba(17,24,39,0.85)', padding: '0 10px' }}
+        >
+          ↑ Top
+        </button>
+      )}
+    </>
   );
 }

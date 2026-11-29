@@ -1,6 +1,6 @@
 # Class capacity (2,500 concurrent students)
 
-The web app does not cap how many students can be in a class, and it does not cap how many classes can run at once. A student sees "This class is full." only when an administrator has set a positive **Students per class** value under Settings → Class size and microphones. The default is empty (no limit). The same page can limit how many student microphones are open at once; `0` means no microphone cap.
+The web app does not cap how many students can be in a class, and it does not cap how many classes can run at once. There is no class-size setting: the optional "Students per class" limit was removed on 2026-11-26, and a value saved before then is ignored. The practical limits are the server's CPU, egress and UDP ports (below). Settings can still limit how many student microphones are open at once; `0` means no microphone cap.
 
 The rotating camera sample (at most six student cameras in the teacher's mosaic) is a bandwidth choice. It is not a class-size limit. Students who are not in the mosaic still attend, hear the class, and can be heard when the teacher unmutes them.
 
@@ -71,7 +71,7 @@ Reproduce with `scripts/loadtest/` (credentials from env only; see that README).
 - Students subscribe to **teacher tracks + classmate audio + the spotlight camera**. Never student-to-student video (`StudentMediaPrivacy`, `autoSubscribe: false`).
 - `adaptiveStream` + `dynacast` on.
 - Heartbeats every **≥30 s**, jittered.
-- High-frequency events (whiteboard ops, draw pts, chat, hand, draw-request) reach viewers over **LiveKit data channels**. Only the teacher publishes data directly; a student's strokes, ops, messages and hands go through the API, which checks the permission and relays them as server packets (students hold no data grant).
+- High-frequency events (whiteboard ops, draw pts, chat, hand) reach viewers over **LiveKit data channels**. Only the teacher publishes data directly; a student's strokes, ops, messages and hands go through the API, which checks the permission and relays them as server packets (students hold no data grant).
 - Permission pushes (mute all, teacher reconnect, sample rotation) are one batch per event with bounded concurrency (`PERMISSION_PUSH_CONCURRENCY`), and use the `updateParticipant` result instead of listing the room per student.
 - An empty `canPublishSources` means "everything" to LiveKit, so a student who may publish nothing gets `canPublish: false`.
 - Mute-all is still **server-side** (LiveKit `updateParticipant` / `mutePublishedTrack`). Clients only receive the signal.

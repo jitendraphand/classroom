@@ -1,14 +1,17 @@
 'use client';
 
 /**
- * Whiteboard meeting column, docked on the right. Same order as the Windows
- * MeetingBar: mic, camera, chat, people/hands, admit, student drawing,
- * mute all, student videos, Stop whiteboard, End.
+ * Whiteboard meeting column, docked on the right: mic, camera, chat, roster,
+ * student videos, class info, Stop whiteboard.
+ * Nov 29: no Leave/End here (Stop whiteboard returns to the class home, which
+ * has them), and no Mute all or annotate menu (both live in the roster: Mute
+ * all at its top, the pen button by each student's name).
  */
-import type { ReactNode } from 'react';
-import { IconCam, IconCamOff, IconChat, IconHand, IconMic, IconMicOff, IconPen, IconScreen, IconSpeaker, IconSpeakerOff, IconUserPlus, IconUsers, IconVideo } from '@/components/ui/Icons';
+import { useEffect, type ReactNode } from 'react';
+import { notifyFloatBounds } from './FloatingPanel';
+import { IconCam, IconCamOff, IconChat, IconMic, IconMicOff, IconScreen, IconUsers, IconVideo } from '@/components/ui/Icons';
 import { FlyoutBar, barBtn, type FlyoutGroup } from '@/lib/whiteboard/FlyoutBar';
-import { ALLOW_GREEN, MEETING_BAR_PX, admitLabel, focusAlertDanger, peopleBadgeCount } from '@/lib/shareChrome';
+import { MEETING_BAR_PX, focusAlertDanger, peopleBadgeCount } from '@/lib/shareChrome';
 
 export type MeetingPerson = { id: string; displayName: string };
 
@@ -24,19 +27,10 @@ export function WhiteboardMeetingBar({
   focusAlerts,
   rosterOpen,
   onToggleRoster,
-  waiting,
-  onAdmit,
-  onAdmitAll,
-  requests,
-  drawers,
-  onAllowDraw,
-  onRevokeDraw,
-  allMuted,
-  onToggleMuteAll,
+  info,
   videosOn,
   onToggleVideos,
   onStopWhiteboard,
-  onEndClass,
 }: {
   micOn: boolean;
   onToggleMic: () => void;
@@ -49,23 +43,21 @@ export function WhiteboardMeetingBar({
   focusAlerts: number;
   rosterOpen: boolean;
   onToggleRoster: () => void;
-  waiting: MeetingPerson[];
-  onAdmit: (id: string) => void;
-  onAdmitAll: () => void;
-  requests: MeetingPerson[];
-  drawers: MeetingPerson[];
-  onAllowDraw: (id: string) => void;
-  onRevokeDraw: (id?: string) => void;
-  allMuted: boolean;
-  onToggleMuteAll: () => void;
+  /** Class info (i) button, hover/tap (Nov 25: replaces the teacher header). */
+  info?: ReactNode;
   videosOn: boolean;
   onToggleVideos: () => void;
   onStopWhiteboard: () => void;
-  onEndClass: () => void;
 }) {
+  // Floats (roster, chat, videos, spotlight) re-clamp left of this bar when it
+  // appears and spread back when it goes (Nov 25).
+  useEffect(() => {
+    notifyFloatBounds();
+    return () => {
+      requestAnimationFrame(() => notifyFloatBounds());
+    };
+  }, []);
   const ic = (node: ReactNode) => node;
-  const waitingN = waiting.length;
-  const oldest = waiting[0];
   const groups: FlyoutGroup[] = [
     {
       id: 'mic',
@@ -94,64 +86,14 @@ export function WhiteboardMeetingBar({
     {
       id: 'people',
       label: rosterOpen ? 'Close roster' : 'Open roster',
-      icon: ic(hands > 0 ? <IconHand size={18} /> : <IconUsers size={18} />),
+      // Same icon and name as the class toolbar and share controls ("Roster");
+      // raised hands and fullscreen alerts are the badge.
+      icon: ic(<IconUsers size={18} />),
       badge: peopleBadgeCount(hands, focusAlerts),
       danger: focusAlertDanger(focusAlerts),
       active: rosterOpen,
       onClick: onToggleRoster,
       testId: 'wbm-people',
-    },
-    {
-      id: 'admit',
-      label: admitLabel(waitingN, oldest?.displayName),
-      icon: ic(<IconUserPlus size={18} />),
-      badge: waitingN,
-      warn: waitingN > 0,
-      disabled: waitingN === 0,
-      onClick: () => (waitingN > 1 ? onAdmitAll() : oldest && onAdmit(oldest.id)),
-      testId: 'wbm-admit',
-    },
-    {
-      id: 'perm',
-      label: requests.length ? `${requests.length} asking to draw` : 'Student drawing',
-      icon: ic(<IconPen size={18} />),
-      badge: requests.length,
-      active: drawers.length > 0,
-      testId: 'wbm-perm',
-      content: (
-        <>
-          {!requests.length && !drawers.length ? (
-            <span style={{ color: '#94a3b8', fontSize: 12, padding: 6, width: 160 }}>No requests. Students ask with their pen button.</span>
-          ) : null}
-          {requests.map((p) => (
-            <span key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#e2e8f0', fontSize: 12 }}>
-              <span style={{ flex: 1, minWidth: 80 }}>{p.displayName}</span>
-              <button type="button" style={barBtn(false, { background: ALLOW_GREEN })} data-testid="wbm-draw-allow" title={`Let ${p.displayName} draw on the board`} onClick={() => onAllowDraw(p.id)}>
-                Allow
-              </button>
-              <button type="button" style={barBtn()} data-testid="wbm-draw-deny" title={`Decline ${p.displayName}`} onClick={() => onRevokeDraw(p.id)}>
-                Deny
-              </button>
-            </span>
-          ))}
-          {drawers.map((p) => (
-            <span key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#e2e8f0', fontSize: 12 }}>
-              <span style={{ flex: 1, minWidth: 80 }}>✎ {p.displayName}</span>
-              <button type="button" style={barBtn(false, { background: '#b91c1c' })} onClick={() => onRevokeDraw(p.id)}>
-                Stop
-              </button>
-            </span>
-          ))}
-        </>
-      ),
-    },
-    {
-      id: 'muteall',
-      label: allMuted ? 'Unmute all' : 'Mute all',
-      icon: ic(allMuted ? <IconSpeakerOff size={18} /> : <IconSpeaker size={18} />),
-      active: allMuted,
-      onClick: onToggleMuteAll,
-      testId: 'wbm-mute-all',
     },
     {
       id: 'videos',
@@ -164,12 +106,14 @@ export function WhiteboardMeetingBar({
   ];
   const tail = (
     <>
+      {info ? (
+        <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0' }} data-testid="wbm-info">
+          {info}
+        </div>
+      ) : null}
       <span style={{ flex: 1 }} />
       <button type="button" style={barBtn(false, { background: '#b91c1c', width: 40 })} title="Stop whiteboard sharing" aria-label="Stop whiteboard sharing" data-testid="wbm-stop" onClick={onStopWhiteboard}>
         <IconScreen size={18} />
-      </button>
-      <button type="button" style={barBtn(false, { width: 40, fontSize: 11 })} title="End the class for everyone" aria-label="End class" data-testid="wbm-end" onClick={onEndClass}>
-        End
       </button>
     </>
   );

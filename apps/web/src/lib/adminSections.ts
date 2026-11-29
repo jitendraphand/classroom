@@ -11,13 +11,20 @@ export type AdminSectionId = 'today' | 'live' | 'timetable' | 'teachers' | 'stud
 /** Privileges any one of which grants access; 'SYSTEM' = system administrator only. */
 type Need = Privilege[] | 'SYSTEM';
 
+/** Who may see the full teacher list (emails, codes, assignments): the Teachers page and its read API. */
+export const TEACHER_LIST_VIEW: Privilege[] = ['manageTeachers', 'schedule'];
+/** Who may read teacher names only (filters on Attendance / Performance). */
+export const TEACHER_NAMES_VIEW: Privilege[] = [...TEACHER_LIST_VIEW, 'viewReports'];
+
 export type AdminSection = { id: AdminSectionId; href: string; label: string; prefixes: string[]; view: Need };
 
 export const ADMIN_SECTIONS: AdminSection[] = [
   { id: 'today', href: '/admin', label: 'Today', prefixes: [], view: ['viewReports', 'monitorLive', 'schedule'] },
   { id: 'live', href: '/admin/live', label: 'Live', prefixes: ['/admin/live'], view: ['monitorLive'] },
   { id: 'timetable', href: '/admin/timetable', label: 'Timetable', prefixes: ['/admin/timetable'], view: ['schedule'] },
-  { id: 'teachers', href: '/admin/teachers', label: 'Teachers', prefixes: ['/admin/teachers'], view: ['manageTeachers', 'schedule', 'viewReports'] },
+  // Not for report-only sub-admins: they get teacher names for report filters
+  // (GET /api/admin/teachers returns id + name only), never the Teachers page.
+  { id: 'teachers', href: '/admin/teachers', label: 'Teachers', prefixes: ['/admin/teachers'], view: TEACHER_LIST_VIEW },
   { id: 'students', href: '/admin/students', label: 'Students', prefixes: ['/admin/students'], view: ['manageSchool'] },
   { id: 'attendance', href: '/admin/reports', label: 'Attendance', prefixes: ['/admin/reports'], view: ['viewReports'] },
   { id: 'performance', href: '/admin/performance', label: 'Performance', prefixes: ['/admin/performance'], view: ['viewReports'] },
@@ -32,7 +39,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { href: '/admin/grades', title: 'Campuses, grades and divisions', body: 'The school structure that students, teachers and classes use.', view: ['manageSchool'] },
   { href: '/admin/system/years', title: 'Academic years', body: 'Year labels such as 2026-27, stored on every class.', view: ['manageSchool'] },
   { href: '/admin/system/settings', title: 'Class size and microphones', body: 'Optional limits. Leave them empty for no limit.', view: ['manageSchool'] },
-  { href: '/admin/system/admins', title: 'Sub-administrators', body: 'Give other staff some admin permissions.', view: 'SYSTEM' },
+  { href: '/admin/system/admins', title: 'Sub-administrators', body: 'Create another administrator with every privilege except managing admin accounts, or give staff a smaller set of permissions.', view: 'SYSTEM' },
 ];
 
 /** Per-page needs where a page is stricter than its section (Settings children). */

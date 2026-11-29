@@ -24,6 +24,18 @@ export function IconMicOff(p: P) {
   );
 }
 
+/** Mic off with a padlock: muted and not allowed to unmute (roster, Nov 25). */
+export function IconMicLock(p: P) {
+  return (
+    <svg {...base(p)}>
+      <path d="m3 3 13 13M9 9v3a3 3 0 0 0 4.2 2.7M15 9.3V6a3 3 0 0 0-5.7-1.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <path d="M5 11a7 7 0 0 0 7 7M12 18v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <rect x="15" y="15" width="7" height="6" rx="1.2" fill="currentColor" />
+      <path d="M16.6 15v-1.4a1.9 1.9 0 0 1 3.8 0V15" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
 export function IconCam(p: P) {
   return (
     <svg {...base(p)}>
@@ -56,6 +68,16 @@ export function IconUsers(p: P) {
       <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
       <circle cx="9" cy="7" r="3" stroke="currentColor" strokeWidth="1.8" />
       <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a3 3 0 0 1 0 5.74" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Remove from the class: a person with a minus. */
+export function IconUserMinus(p: P) {
+  return (
+    <svg {...base(p)}>
+      <circle cx="9" cy="8" r="3.5" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 11h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
     </svg>
   );
 }
@@ -182,26 +204,6 @@ export function IconHandDown(p: P) {
         strokeLinejoin="round"
       />
       <path d="M11 17v4M8.5 18.5 11 21l2.5-2.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** Admit: a person with a plus. */
-export function IconUserPlus(p: P) {
-  return (
-    <svg {...base(p)}>
-      <circle cx="9" cy="8" r="3.5" stroke="currentColor" strokeWidth="1.8" />
-      <path d="M2.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Waiting room: a door. */
-export function IconDoor(p: P) {
-  return (
-    <svg {...base(p)}>
-      <path d="M5 21V4.5A1.5 1.5 0 0 1 6.5 3h8A1.5 1.5 0 0 1 16 4.5V21M3 21h18M16 6h2.5A1.5 1.5 0 0 1 20 7.5V21" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="12.5" cy="12.5" r="1" fill="currentColor" />
     </svg>
   );
 }

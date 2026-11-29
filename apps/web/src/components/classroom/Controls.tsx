@@ -10,15 +10,14 @@ import {
   IconCamOff,
   IconScreen,
   IconLeave,
-  IconRotate,
   IconChat,
   IconHand,
   IconUsers,
-  IconPen,
   IconBoard,
   IconVideo,
 } from '@/components/ui/Icons';
 import { cn } from '@/lib/cn';
+import { LeaveEndMenu } from './LeaveEndMenu';
 import { MicOptions } from './MicOptions';
 import type { ReactNode } from 'react';
 
@@ -48,9 +47,8 @@ type Props = {
   onLeave: () => void;
   isTeacher?: boolean;
   onEnd?: () => void;
-  onRotateSample?: () => void;
+  /** Teacher: mute every student (no "allow all to unmute": unmute is per student, Nov 25). */
   onMuteAll?: () => void;
-  onUnmuteAll?: () => void;
   canPublishVideo: boolean;
   mutedByTeacher?: boolean;
   /**
@@ -75,19 +73,11 @@ type Props = {
   /** Teacher: toggle roster floating panel (open ↔ close) */
   onToggleRoster?: () => void;
   rosterOpen?: boolean;
-  rosterBadge?: number;
   /** Teacher: raised hands, badged on the roster button while it is closed. */
   handsCount?: number;
   /** Student raise-hand */
   handRaised?: boolean;
   onToggleHand?: () => void;
-  /**
-   * Student: drawing on the teacher's share. 'off' → "Request to draw",
-   * 'requested' → cancel the request, 'drawing' → stop drawing. Hidden when
-   * undefined (no share).
-   */
-  drawState?: 'off' | 'requested' | 'drawing';
-  onToggleDraw?: () => void;
   /**
    * Fired on pointer-down / Enter / Space before the share click, so Firefox
    * and Safari can open the controls popup without consuming the gesture that
@@ -102,9 +92,6 @@ type Props = {
   /** Rail: short word (Both / Teacher / Hidden). Full sentence stays in title. */
   videoPanelShortLabel?: string;
   onCycleVideoPanel?: () => void;
-  /** Student mic queue. Label is "Ask to speak" or "Waiting (#n)". */
-  askToSpeakLabel?: string;
-  onAskToSpeak?: () => void;
   /** Shown near the buttons while this student is in the speaking queue. */
   micWaitNote?: string | null;
 };
@@ -121,9 +108,7 @@ export function Controls({
   onLeave,
   isTeacher,
   onEnd,
-  onRotateSample,
   onMuteAll,
-  onUnmuteAll,
   canPublishVideo: _canPublishVideo,
   mutedByTeacher,
   micLockReason,
@@ -135,20 +120,15 @@ export function Controls({
   chatUnread = 0,
   onToggleRoster,
   rosterOpen = false,
-  rosterBadge = 0,
   handsCount = 0,
   handRaised,
   onToggleHand,
-  drawState,
-  onToggleDraw,
   onPrepareScreenShare,
   dataSaver,
   onCycleDataSaver,
   videoPanelLabel,
   videoPanelShortLabel,
   onCycleVideoPanel,
-  askToSpeakLabel,
-  onAskToSpeak,
   micWaitNote,
 }: Props) {
   void _canPublishVideo;
@@ -180,10 +160,11 @@ export function Controls({
           !rail && (isFloat ? 'gap-1' : 'gap-2')
         )}
       >
-        <Tool caption={micLocked ? 'Muted' : 'Mic'} show={captions} wide={wide}>
-        <span className="relative inline-flex">
+        <Tool caption={micLocked ? 'Muted' : 'Mic'} show={captions} wide={wide || !micLocked}>
+        <span className="relative inline-flex items-center gap-1">
         <IconButton
           size={btn}
+          data-no-auto-fullscreen
           label={
             teacherMuted
               ? 'Muted by teacher'
@@ -210,6 +191,7 @@ export function Controls({
         <Tool caption="Camera" show={captions} wide={wide}>
         <IconButton
           size={btn}
+          data-no-auto-fullscreen
           label={camOn ? 'Turn camera off' : 'Turn camera on'}
           active={camOn}
           danger={!camOn}
@@ -244,23 +226,10 @@ export function Controls({
           </Tool>
         )}
 
-        {onAskToSpeak && (
-          <button
-            type="button"
-            data-testid="ask-to-speak"
-            onClick={onAskToSpeak}
-            className={cn(
-              'inline-flex items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/20 font-semibold leading-tight text-amber-100 hover:bg-amber-500/30',
-              rail ? 'w-full px-1 py-1 text-[9px]' : 'h-9 px-2.5 text-[11px]'
-            )}
-          >
-            {askToSpeakLabel || 'Ask to speak'}
-          </button>
-        )}
-
         {showScreenShare && (
           <Tool caption={screenOn ? 'Stop share' : 'Share'} show={captions} wide={wide}>
           <IconButton
+            data-no-auto-fullscreen
             label={screenOn ? 'Stop sharing screen' : 'Share screen'}
             active={screenOn}
             onPointerDown={() => {
@@ -289,35 +258,12 @@ export function Controls({
           <Tool caption={handRaised ? 'Lower' : 'Hand'} show={captions} wide={wide}>
           <IconButton
             size={btn}
+            data-no-auto-fullscreen
             label={handRaised ? 'Lower hand' : 'Raise hand'}
             active={!!handRaised}
             onClick={onToggleHand}
           >
             <IconHand />
-          </IconButton>
-          </Tool>
-        )}
-
-        {!isTeacher && drawState && onToggleDraw && (
-          <Tool caption="Draw" show={captions} wide={wide}>
-          <IconButton
-            size={btn}
-            label={
-              drawState === 'drawing'
-                ? 'Stop drawing'
-                : drawState === 'requested'
-                  ? 'Cancel request to draw'
-                  : 'Request to draw on the screen'
-            }
-            active={drawState !== 'off'}
-            onClick={onToggleDraw}
-          >
-            <span className="relative inline-flex">
-              <IconPen />
-              {drawState === 'requested' && (
-                <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 animate-pulse rounded-full bg-amber-400" aria-hidden />
-              )}
-            </span>
           </IconButton>
           </Tool>
         )}
@@ -358,7 +304,7 @@ export function Controls({
         )}
 
         {isTeacher && onToggleRoster && (
-          <Tool caption="People" show={captions} wide={wide}>
+          <Tool caption="Roster" show={captions} wide={wide}>
           <IconButton
             label={
               rosterOpen
@@ -381,20 +327,7 @@ export function Controls({
                   {handsCount > 9 ? '9+' : handsCount}
                 </span>
               )}
-              {!rosterOpen && rosterBadge > 0 && (
-                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-0.5 text-[9px] font-bold text-white">
-                  {rosterBadge > 9 ? '9+' : rosterBadge}
-                </span>
-              )}
             </span>
-          </IconButton>
-          </Tool>
-        )}
-
-        {isTeacher && onRotateSample && !isFloat && (
-          <Tool caption="Next videos" show={captions} wide={wide}>
-          <IconButton label="Rotate video sample" onClick={onRotateSample}>
-            <IconRotate />
           </IconButton>
           </Tool>
         )}
@@ -408,28 +341,24 @@ export function Controls({
             Mute all
           </Button>
         )}
-        {isTeacher && onUnmuteAll && !isFloat && (
-          <Button variant="secondary" size="sm" onClick={onUnmuteAll}>
-            Unmute all
-          </Button>
-        )}
 
-        {/* Teacher: Leave (just me) is neutral and set apart from End class (everyone),
-            so the two are not one mis-click apart. Students only have Leave. */}
+        {/* Teacher: one button, both choices (Leave: just me; End class: everyone).
+            Students only have Leave. */}
         <Tool caption="Leave" show={captions} wide={wide}>
-          <IconButton size={btn} label="Leave class" danger={!isTeacher} onClick={onLeave}>
-            <IconLeave />
-          </IconButton>
+          {isTeacher && onEnd ? (
+            <LeaveEndMenu
+              onLeave={onLeave}
+              onEnd={onEnd}
+              triggerClassName="inline-flex h-11 w-11 items-center justify-center rounded-full border border-red-400/40 bg-red-500/80 text-white hover:bg-red-500"
+            >
+              <IconLeave />
+            </LeaveEndMenu>
+          ) : (
+            <IconButton size={btn} data-no-auto-fullscreen label="Leave class" danger onClick={onLeave}>
+              <IconLeave />
+            </IconButton>
+          )}
         </Tool>
-
-        {isTeacher && onEnd && !isFloat && (
-          <>
-            <div className="mx-2 hidden h-8 w-px bg-white/10 sm:block" aria-hidden />
-            <Button variant="danger" size="sm" onClick={onEnd}>
-              End class
-            </Button>
-          </>
-        )}
       </div>
 
       {micLocked && !rail && (
