@@ -1,6 +1,6 @@
 # Android teacher app: supported versions and OS limits
 
-Version 1.2.0 (release notes and download: `RELEASE-1.2.0.md`; all releases:
+Version 1.3.0 (release notes: `RELEASE-1.3.0.md`; all releases:
 [Google Drive](https://drive.google.com/drive/folders/1ZdOjIaa3R44BRH-GjokVSoDL1cvygfgX)). Supported: Android 8.0 (API 26, minSdk) to Android 15 (API 35, targetSdk). Phones from 360dp wide,
 large phones, tablets and foldables, portrait and landscape (window size classes: compact < 600dp,
 medium < 840dp, expanded ≥ 840dp). Display cutouts are handled by insets; text uses sp, so system
@@ -12,14 +12,19 @@ font scaling applies.
 | Screen share (MediaProjection) | yes | yes | yes | yes, one consent per share session |
 | Pause / resume share without a new prompt | yes | yes | yes | yes (projection + foreground service kept) |
 | Floating bubble (overlay permission) | yes | yes | yes | yes |
-| Student ink over the shared screen | yes | yes | yes, overlay at 80 % opacity* | same* |
+| Teacher annotation over the shared screen | yes | yes | yes; click-through mode at 80 % opacity* | same* |
+| Share one app only (system picker) | no (whole screen) | no | no | yes (14+) |
+| Phone sound with the share | no | yes (AudioPlaybackCapture) | yes | yes |
+| Do Not Disturb while sharing (one-time grant) | yes | yes | yes | yes |
+| Picture-in-picture class videos | yes | yes | yes | yes |
+| Class reminders (alarms) | yes | yes | yes | yes, needs notifications allowed (13+) |
 | Cutout-aware ink overlay | no cutout API (API 26–27) | yes | yes | yes |
 | Notification permission prompt | not needed | not needed | not needed | asked (API 33+) |
 | Whiteboard host (local + server copy) | yes | yes | yes | yes |
 
-\* Android 12+ blocks touches passing through non-trusted overlays with opacity above 0.8; the ink
-overlay is touch-through, so it is drawn at 0.8 opacity. Students see the ink at full strength
-because their copy fades only after it appears in the capture.
+\* Android 12+ blocks touches passing through non-trusted overlays with opacity above 0.8: while the
+annotation layer is in click-through mode (marks kept, the app underneath usable) it is drawn at 0.8
+opacity; while drawing it takes the touches and is fully opaque.
 
 OS limits
 - Android 14+: a MediaProjection token is single-use. Stopping the share (Stop, system "Stop sharing"

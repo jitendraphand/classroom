@@ -38,6 +38,8 @@ class WhiteboardScreen(context: Context, private val listener: Listener) : Frame
         fun onBoardText(x: Int, y: Int)
         fun onBoardChanged()
         fun onBoardInsertImage()
+        /** Take a photo with the camera and put it on the board (Android only). */
+        fun onBoardTakePhoto()
         fun onBoardExport(pdf: Boolean)
     }
 
@@ -110,11 +112,13 @@ class WhiteboardScreen(context: Context, private val listener: Listener) : Frame
             setPadding(dp(4), dp(8), dp(4), dp(8))
             setBackgroundColor(Palette.BG)
         }
-        micButton.apply { setIcon(R.drawable.ic_mic_off); label = "Turn your mic on"; setOnClickListener { listener.onBoardMic() } }
-        chatButton.apply { setIcon(R.drawable.ic_chat); label = "Chat"; setOnClickListener { listener.onBoardChat() } }
-        rosterButton.apply { setIcon(R.drawable.ic_group); label = "Students"; setOnClickListener { listener.onBoardRoster() } }
+        // Web whiteboard meeting bar (Nov 29): mic, chat, roster, then Stop. No
+        // Leave / End, Mute all or annotate menu here (roster and class screen).
+        micButton.apply { setIcon(R.drawable.ui_mic_off); label = "Turn your mic on"; setOnClickListener { listener.onBoardMic() } }
+        chatButton.apply { setIcon(R.drawable.ui_chat); label = "Open chat"; setOnClickListener { listener.onBoardChat() } }
+        rosterButton.apply { setIcon(R.drawable.ui_users); label = "Open roster"; setOnClickListener { listener.onBoardRoster() } }
         val close = RailButton(context).apply {
-            setIcon(R.drawable.ic_close); label = "Close the whiteboard"; setStyle(RailButton.Style.DANGER)
+            setIcon(R.drawable.ui_screen); label = "Stop whiteboard sharing"; setStyle(RailButton.Style.DANGER)
             setOnClickListener { listener.onCloseBoard() }
         }
         for (b in listOf(micButton, chatButton, rosterButton)) meeting.addView(b, LinearLayout.LayoutParams(dp(48), dp(48)).apply { bottomMargin = dp(6) })
@@ -264,19 +268,15 @@ class WhiteboardScreen(context: Context, private val listener: Listener) : Frame
                 flyout.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
             }
             "view" -> {
-                val pct = TextView(context).apply {
-                    text = "${Math.round(board.zoom * 100)}%"
-                    setTextColor(Palette.TEXT)
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    background = btnBg(false)
-                    contentDescription = "Fit page"
-                    setOnClickListener { board.resetZoom() }
-                }
-                flyRow(tool(WhiteboardView.Tool.HAND), iconButton("zoom_out", "Zoom out") { board.zoomBy(1 / 1.25f) }, pct, iconButton("zoom_in", "Zoom in") { board.zoomBy(1.25f) })
+                // Long page, no zoom (web, Nov 26–27): the hand scrolls; "Top" goes back up.
                 flyRow(
-                    iconButton("image", "Insert image") { closeFlyout(); listener.onBoardInsertImage() },
-                    textButton("PNG", "Export this page as PNG") { closeFlyout(); listener.onBoardExport(pdf = false) },
+                    tool(WhiteboardView.Tool.HAND),
+                    textButton("Top", "Back to the top of the board") { board.scrollToTop() },
+                )
+                flyRow(
+                    iconButton("image", "Insert a picture or PDF (PDF pages stack down the board)") { closeFlyout(); listener.onBoardInsertImage() },
+                    textButton("Photo", "Take a photo for the board") { closeFlyout(); listener.onBoardTakePhoto() },
+                    textButton("PNG", "Export what is on screen as PNG") { closeFlyout(); listener.onBoardExport(pdf = false) },
                     textButton("PDF", "Export all pages as PDF") { closeFlyout(); listener.onBoardExport(pdf = true) },
                 )
             }

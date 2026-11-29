@@ -34,18 +34,16 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
         fun onClosePanel()
         /** [to] = a student's participant id for a private message, null = everyone. */
         fun onSendChat(text: String, to: String?)
-        fun onAdmit(participantId: String)
-        fun onAdmitAll()
+        fun onMuteAll()
         fun onMuteStudent(participantId: String, muted: Boolean)
         fun onPinStudent(participantId: String, pinned: Boolean)
         fun onLowerHand(participantId: String)
-        fun onWaitingRoom(on: Boolean)
         fun onSpotlight(participantId: String?)
+        /** Let a student annotate the whiteboard (the teacher's choice; students cannot ask). */
         fun onDrawAllow(participantId: String)
-        fun onDrawDeny(participantId: String)
-        /** null = everyone drawing. */
+        /** null = everyone annotating. */
         fun onDrawRevoke(participantId: String?)
-        fun onDrawClear()
+        fun onRemove(participantId: String)
     }
 
     var kind: Kind = Kind.ROSTER
@@ -72,7 +70,8 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
     private var roster = Roster()
     // Large classes: a page of rows at a time (search finds anyone).
     private var rosterLimit = ClassLogic.ROSTER_PAGE
-    private var waitLimit = ClassLogic.ROSTER_PAGE
+    /** Remove button armed (first tap): participant id → disarm time. */
+    private val removeArmed = HashMap<String, Long>()
     init {
         orientation = VERTICAL
         background = GradientDrawable().apply {
@@ -93,7 +92,7 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
         header.addView(title, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(iconButton(R.drawable.ic_close, "Close panel") { listener.onClosePanel() })
+        header.addView(iconButton(R.drawable.ui_close, "Close panel") { listener.onClosePanel() })
         addView(header)
 
         // Chat
@@ -144,7 +143,7 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
             }
         }
         inputRow.addView(chatInput, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        inputRow.addView(iconButton(R.drawable.ic_send, "Send", tint = 0xFF60A5FA.toInt()) { send() })
+        inputRow.addView(iconButton(R.drawable.ui_send, "Send", tint = 0xFF60A5FA.toInt()) { send() })
         chatBox.addView(inputRow)
         addView(chatBox, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -163,7 +162,6 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
                 override fun afterTextChanged(e: android.text.Editable?) {
                     rosterLimit = ClassLogic.ROSTER_PAGE
-                    waitLimit = ClassLogic.ROSTER_PAGE
                     if (kind == Kind.ROSTER) drawRoster()
                 }
             })
@@ -180,7 +178,7 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
 
     fun show(k: Kind) {
         kind = k
-        title.text = if (k == Kind.CHAT) "Chat" else "Students"
+        title.text = if (k == Kind.CHAT) "Chat" else "Roster"
         chatBox.visibility = if (k == Kind.CHAT) View.VISIBLE else View.GONE
         rosterScroll.visibility = if (k == Kind.ROSTER) View.VISIBLE else View.GONE
         if (k == Kind.CHAT) search.visibility = View.GONE else drawRoster()
@@ -244,15 +242,15 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
 
     /** Everything the roster shows (one state poll). */
     data class Roster(
-        val waiting: List<Pair<String, String>> = emptyList(),
         val students: List<StudentInfo> = emptyList(),
         val pinsFull: Boolean = false,
-        val waitingRoomOn: Boolean = true,
         val spotlightId: String? = null,
         val spotlightName: String? = null,
         val micQueue: List<ClassLogic.MicWaiter> = emptyList(),
-        /** Sharing the screen or the whiteboard is open: "Allow" to draw works. */
-        val canAllowDraw: Boolean = false,
+        /** LiveKit identities with their microphone on (mic button: allowed vs live). */
+        val micLive: Set<String> = emptySet(),
+        /** The whiteboard is open: the annotate pen works. */
+        val whiteboardOpen: Boolean = false,
     )
 
     fun renderRoster(r: Roster) {
@@ -261,41 +259,23 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
         drawRoster()
     }
 
+    /**
+     * Same order and controls as the website's roster (Nov 29): Mute all, the
+     * search box, then one row per student, raised hands first: numbered hand
+     * badge, name with its status chips underneath, then mic (locked /
+     * allowed / live), pin, lower hand, annotate pen, spotlight star, and
+     * Remove last (two taps). No waiting room (Nov 28).
+     */
     private fun drawRoster() {
         val r = roster
         rosterList.removeAllViews()
-        // Waiting room switch (Windows: "Waiting room" / "Direct entry").
-        val lobby = LinearLayout(context).apply {
+        val tools = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, context.dpx(6), 0, context.dpx(2))
         }
-        lobby.addView(
-            nameBlock(
-                if (r.waitingRoomOn) "Waiting room" else "Direct entry",
-                if (r.waitingRoomOn) "You admit each student" else "Students enter directly (muted)",
-                null,
-            ),
-            LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        lobby.addView(android.widget.Switch(context).apply {
-            isChecked = r.waitingRoomOn
-            contentDescription = "Waiting room"
-            setOnCheckedChangeListener { _, on -> listener.onWaitingRoom(on) }
-        })
-        rosterList.addView(lobby)
-
-        // Who is drawing now.
-        val drawers = r.students.filter { it.drawing }
-        if (drawers.isNotEmpty()) {
-            val strip = row().apply { setBackgroundColor(0x1FA78BFA) }
-            strip.addView(nameBlock(Realtime.drawersLabel(drawers.map { it.name }), "Drawing on your share", null), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            strip.addView(textButton("Clear drawing", Palette.SURFACE_2, Palette.TEXT) { listener.onDrawClear() })
-            strip.addView(textButton("Revoke", Palette.DANGER, Color.WHITE) { listener.onDrawRevoke(null) }.apply {
-                (layoutParams as? MarginLayoutParams)?.marginStart = context.dpx(6)
-            })
-            rosterList.addView(strip)
-        }
+        tools.addView(textButton("Mute all", Palette.AMBER, Color.BLACK) { listener.onMuteAll() })
+        rosterList.addView(tools)
 
         // Speaking queue (mic limit reached).
         if (r.micQueue.isNotEmpty()) {
@@ -308,57 +288,42 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
                 rosterList.addView(row)
             }
         }
-
         if (r.spotlightName != null) {
-            val row = row()
-            row.addView(nameBlock("Spotlight: ${r.spotlightName}", "Everyone sees this student's video", null), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(textButton("Stop spotlight", Palette.SURFACE_2, Palette.TEXT) { listener.onSpotlight(null) })
-            rosterList.addView(row)
-        }
-
-        if (r.waiting.isNotEmpty()) {
-            val head = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, context.dpx(8), 0, context.dpx(4))
-            }
-            head.addView(sectionLabel("Waiting (${r.waiting.size})", Palette.AMBER), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (r.waiting.size > 1) head.addView(textButton("Admit all", Palette.AMBER, Color.BLACK) { listener.onAdmitAll() })
-            rosterList.addView(head)
-            val (waitShown, waitHidden, waitNext) = ClassLogic.rosterWindow(r.waiting, waitLimit)
-            for ((id, name) in waitShown) {
-                val row = row()
-                row.addView(nameBlock(name, "Waiting to join", null), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(textButton("Admit", Palette.AMBER, Color.BLACK) { listener.onAdmit(id) })
-                rosterList.addView(row)
-            }
-            if (waitHidden > 0) {
-                rosterList.addView(textButton("Show $waitNext more ($waitHidden not shown)", Palette.SURFACE_2, Palette.TEXT) {
-                    waitLimit += ClassLogic.ROSTER_PAGE
-                    drawRoster()
-                })
-            }
+            rosterList.addView(TextView(context).apply {
+                text = "Spotlight: ${r.spotlightName}"
+                setTextColor(0xFFFDE68A.toInt())
+                textSize = 12f
+                setPadding(context.dpx(4), context.dpx(6), 0, context.dpx(2))
+            })
         }
 
         val q = search.text.toString()
-        val shown = ClassLogic.sortRoster(r.students).filter { ClassLogic.matches(it, q) }
-        search.visibility = if (r.students.size > 6 || q.isNotBlank()) View.VISIBLE else View.GONE
-        val label = when {
-            r.students.isEmpty() -> "No students in class yet"
-            q.isNotBlank() -> "In class (${shown.size}/${r.students.size})"
-            else -> "In class (${r.students.size})"
-        }
-        rosterList.addView(sectionLabel(label, Palette.MUTED).apply { setPadding(0, context.dpx(12), 0, context.dpx(4)) })
-        if (q.isNotBlank() && shown.isEmpty()) {
+        val sorted = ClassLogic.sortRoster(r.students)
+        val shown = sorted.filter { ClassLogic.matches(it, q) }
+        search.visibility = View.VISIBLE
+        if (r.students.isEmpty()) {
             rosterList.addView(TextView(context).apply {
-                text = "No student matches \u201C${q.trim()}\u201D."
+                text = "No students yet. Students show up here as they join."
                 setTextColor(Palette.MUTED)
                 textSize = 14f
-                setPadding(0, context.dpx(8), 0, context.dpx(8))
+                setPadding(0, context.dpx(12), 0, context.dpx(8))
             })
         }
+        if (q.isNotBlank()) {
+            rosterList.addView(sectionLabel("${shown.size}/${r.students.size}", Palette.MUTED).apply { setPadding(0, context.dpx(8), 0, context.dpx(4)) })
+            if (shown.isEmpty()) {
+                rosterList.addView(TextView(context).apply {
+                    text = "No student matches \u201C${q.trim()}\u201D."
+                    setTextColor(Palette.MUTED)
+                    textSize = 14f
+                    setPadding(0, context.dpx(8), 0, context.dpx(8))
+                })
+            }
+        }
+        val handRank = HashMap<String, Int>()
+        sorted.filter { it.handRaised }.forEachIndexed { i, s -> handRank[s.id] = i + 1 }
         val (page, hidden, next) = ClassLogic.rosterWindow(shown, rosterLimit)
-        for (s in page) rosterList.addView(studentRow(s, r))
+        for (s in page) rosterList.addView(studentRow(s, r, handRank[s.id] ?: 0))
         if (hidden > 0) {
             rosterList.addView(textButton("Show $next more ($hidden not shown; search finds anyone)", Palette.SURFACE_2, Palette.TEXT) {
                 rosterLimit += ClassLogic.ROSTER_PAGE
@@ -367,75 +332,137 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
         }
     }
 
-    private fun studentRow(s: StudentInfo, r: Roster): View {
-        val box = LinearLayout(context).apply { orientation = VERTICAL }
-        if (s.handRaised) box.setBackgroundColor(0x1FF59E0B)
+    private fun studentRow(s: StudentInfo, r: Roster, rank: Int): View {
         val row = row()
-        val spot = r.spotlightId == s.id
-        val sub = buildList {
-            if (s.reconnecting) add("Reconnecting")
-            if (s.muted) add("Muted")
-            if (s.micWaiting) add("waiting to speak")
-            if (s.pinned) add("Pinned")
-            if (spot) add("Spotlight")
-            if (s.drawing) add("Drawing")
-            else if (s.drawRequested) add("Asks to draw")
-            if (s.focusAlert) add(if (s.focus == "away") "Switched away" else "Not fullscreen")
-        }.joinToString(" · ")
-        row.addView(nameBlock(s.name, sub.ifBlank { "Can speak" }, if (s.handRaised) R.drawable.ic_hand else null, s.reconnecting), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (s.handRaised) {
-            row.addView(iconButton(R.drawable.ic_hand, "Lower ${s.name}'s hand", tint = Palette.AMBER) { listener.onLowerHand(s.id) })
+        if (s.handRaised || s.drawing) {
+            row.background = GradientDrawable().apply {
+                cornerRadius = context.dpx(8).toFloat()
+                setColor(0x1AF59E0B)
+                setStroke(context.dpx(1), 0x4DFBBF24)
+            }
         }
-        row.addView(
-            iconButton(
-                if (s.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
-                if (s.muted) "Unmute ${s.name}" else "Mute ${s.name}",
-                tint = if (s.muted) 0xFFFCA5A5.toInt() else 0xFF86EFAC.toInt(),
-            ) { listener.onMuteStudent(s.id, !s.muted) },
-        )
+        if (s.drawing) {
+            row.addView(ImageView(context).apply {
+                setImageResource(R.drawable.ui_pen)
+                imageTintList = ColorStateList.valueOf(0xFF7DD3FC.toInt())
+                contentDescription = "Annotating the whiteboard"
+            }, LayoutParams(context.dpx(16), context.dpx(16)).apply { marginEnd = context.dpx(4) })
+        }
+        if (s.handRaised) {
+            row.addView(TextView(context).apply {
+                text = "\u270B$rank"
+                setTextColor(0xFF0B0F16.toInt())
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                setPadding(context.dpx(6), context.dpx(1), context.dpx(6), context.dpx(1))
+                background = GradientDrawable().apply {
+                    cornerRadius = context.dpx(10).toFloat()
+                    setColor(0xFFFBBF24.toInt())
+                }
+                contentDescription = "Hand raised, ${ClassLogic.ordinal(rank)}"
+            }, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = context.dpx(6) })
+        }
+        // Name with its status chips underneath, so the icons always fit.
+        val chips = buildList {
+            if (s.focusAlert || s.focus == "unsupported") {
+                add(
+                    when (s.focus) {
+                        "left" -> "Left fullscreen"
+                        "away" -> "Switched away"
+                        else -> if (s.focusIphone) "iPhone \u2014 fullscreen not supported" else "Fullscreen not supported"
+                    },
+                )
+            }
+            if (s.reconnecting) add("Reconnecting")
+            if (s.micWaiting) add("waiting to speak")
+        }.joinToString(" \u00B7 ")
+        row.addView(nameBlock(s.name, chips, null, warn = s.focusAlert || s.reconnecting), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val mic = ClassLogic.micView(s.name, s.muted, s.identity in r.micLive, s.camOn)
+        val micBtn = iconButton(
+            when (mic.state) {
+                ClassLogic.MicState.LOCKED -> R.drawable.ui_mic_lock
+                ClassLogic.MicState.ALLOWED -> R.drawable.ui_mic_off
+                ClassLogic.MicState.LIVE -> R.drawable.ui_mic
+            },
+            mic.label,
+            tint = when (mic.state) {
+                ClassLogic.MicState.LOCKED -> Palette.MUTED
+                ClassLogic.MicState.ALLOWED -> 0xFFFCD34D.toInt()
+                ClassLogic.MicState.LIVE -> 0xFF6EE7B7.toInt()
+            },
+            small = true,
+        ) { listener.onMuteStudent(s.id, !mic.allow) }
+        if (mic.disabled) {
+            micBtn.isEnabled = false
+            micBtn.alpha = 0.4f
+        }
+        row.addView(micBtn)
         val pinBtn = iconButton(
-            R.drawable.ic_push_pin,
+            R.drawable.ui_pin,
             if (s.pinned) "Unpin ${s.name}'s video" else "Pin ${s.name}'s video",
             tint = if (s.pinned) Palette.AMBER else Palette.MUTED,
+            small = true,
         ) { listener.onPinStudent(s.id, !s.pinned) }
         if (!s.pinned && r.pinsFull) pinBtn.alpha = 0.5f
         row.addView(pinBtn)
-        box.addView(row)
-        // Second line of actions (wraps on narrow phones).
-        val actions = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, 0, context.dpx(4), context.dpx(6))
+        if (s.handRaised) {
+            row.addView(iconButton(R.drawable.ui_hand_down, "Lower ${s.name}'s hand", tint = Palette.AMBER, small = true) { listener.onLowerHand(s.id) })
         }
-        actions.addView(smallButton(if (spot) "Stop spotlight" else "Spotlight") { listener.onSpotlight(if (spot) null else s.id) })
-        if (s.drawing) {
-            actions.addView(smallButton("Revoke") { listener.onDrawRevoke(s.id) })
-        } else if (s.drawRequested) {
-            val allow = smallButton("Allow") { listener.onDrawAllow(s.id) }
-            if (!r.canAllowDraw) {
-                allow.isEnabled = false
-                allow.alpha = 0.5f
-                TooltipCompat.setTooltipText(allow, "Share your screen or the whiteboard first")
-                allow.contentDescription = "Allow ${s.name} to draw. Share your screen or the whiteboard first"
+        val pen = iconButton(
+            R.drawable.ui_pen,
+            when {
+                s.drawing -> "Stop ${s.name} annotating"
+                r.whiteboardOpen -> "Let ${s.name} annotate the whiteboard"
+                else -> "Open the whiteboard to let students annotate"
+            },
+            tint = if (s.drawing) Palette.AMBER else Palette.MUTED,
+            small = true,
+        ) { if (s.drawing) listener.onDrawRevoke(s.id) else listener.onDrawAllow(s.id) }
+        if (!s.drawing && !r.whiteboardOpen) {
+            pen.isEnabled = false
+            pen.alpha = 0.4f
+        }
+        row.addView(pen)
+        val spot = r.spotlightId == s.id
+        row.addView(
+            iconButton(
+                R.drawable.ui_star,
+                if (spot) "Stop spotlight on ${s.name}" else "Spotlight ${s.name} (shown large to the class)",
+                tint = if (spot) Palette.AMBER else Palette.MUTED,
+                small = true,
+            ) { listener.onSpotlight(if (spot) null else s.id) },
+        )
+        // Remove: last, as a symbol, two taps (the first arms it for 4 s).
+        val armed = (removeArmed[s.id] ?: 0L) > System.currentTimeMillis()
+        val remove = iconButton(
+            R.drawable.ui_user_minus,
+            if (armed) "Tap again to remove ${s.name} from the class" else "Remove ${s.name} from the class",
+            tint = if (armed) Color.WHITE else 0xFFFCA5A5.toInt(),
+            small = true,
+        ) {
+            if ((removeArmed[s.id] ?: 0L) > System.currentTimeMillis()) {
+                removeArmed.remove(s.id)
+                listener.onRemove(s.id)
+            } else {
+                removeArmed[s.id] = System.currentTimeMillis() + ClassLogic.REMOVE_ARM_MS
+                drawRoster()
+                postDelayed({ if (removeArmed.remove(s.id) != null) drawRoster() }, ClassLogic.REMOVE_ARM_MS)
             }
-            actions.addView(allow)
-            actions.addView(smallButton("Deny") { listener.onDrawDeny(s.id) })
         }
-        box.addView(actions)
-        return box
-    }
-
-    private fun smallButton(text: String, onClick: () -> Unit) = textButton(text, Palette.SURFACE_2, Palette.TEXT, onClick).apply {
-        textSize = 12f
-        minHeight = context.dpx(36)
-        minimumHeight = context.dpx(36)
-        layoutParams = LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dpx(6) }
+        if (armed) {
+            remove.background = GradientDrawable().apply {
+                cornerRadius = context.dpx(6).toFloat()
+                setColor(Palette.DANGER)
+            }
+        }
+        row.addView(remove)
+        return row
     }
 
     private fun row() = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = context.dpx(56)
+        minimumHeight = context.dpx(52)
         setPadding(context.dpx(4), context.dpx(2), 0, context.dpx(2))
     }
 
@@ -454,7 +481,6 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
             addView(ImageView(context).apply {
                 setImageResource(iconRes)
                 imageTintList = ColorStateList.valueOf(Palette.AMBER)
-                contentDescription = "Hand raised"
             }, LayoutParams(context.dpx(18), context.dpx(18)).apply { marginEnd = context.dpx(8) })
         }
         val texts = LinearLayout(context).apply { orientation = VERTICAL }
@@ -462,19 +488,21 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
             text = name
             setTextColor(Palette.TEXT)
             textSize = 15f
-            maxLines = 1
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         })
-        texts.addView(TextView(context).apply {
-            text = sub
-            setTextColor(if (warn) Palette.AMBER else Palette.MUTED)
-            textSize = 12f
-            maxLines = 1
-        })
+        if (sub.isNotBlank()) {
+            texts.addView(TextView(context).apply {
+                text = sub
+                setTextColor(if (warn) Palette.AMBER else Palette.MUTED)
+                textSize = 11f
+                maxLines = 2
+            })
+        }
         addView(texts)
     }
 
-    private fun iconButton(res: Int, label: String, tint: Int = Palette.TEXT, onClick: () -> Unit) = ImageButton(context).apply {
+    private fun iconButton(res: Int, label: String, tint: Int = Palette.TEXT, small: Boolean = false, onClick: () -> Unit) = ImageButton(context).apply {
         setImageResource(res)
         imageTintList = ColorStateList.valueOf(tint)
         contentDescription = label
@@ -483,7 +511,10 @@ class ClassPanel(context: Context, private val listener: Listener) : LinearLayou
             shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
         })
-        layoutParams = LayoutParams(context.dpx(48), context.dpx(48))
+        val size = context.dpx(if (small) 36 else 48)
+        layoutParams = LayoutParams(size, size)
+        setPadding(context.dpx(6), context.dpx(6), context.dpx(6), context.dpx(6))
+        scaleType = ImageView.ScaleType.FIT_CENTER
         setOnClickListener { onClick() }
     }
 

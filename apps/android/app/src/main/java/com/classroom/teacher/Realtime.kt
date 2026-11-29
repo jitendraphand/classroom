@@ -254,6 +254,16 @@ object Media {
         Profile.LOW -> Camera(320, 180, 12, 120_000, emptyList())
     }
 
+    /**
+     * Document camera (Nov 29, Android only): the back camera at 720p so a
+     * notebook or worksheet is readable, 10 fps (pages do not move much), with
+     * the usual 180p layer for weak links. The low profile keeps 360p.
+     */
+    fun documentCamera(p: Profile): Camera = when (p) {
+        Profile.STANDARD -> Camera(1280, 720, 10, 700_000, listOf(Layer(320, 180, 10, 90_000)))
+        Profile.LOW -> Camera(640, 360, 10, 250_000, emptyList())
+    }
+
     /** Screen share: 2 Mbps / 15 fps + a 720p 1 Mbps layer; low (web LOW_SCREEN_SHARE): 1 Mbps / 10 fps, 720p 600 kbps. */
     fun share(p: Profile): Share = when (p) {
         Profile.STANDARD -> Share(15, 2_000_000, 1_000_000, 15)

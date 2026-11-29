@@ -89,6 +89,15 @@ class ScreenMaskProcessor : VideoProcessor {
     @Volatile
     private var sink: VideoSink? = null
 
+    /** Slide snapshot request: the next outgoing (masked) frame is handed over as a bitmap, off the main thread. */
+    @Volatile var snapshotRequest: ((android.graphics.Bitmap?) -> Unit)? = null
+
+    private fun grab(frame: VideoFrame) {
+        val cb = snapshotRequest ?: return
+        snapshotRequest = null
+        cb(try { SlideSnapshots.fromFrame(frame) } catch (_: Exception) { null })
+    }
+
     override fun setSink(sink: VideoSink?) {
         this.sink = sink
     }
@@ -108,6 +117,7 @@ class ScreenMaskProcessor : VideoProcessor {
             val adapted = VideoProcessor.applyFrameAdaptationParameters(frame, parameters) ?: return
             try {
                 sink?.onFrame(adapted)
+                grab(adapted)
             } finally {
                 adapted.release()
             }
@@ -122,6 +132,7 @@ class ScreenMaskProcessor : VideoProcessor {
             val adapted = VideoProcessor.applyFrameAdaptationParameters(masked, parameters) ?: return
             try {
                 sink?.onFrame(adapted)
+                grab(adapted)
             } finally {
                 adapted.release()
             }
@@ -135,15 +146,20 @@ class ScreenMaskProcessor : VideoProcessor {
         val out = sink ?: return
         if (passThrough(frame)) {
             out.onFrame(frame)
+            grab(frame)
             return
         }
         val masked = maskedOrNull(frame)
         if (masked == null) {
-            if (!needsMask(frame)) out.onFrame(frame)
+            if (!needsMask(frame)) {
+                out.onFrame(frame)
+                grab(frame)
+            }
             return
         }
         try {
             out.onFrame(masked)
+            grab(masked)
         } finally {
             masked.release()
         }

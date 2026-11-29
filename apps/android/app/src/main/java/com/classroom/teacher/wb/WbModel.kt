@@ -22,6 +22,8 @@ object Wb {
     const val TOPIC = "wb"
     const val PAGE_W = 1920
     const val PAGE_H = 1080
+    /** The long page runs down to here (web BOARD_MAX_H, Nov 26). */
+    const val BOARD_MAX_H = PAGE_H * 200
     const val MAX_PAGES = 50
     const val MAX_ITEMS_PER_PAGE = 4000
     const val MAX_POINTS_PER_STROKE = 4000
@@ -81,7 +83,7 @@ object Wb {
         var i = 0
         while (i + 1 < arr.length() && out.size < maxLen) {
             out.add(clampN(arr.opt(i), -PAGE_W, PAGE_W * 2))
-            out.add(clampN(arr.opt(i + 1), -PAGE_H, PAGE_H * 2))
+            out.add(clampN(arr.opt(i + 1), -PAGE_H, BOARD_MAX_H))
             i += 2
         }
         return out.toArray()
@@ -156,21 +158,21 @@ sealed class Item {
                 }
                 "line", "arrow", "rect", "ellipse", "tri" -> Shape(
                     k, id, by, c, Wb.clampN(o.opt("w"), 1, 80),
-                    Wb.clampN(o.opt("x1"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y1"), -Wb.PAGE_H, Wb.PAGE_H * 2),
-                    Wb.clampN(o.opt("x2"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y2"), -Wb.PAGE_H, Wb.PAGE_H * 2),
+                    Wb.clampN(o.opt("x1"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y1"), -Wb.PAGE_H, Wb.BOARD_MAX_H),
+                    Wb.clampN(o.opt("x2"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y2"), -Wb.PAGE_H, Wb.BOARD_MAX_H),
                     fl = o.opt("fl") == 1 && k in Wb.FILLABLE,
                 )
                 "text" -> {
                     val text = (if (o.isNull("text")) "" else o.opt("text")?.toString() ?: "").take(2000)
                     if (text.isEmpty()) null
-                    else Text(id, by, c, Wb.clampN(o.opt("size"), 8, 400), Wb.clampN(o.opt("x"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y"), -Wb.PAGE_H, Wb.PAGE_H * 2), text)
+                    else Text(id, by, c, Wb.clampN(o.opt("size"), 8, 400), Wb.clampN(o.opt("x"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y"), -Wb.PAGE_H, Wb.BOARD_MAX_H), text)
                 }
                 "img" -> {
                     val src = o.optString("src")
                     if (src.length > 3_000_000 || !Regex("^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$").matches(src)) null
                     else Image(
                         id, by,
-                        Wb.clampN(o.opt("x"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y"), -Wb.PAGE_H, Wb.PAGE_H * 2),
+                        Wb.clampN(o.opt("x"), -Wb.PAGE_W, Wb.PAGE_W * 2), Wb.clampN(o.opt("y"), -Wb.PAGE_H, Wb.BOARD_MAX_H),
                         Wb.clampN(o.opt("w"), 1, Wb.PAGE_W * 3), Wb.clampN(o.opt("h"), 1, Wb.PAGE_H * 3), src,
                     )
                 }
@@ -383,7 +385,7 @@ object WbGeom {
     /** Move / scale one item (new object): web transformItem. */
     fun transform(it: Item, t: WbXf): Item {
         fun X(x: Int) = Wb.clampN(jr((x - t.ox) * t.s + t.ox + t.dx), -Wb.PAGE_W, Wb.PAGE_W * 2)
-        fun Y(y: Int) = Wb.clampN(jr((y - t.oy) * t.s + t.oy + t.dy), -Wb.PAGE_H, Wb.PAGE_H * 2)
+        fun Y(y: Int) = Wb.clampN(jr((y - t.oy) * t.s + t.oy + t.dy), -Wb.PAGE_H, Wb.BOARD_MAX_H)
         return when (it) {
             is Item.Stroke -> {
                 val pts = IntArrayList(max(16, it.pts.size))

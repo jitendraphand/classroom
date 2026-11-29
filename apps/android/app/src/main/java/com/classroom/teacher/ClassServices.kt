@@ -92,13 +92,17 @@ object Notifications {
     private const val SHARE_CHANNEL = "classroom_screen_share"
     private const val AUDIO_CHANNEL = "classroom_in_class"
     const val WAITING_CHANNEL = "classroom_waiting"
+    const val REMINDER_CHANNEL = "classroom_reminders"
+    const val REMINDER_ID = 44
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val m = context.getSystemService(NotificationManager::class.java)
         m.createNotificationChannel(NotificationChannel(SHARE_CHANNEL, "Screen share", NotificationManager.IMPORTANCE_LOW))
         m.createNotificationChannel(NotificationChannel(AUDIO_CHANNEL, "In class", NotificationManager.IMPORTANCE_LOW))
-        m.createNotificationChannel(NotificationChannel(WAITING_CHANNEL, "Waiting students", NotificationManager.IMPORTANCE_HIGH))
+        // No waiting room since Nov 28: this channel carries raised hands and messages (vibrates).
+        m.createNotificationChannel(NotificationChannel(WAITING_CHANNEL, "Raised hands and messages", NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) })
+        m.createNotificationChannel(NotificationChannel(REMINDER_CHANNEL, "Class reminders", NotificationManager.IMPORTANCE_HIGH))
     }
 
     private fun openApp(context: Context, stopShare: Boolean = false): PendingIntent = PendingIntent.getActivity(
@@ -140,6 +144,18 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_stat_share)
             .setContentIntent(openApp(context))
             .setOngoing(true)
+            .build()
+    }
+
+    /** "Class starting soon" (Reminders): opens the app. */
+    fun reminder(context: Context, text: String): Notification {
+        ensureChannels(context)
+        return NotificationCompat.Builder(context, REMINDER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_share)
+            .setContentTitle("Class starting soon")
+            .setContentText(text)
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
             .build()
     }
 

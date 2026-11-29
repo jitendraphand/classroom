@@ -27,26 +27,36 @@ import kotlin.math.abs
 data class ToolbarState(
     val sharing: Boolean = false,
     val micOn: Boolean = false,
-    val waiting: Int = 0,
     val hands: Int = 0,
     val unreadChat: Int = 0,
     val focusAlerts: Int = 0,
     /** Black box over the bubble in the share (off for an Android 14 single-app share). */
     val maskOn: Boolean = true,
-    /** Students asking to draw / drawing now (share ink). */
-    val drawRequests: Int = 0,
-    val drawing: Int = 0,
+    /** Teacher annotation over the share, and its tools row. */
+    val annotating: Boolean = false,
+    val annotateDrawing: Boolean = true,
+    val annotateHighlighter: Boolean = false,
+    val annotateColor: Int = AnnotateOverlay.COLORS[0],
+    val annotateCanUndo: Boolean = false,
+    /** Phone sound goes to the class with the share (Android 10+); null = not possible here. */
+    val phoneSound: Boolean? = null,
 )
 
 /**
  * "Display over other apps" bubble while the app is minimised (screen share
- * or teaching from another app): a small draggable pill with badges for the
- * waiting room, raised hands, new chat and not-fullscreen students, with a
- * short pulse whenever one of them goes up.
+ * or teaching from another app): a small draggable pill with badges for
+ * raised hands, new chat and not-fullscreen students (no waiting room since
+ * Nov 28), with a short pulse whenever one of them goes up.
  *
  * Tap: back to the app (while sharing, the share pauses; the capture stays
  * granted so resuming needs no new consent).
- * Long-press: a mini menu (mic, open app and keep sharing, stop sharing).
+ * Long-press: the share controls (mic, Annotate on/off, phone sound, open the
+ * app and keep sharing, stop sharing).
+ *
+ * While annotating, a separate row under the pill holds the drawing tools
+ * only (pen, highlighter, colour, undo, clear, draw / click-through): no
+ * button is in both (Nov 29). The window is FLAG_SECURE, so neither is in
+ * the share; the marks are, on [AnnotateOverlay].
  *
  * Its on-screen rect is reported on every layout / drag so
  * [ScreenMaskProcessor] blacks it out of the share.
@@ -60,9 +70,13 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
         fun onOpenApp()
         fun onStopShare()
         fun onMaskToggle(on: Boolean)
-        fun onAllowAllDraw()
-        fun onClearDrawing()
-        fun onStopDrawing()
+        fun onAnnotate(on: Boolean)
+        fun onAnnotateTool(highlighter: Boolean)
+        fun onAnnotateColor()
+        fun onAnnotateUndo()
+        fun onAnnotateClear()
+        fun onAnnotateMode(drawing: Boolean)
+        fun onPhoneSound(on: Boolean)
         /** Screen rect of the bubble window (display px), or null when it is gone. */
         fun onRectChanged(rect: IntRect?)
     }
@@ -83,9 +97,14 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
     private lateinit var micBtn: MaterialButton
     private lateinit var stopBtn: MaterialButton
     private lateinit var maskBtn: MaterialButton
-    private lateinit var allowDrawBtn: MaterialButton
-    private lateinit var clearDrawBtn: MaterialButton
-    private lateinit var stopDrawBtn: MaterialButton
+    private lateinit var annotateBtn: MaterialButton
+    private lateinit var soundBtn: MaterialButton
+    private lateinit var tools: LinearLayout
+    private lateinit var penBtn: ImageView
+    private lateinit var hiBtn: ImageView
+    private lateinit var colorBtn: View
+    private lateinit var undoBtn: ImageView
+    private lateinit var modeBtn: ImageView
 
     val isShowing: Boolean get() = root != null
 
@@ -110,7 +129,9 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_SECURE or
+                // Keep the screen awake while teaching from another app / sharing (Nov 29).
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -146,33 +167,43 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
         val prev = state
         state = s
         if (root == null) return
-        icon.setImageResource(if (s.sharing) R.drawable.ic_screen_share else R.drawable.ic_group)
+        icon.setImageResource(if (s.sharing) R.drawable.ui_screen else R.drawable.ui_users)
         icon.imageTintList = ColorStateList.valueOf(if (s.sharing) 0xFFFCA5A5.toInt() else Color.WHITE)
         badgeRow.removeAllViews()
-        addBadge(R.drawable.ic_group, s.waiting, Palette.AMBER, "waiting")
-        addBadge(R.drawable.ic_hand, s.hands, Palette.AMBER, "raised hands")
-        addBadge(R.drawable.ic_chat, s.unreadChat, 0xFF3B82F6.toInt(), "new messages")
-        addBadge(R.drawable.ic_bubble, s.focusAlerts, 0xFFF97316.toInt(), "not in fullscreen")
-        addBadge(R.drawable.ic_screen_share, s.drawRequests, 0xFFA78BFA.toInt(), "asking to draw")
+        addBadge(R.drawable.ui_hand, s.hands, Palette.AMBER, "raised hands")
+        addBadge(R.drawable.ui_chat, s.unreadChat, 0xFF3B82F6.toInt(), "new messages")
+        addBadge(R.drawable.ui_users, s.focusAlerts, 0xFFF97316.toInt(), "not in fullscreen")
         badgeRow.visibility = if (badgeRow.childCount > 0) View.VISIBLE else View.GONE
         val parts = buildList {
-            if (s.waiting > 0) add("${s.waiting} waiting")
             if (s.hands > 0) add("${s.hands} hands raised")
             if (s.unreadChat > 0) add("${s.unreadChat} new messages")
             if (s.focusAlerts > 0) add("${s.focusAlerts} not in fullscreen")
-            if (s.drawRequests > 0) add("${s.drawRequests} asking to draw")
         }
         pill.contentDescription = (if (s.sharing) "Sharing. Tap to pause and return to the class" else "Tap to return to the class") +
             (if (parts.isEmpty()) "" else ". " + parts.joinToString(", ")) + ". Long-press for more."
-        micBtn.text = if (s.micOn) "Mic off" else "Mic on"
+        micBtn.text = if (s.micOn) "Mute mic" else "Unmute mic"
         stopBtn.visibility = if (s.sharing) View.VISIBLE else View.GONE
         maskBtn.visibility = if (s.sharing) View.VISIBLE else View.GONE
-        allowDrawBtn.visibility = if (s.sharing && s.drawRequests > 0) View.VISIBLE else View.GONE
-        allowDrawBtn.text = "Allow all asking to draw (${s.drawRequests})"
-        clearDrawBtn.visibility = if (s.sharing && s.drawing > 0) View.VISIBLE else View.GONE
-        stopDrawBtn.visibility = if (s.sharing && s.drawing > 0) View.VISIBLE else View.GONE
         maskBtn.text = if (s.maskOn) "Hide bubble in share: on" else "Hide bubble in share: off"
-        if (pulse && (s.waiting > prev.waiting || s.hands > prev.hands || s.unreadChat > prev.unreadChat || s.focusAlerts > prev.focusAlerts || s.drawRequests > prev.drawRequests)) {
+        annotateBtn.visibility = if (s.sharing) View.VISIBLE else View.GONE
+        annotateBtn.text = if (s.annotating) "Stop annotating" else "Annotate"
+        soundBtn.visibility = if (s.sharing && s.phoneSound != null) View.VISIBLE else View.GONE
+        soundBtn.text = if (s.phoneSound == true) "Phone sound: on" else "Send phone sound"
+        // Drawing tools row (annotation only; nothing here repeats the menu).
+        tools.visibility = if (s.sharing && s.annotating) View.VISIBLE else View.GONE
+        fun on(v: View, active: Boolean) {
+            v.background = GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(if (active) Palette.BRAND else 0x00000000)
+            }
+        }
+        on(penBtn, s.annotateDrawing && !s.annotateHighlighter)
+        on(hiBtn, s.annotateDrawing && s.annotateHighlighter)
+        (colorBtn.background as? GradientDrawable)?.setColor(s.annotateColor)
+        undoBtn.alpha = if (s.annotateCanUndo) 1f else 0.4f
+        on(modeBtn, !s.annotateDrawing)
+        modeBtn.contentDescription = if (s.annotateDrawing) "Drawing: tap for click-through (use your apps)" else "Click-through: tap to draw"
+        if (pulse && (s.hands > prev.hands || s.unreadChat > prev.unreadChat || s.focusAlerts > prev.focusAlerts)) {
             pulse()
         }
         root?.post { reportRect() }
@@ -239,8 +270,8 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
      */
     private fun reportEstimate() {
         val p = params ?: return
-        val w = dp(if (menuOpen) 220 else 200)
-        val h = if (menuOpen) dp(420) else dp(64)
+        val w = dp(if (menuOpen) 220 else 280)
+        val h = if (menuOpen) dp(460) else dp(if (state.annotating) 120 else 64)
         listener.onRectChanged(IntRect(p.x, p.y, p.x + maxOf(w, root?.width ?: 0), p.y + maxOf(h, root?.height ?: 0)))
     }
 
@@ -287,6 +318,42 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
         box.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         attachGestures(pill)
 
+        tools = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(0xF2111827.toInt())
+                setStroke(dp(1), Palette.BORDER)
+            }
+        }
+        fun tool(res: Int, label: String, onClick: () -> Unit) = ImageView(context).apply {
+            setImageResource(res)
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
+            contentDescription = label
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setOnClickListener { onClick() }
+            tools.addView(this, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }
+        penBtn = tool(R.drawable.ui_pen, "Pen") { listener.onAnnotateTool(false) }
+        hiBtn = tool(R.drawable.ui_highlighter, "Highlighter") { listener.onAnnotateTool(true) }
+        colorBtn = View(context).apply {
+            contentDescription = "Next colour"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(AnnotateOverlay.COLORS[0])
+                setStroke(dp(2), Color.WHITE)
+            }
+            setOnClickListener { listener.onAnnotateColor() }
+        }
+        tools.addView(colorBtn, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(6); marginEnd = dp(6) })
+        undoBtn = tool(R.drawable.ui_undo, "Undo") { listener.onAnnotateUndo() }
+        tool(R.drawable.wb_clear, "Clear all marks") { listener.onAnnotateClear() }
+        modeBtn = tool(R.drawable.wb_select, "Drawing: tap for click-through") { listener.onAnnotateMode(!state.annotateDrawing) }
+        box.addView(tools, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
         menu = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -304,18 +371,12 @@ class FloatingToolbar(private val context: Context, private val listener: Listen
             backgroundTintList = ColorStateList.valueOf(Palette.DANGER)
         }
         menu.addView(stopBtn)
-        allowDrawBtn = menuButton("Allow all asking to draw") { setMenu(false); listener.onAllowAllDraw() }.apply { visibility = View.GONE }
-        menu.addView(allowDrawBtn)
-        clearDrawBtn = menuButton("Clear drawing") { listener.onClearDrawing() }.apply {
-            visibility = View.GONE
+        annotateBtn = menuButton("Annotate") { setMenu(false); listener.onAnnotate(!state.annotating) }
+        menu.addView(annotateBtn)
+        soundBtn = menuButton("Send phone sound") { listener.onPhoneSound(state.phoneSound != true) }.apply {
             backgroundTintList = ColorStateList.valueOf(Palette.SURFACE_2)
         }
-        menu.addView(clearDrawBtn)
-        stopDrawBtn = menuButton("Stop student drawing") { setMenu(false); listener.onStopDrawing() }.apply {
-            visibility = View.GONE
-            backgroundTintList = ColorStateList.valueOf(Palette.SURFACE_2)
-        }
-        menu.addView(stopDrawBtn)
+        menu.addView(soundBtn)
         maskBtn = menuButton("Hide bubble in share: on") { listener.onMaskToggle(!state.maskOn) }.apply {
             backgroundTintList = ColorStateList.valueOf(Palette.SURFACE_2)
         }

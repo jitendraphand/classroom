@@ -2,4 +2,6 @@
 <!-- Whiteboard exports shared through the share sheet (WbFiles). -->
 <paths>
     <cache-path name="exports" path="exports/" />
+    <!-- Camera photos for the whiteboard (Nov 29). -->
+    <cache-path name="photos" path="photos/" />
 </paths>

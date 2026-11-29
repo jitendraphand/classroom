@@ -134,9 +134,18 @@
                         android:id="@+id/gradeSpinner"
                         style="@style/Field" />
 
-                    <Spinner
-                        android:id="@+id/divisionSpinner"
-                        style="@style/Field" />
+                    <!-- Campuses (several when the grade is assigned on more than one), then divisions: web ad-hoc form. -->
+                    <LinearLayout
+                        android:id="@+id/campusChecks"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
+
+                    <LinearLayout
+                        android:id="@+id/divisionChecks"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
 
                     <EditText
                         android:id="@+id/subjectInput"
@@ -286,9 +295,9 @@
                     android:textColor="#94A3B8"
                     android:textSize="13sp" />
 
-                <!-- Waiting room banner (tap: open the roster). -->
+                <!-- Raised hands (web strip): first hand, "Let … speak"; tap the text for the roster. -->
                 <LinearLayout
-                    android:id="@+id/waitingBanner"
+                    android:id="@+id/handsBanner"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
@@ -301,7 +310,7 @@
                     android:visibility="gone">
 
                     <TextView
-                        android:id="@+id/waitingText"
+                        android:id="@+id/handsText"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -312,16 +321,66 @@
                         android:textStyle="bold" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/admitAllButton"
+                        android:id="@+id/letSpeakButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:backgroundTint="#F59E0B"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:minHeight="40dp"
-                        android:text="Admit all"
+                        android:text="Let speak"
                         android:textAllCaps="false"
                         android:textColor="#000000" />
+                </LinearLayout>
+
+                <!-- Student videos: camera count and page arrows (server video pages, as on the web). -->
+                <LinearLayout
+                    android:id="@+id/filmHead"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/filmTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Class videos"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/prevPageButton"
+                        style="?android:attr/borderlessButtonStyle"
+                        android:layout_width="48dp"
+                        android:layout_height="40dp"
+                        android:contentDescription="Previous page of student videos"
+                        android:text="‹"
+                        android:textColor="#E2E8F0"
+                        android:textSize="18sp"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/pageLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="#E2E8F0"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                    <Button
+                        android:id="@+id/nextPageButton"
+                        style="?android:attr/borderlessButtonStyle"
+                        android:layout_width="48dp"
+                        android:layout_height="40dp"
+                        android:contentDescription="Next page of student videos"
+                        android:text="›"
+                        android:textColor="#E2E8F0"
+                        android:textSize="18sp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <FrameLayout

@@ -25,6 +25,10 @@ data class StudentInfo(
     val micWaiting: Boolean = false,
     /** School SID (externalId), for search. */
     val sid: String? = null,
+    /** Camera on (the student's report): the teacher may only allow the mic of these. */
+    val camOn: Boolean = false,
+    /** Fullscreen status came from an iPhone (no fullscreen there). */
+    val focusIphone: Boolean = false,
 ) {
     val focusAlert: Boolean get() = focus == "left" || focus == "away"
 }
@@ -108,7 +112,7 @@ object ClassLogic {
     /** Raised hands first (earliest raise first, unknown times last), then by name (natural order). */
     fun sortRoster(students: List<StudentInfo>): List<StudentInfo> =
         students.sortedWith(
-            compareBy<StudentInfo>({ !it.handRaised }, { if (it.handRaised) it.handRaisedAt ?: Long.MAX_VALUE else 0L }, { !it.drawRequested })
+            compareBy<StudentInfo>({ !it.handRaised }, { if (it.handRaised) it.handRaisedAt ?: Long.MAX_VALUE else 0L })
                 .thenBy(NATURAL_ORDER) { it.name },
         )
 
@@ -174,6 +178,8 @@ object ClassLogic {
                     reconnecting = a.optBoolean("reconnecting"),
                     micWaiting = a.optBoolean("micWaiting"),
                     sid = if (a.isNull("sid")) null else a.optString("sid").ifBlank { null },
+                    camOn = a.optBoolean("camOn"),
+                    focusIphone = a.optBoolean("focusIphone"),
                 ),
             )
         }
@@ -188,6 +194,101 @@ object ClassLogic {
     }
 
     data class MicWaiter(val id: String, val name: String, val position: Int)
+
+    // ---- Nov 25–29 server rules (same as the website) ------------------------
+
+    /** Roster mic button, three states (web lib/speakingRules rosterMicState). */
+    enum class MicState { LOCKED, ALLOWED, LIVE }
+
+    data class MicView(val state: MicState, val label: String, val allow: Boolean, val disabled: Boolean)
+
+    const val CAMERA_REQUIRED = "Camera must be on"
+
+    /** locked = muted by the teacher (click allows; camera must be on) · allowed = may unmute, mic off · live = speaking. */
+    fun micView(name: String, mutedByTeacher: Boolean, micLive: Boolean, camOn: Boolean): MicView = when {
+        mutedByTeacher -> if (!camOn) MicView(MicState.LOCKED, "$name: muted, not allowed to unmute. $CAMERA_REQUIRED", allow = true, disabled = true)
+        else MicView(MicState.LOCKED, "$name: muted, not allowed to unmute. Click to allow", allow = true, disabled = false)
+        !micLive -> MicView(MicState.ALLOWED, "$name: allowed to unmute (mic off). Click to mute", allow = false, disabled = false)
+        else -> MicView(MicState.LIVE, "$name: unmuted (mic on). Click to mute", allow = false, disabled = false)
+    }
+
+    /** Student-video page from the server (lib/videoPages): pins, then this page in roster order. */
+    data class VideoPage(val page: Int, val pages: Int, val total: Int, val order: List<String>)
+
+    fun parseVideoPage(o: JSONObject?): VideoPage? {
+        if (o == null) return null
+        val arr = o.optJSONArray("order") ?: JSONArray()
+        return VideoPage(
+            o.optInt("page", 0).coerceAtLeast(0),
+            o.optInt("pages", 1).coerceAtLeast(1),
+            o.optInt("total", 0).coerceAtLeast(0),
+            (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() },
+        )
+    }
+
+    /** Tiles on the class home: you + 5 students (web fill grid, Nov 27). */
+    const val HOME_STUDENT_TILES = 5
+
+    /**
+     * Which students fill the tiles (web TeacherPeersFloat, Nov 29): teacher
+     * pins and the spotlight first, then the server's page order, then anyone
+     * else publishing in name order. Nothing rotates on the client.
+     */
+    fun pageTiles(pool: List<String>, pins: List<String>, serverOrder: List<String>, names: (String) -> String, slots: Int): List<String> {
+        val inPool = pool.toSet()
+        val out = ArrayList<String>()
+        fun push(id: String) {
+            if (out.size < slots && id in inPool && id !in out) out.add(id)
+        }
+        pins.forEach(::push)
+        serverOrder.forEach(::push)
+        pool.sortedWith { a, b -> naturalCompare(names(a), names(b)) }.forEach(::push)
+        return out
+    }
+
+    /** Two taps within this long remove a student (the first arms the button). */
+    const val REMOVE_ARM_MS = 4000L
+
+    /** "1st", "2nd", "3rd", "4th" … (raised-hand order badge). */
+    fun ordinal(n: Int): String {
+        val v = n % 100
+        val suffix = if (v in 11..13) "th" else when (n % 10) { 1 -> "st"; 2 -> "nd"; 3 -> "rd"; else -> "th" }
+        return "$n$suffix"
+    }
+
+    // Ad-hoc class (web lib/adhocForm, Nov 25): one grade, any mix of the
+    // campuses assigned for it, the divisions offered in every chosen campus.
+
+    /** Grades the teacher may start (any campus), numeric order. */
+    fun adhocGrades(choices: List<GradeChoice>): List<Pair<String, String>> {
+        val seen = LinkedHashMap<String, String>()
+        for (c in choices) if (c.grade !in seen) seen[c.grade] = c.label
+        fun n(g: String) = g.toIntOrNull() ?: Int.MAX_VALUE
+        return seen.entries.sortedWith(compareBy({ n(it.key) }, { it.key })).map { it.key to it.value }
+    }
+
+    fun adhocCampuses(choices: List<GradeChoice>, grade: String): List<String> =
+        choices.filter { it.grade == grade }.map { it.campus }.distinct()
+
+    /** Divisions offered in EVERY chosen campus; "All divisions" only when the whole grade is assigned in each. */
+    fun adhocDivisions(choices: List<GradeChoice>, grade: String, campuses: List<String>): Pair<List<Pair<String, String>>, Boolean> {
+        val rows = choices.filter { it.grade == grade && it.campus in campuses }
+        if (rows.isEmpty() || rows.size < campuses.size) return emptyList<Pair<String, String>>() to false
+        val first = rows.first()
+        val divs = first.divisions.filter { d -> rows.drop(1).all { r -> r.divisions.any { it.first == d.first } } }
+        return divs to rows.all { it.allowAll }
+    }
+
+    /** Message next to Start, or null when the ad-hoc form can be sent. */
+    fun adhocProblem(campuses: List<String>, grade: String, all: Boolean, divisions: List<String>): String? = when {
+        campuses.isEmpty() -> "Choose at least one campus."
+        grade.isBlank() -> "Choose a grade."
+        !all && divisions.isEmpty() -> "Tick at least one division (or \"All divisions\") to start the class."
+        else -> null
+    }
+
+    /** Minutes before a timetabled class when the reminder pops up. */
+    const val REMINDER_MINUTES = 5
 
     /** Material window size class by width: 0 compact (< 600dp), 1 medium (< 840dp), 2 expanded. */
     fun windowClass(widthDp: Int): Int = when {

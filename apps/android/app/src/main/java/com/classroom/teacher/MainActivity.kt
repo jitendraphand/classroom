@@ -106,7 +106,6 @@ class MainActivity : AppCompatActivity() {
     /** Server "state changed" / chat pushes (LiveKit data) wake the poll loop early. */
     private val pollWake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var chatDue = false
-    private var knownWaiting = 0
     private var pendingCapture = false
     /** Set while this device deliberately leaves, so the Disconnected event is not shown as an error. */
     private var leaving = false
@@ -129,7 +128,6 @@ class MainActivity : AppCompatActivity() {
     private var overlayExplained = false
     private var pendingShareAfterOverlay = false
     private var appVisible = false
-    private var waitingList: List<Pair<String, String>> = emptyList()
     private var handsRaised = 0
     private var focusAlerts = 0
     private var recentChat: List<String> = emptyList()
@@ -145,10 +143,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var railChat: RailButton
     private lateinit var railRoster: RailButton
     private lateinit var railMuteAll: RailButton
-    private lateinit var railAllowUnmute: RailButton
     private lateinit var railBubble: RailButton
     private lateinit var railLeave: RailButton
-    private lateinit var railEnd: RailButton
     private lateinit var tileGrid: TileGrid
     private val tiles = ArrayList<VideoTile>()
     private var panel: ClassPanel? = null
@@ -156,14 +152,11 @@ class MainActivity : AppCompatActivity() {
     private var chatText = ""
     private var students: List<StudentInfo> = emptyList()
     private var visibleIdentities: List<String> = emptyList()
-    private var maxVisible = ClassLogic.STUDENT_TILES
-    /** Unmuted students who spoke: keep their tile until they mute (as on the web). */
-    private val stickySpeakers = LinkedHashSet<String>()
+    private var maxVisible = ClassLogic.HOME_STUDENT_TILES
     private var speakingId: String? = null
-    private var rotationOrder: List<String> = emptyList()
-    private var rotationJob: Job? = null
+    /** Student-video page from the server (pins, then this page in roster order). */
+    private var videoPage: ClassLogic.VideoPage? = null
     private var toastJob: Job? = null
-    private var waitingRoomOn = true
 
     // Share pause (projection kept), spotlight, speaking queue, drawing.
     private var sharePaused = false
@@ -172,8 +165,9 @@ class MainActivity : AppCompatActivity() {
     private var spotlightName: String? = null
     private var micQueue: List<ClassLogic.MicWaiter> = emptyList()
     private val drawAllowed = HashMap<String, Long>()
-    private var inkStrokes: MutableList<Realtime.InkStroke> = ArrayList()
-    private var inkOverlay: InkOverlay? = null
+    /** Teacher annotation over the share (marks are in the capture; tools in the bubble). */
+    private var annotate: AnnotateOverlay? = null
+    private var annotating = false
     private var chatMessages: List<JSONObject> = emptyList()
     private var chatSince: String? = null
     /** (participant id, name) when the newest chat message is a student's private question. */
@@ -228,12 +222,82 @@ class MainActivity : AppCompatActivity() {
         if (granted) toggleCamera() else showError("Camera permission is required to show your video.")
     }
 
-    /** Whiteboard: insert a picture from the gallery / files. */
-    private val boardImagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    /** Whiteboard: insert a picture or a PDF (pages stack down the board) from the gallery / files. */
+    private val boardImagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
+        val pdf = contentResolver.getType(uri) == "application/pdf" || uri.toString().lowercase().endsWith(".pdf")
+        if (pdf) importPdf(uri) else insertBoardPicture { WbFiles.decodeImage(contentResolver, uri) }
+    }
+
+    /** Whiteboard: take a photo (a page of a book, the blackboard) and put it on the board. */
+    private var photoUri: Uri? = null
+    private val boardPhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = photoUri ?: return@registerForActivityResult
+        if (ok) insertBoardPicture { WbFiles.decodeImage(contentResolver, uri) }
+    }
+
+    /** Upload a picture for the class (web whiteboard assets), then place it; a small data URL if the upload fails. */
+    private fun insertBoardPicture(load: () -> android.graphics.Bitmap?) {
+        val board = wbScreen?.board ?: return
+        val c = api
+        val cc = code
         lifecycleScope.launch {
-            val bmp = withContext(Dispatchers.IO) { WbFiles.decodeImage(contentResolver, uri) }
-            if (bmp == null) showError("That picture could not be opened.") else wbScreen?.board?.insertImage(bmp)
+            val bmp = withContext(Dispatchers.IO) { load()?.let { board.fitBitmap(it) } }
+                ?: return@launch showError("That picture could not be opened.")
+            val src = withContext(Dispatchers.IO) { uploadAsset(c, cc, bmp) }
+            board.insertImage(bmp, src)
+        }
+    }
+
+    private fun uploadAsset(c: ClassroomApi?, cc: String, bmp: android.graphics.Bitmap): String? {
+        if (c == null) return null
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+        var bytes = out.toByteArray()
+        if (bytes.size > 1_400_000) {
+            out.reset()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 60, out)
+            bytes = out.toByteArray()
+        }
+        return try { c.whiteboardAsset(cc, bytes, "image/jpeg")?.let { "asset:$it" } } catch (_: Exception) { null }
+    }
+
+    /** PDF pages as pictures (Android PdfRenderer, at most 40), uploaded and stacked down the long page (web importPdf). */
+    private fun importPdf(uri: Uri) {
+        val board = wbScreen?.board ?: return
+        val c = api ?: return
+        val cc = code
+        showToast("Adding the PDF pages…")
+        lifecycleScope.launch {
+            val pages = withContext(Dispatchers.IO) {
+                val out = ArrayList<Triple<String, Int, Int>>()
+                try {
+                    contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+                        android.graphics.pdf.PdfRenderer(fd).use { pdf ->
+                            for (i in 0 until minOf(pdf.pageCount, 40)) {
+                                pdf.openPage(i).use { page ->
+                                    val w = 1600
+                                    val h = maxOf(1, (page.height.toFloat() / page.width * w).toInt())
+                                    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                                    bmp.eraseColor(android.graphics.Color.WHITE)
+                                    page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                    val src = uploadAsset(c, cc, bmp)
+                                    if (src != null) {
+                                        withContext(Dispatchers.Main) { board.assets[src.removePrefix("asset:")] = bmp }
+                                        out.add(Triple(src, w, h))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w(TAG, "pdf", e)
+                }
+                out
+            }
+            if (pages.isEmpty()) return@launch showError("That PDF could not be added.")
+            board.insertPages(pages)
+            showToast("${pages.size} PDF page${if (pages.size == 1) "" else "s"} added.")
         }
     }
 
@@ -281,13 +345,15 @@ class MainActivity : AppCompatActivity() {
         binding.refreshButton.setOnClickListener { loadHome() }
         binding.rejoinButton.setOnClickListener { binding.rejoinButton.tag?.toString()?.let { enterClass(it) } }
         binding.adhocButton.setOnClickListener { startAdHoc() }
-        binding.admitAllButton.setOnClickListener { admitAll() }
-        binding.waitingBanner.setOnClickListener { openPanel(ClassPanel.Kind.ROSTER) }
+        binding.letSpeakButton.setOnClickListener { letFirstHandSpeak() }
+        binding.handsBanner.setOnClickListener { openPanel(ClassPanel.Kind.ROSTER) }
+        binding.prevPageButton.setOnClickListener { turnVideoPage(-1) }
+        binding.nextPageButton.setOnClickListener { turnVideoPage(1) }
         binding.sheetHost.setOnClickListener { closePanel() }
         binding.useHereButton.setOnClickListener { enterClass(code) }
         binding.handoffHomeButton.setOnClickListener { loadHome() }
         binding.gradeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = renderDivisions()
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = pickAdhocGrade()
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
         ShareStopReceiver.onStopRequested = { lifecycleScope.launch { stopScreenShare() } }
@@ -342,6 +408,41 @@ class MainActivity : AppCompatActivity() {
                 lastRenew = 0L // offline: try again next time
                 android.util.Log.w(TAG, "session renewal", e)
             }
+        }
+    }
+
+    /**
+     * Leaving the app during class (not sharing): a small picture-in-picture
+     * window keeps the class videos in view (Nov 29). Never while sharing: the
+     * window would be in what students see.
+     */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (room == null || sharing || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (binding.classScreen.visibility != View.VISIBLE) return
+        try {
+            enterPictureInPictureMode(
+                android.app.PictureInPictureParams.Builder().setAspectRatio(android.util.Rational(16, 9)).build(),
+            )
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "pip", e)
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        // Videos only in the small window.
+        val hide = if (inPip) View.GONE else View.VISIBLE
+        binding.railScroll.visibility = hide
+        binding.classTitle.visibility = hide
+        binding.classStatus.visibility = hide
+        binding.filmHead.visibility = hide
+        if (inPip) {
+            binding.handsBanner.visibility = View.GONE
+            closePanel()
+        } else {
+            renderHands()
+            applyClassLayout()
         }
     }
 
@@ -402,7 +503,6 @@ class MainActivity : AppCompatActivity() {
         application.unregisterComponentCallbacks(displayCallbacks)
         toolbar?.hide()
         toolbar = null
-        rotationJob?.cancel()
         releaseLocalVideo(unpublish = false)
         tiles.forEach { it.releaseRenderer() }
         room?.disconnect()
@@ -511,7 +611,6 @@ class MainActivity : AppCompatActivity() {
     private fun loadHome() {
         val client = api ?: return showOnly(binding.loginGroup)
         pollJob?.cancel()
-        knownWaiting = 0
         showOnly(binding.homeGroup)
         binding.todayList.removeAllViews()
         binding.todayList.addView(note("Loading…"))
@@ -618,28 +717,82 @@ class MainActivity : AppCompatActivity() {
         val hasGrades = grades.isNotEmpty()
         binding.adhocCard.visibility = if (hasGrades) View.VISIBLE else View.GONE
         binding.noGradesText.visibility = if (hasGrades) View.GONE else View.VISIBLE
-        // Teachers on more than one campus pick the campus with the grade.
-        val severalCampuses = grades.map { it.campus }.distinct().size > 1
-        binding.gradeSpinner.adapter = spinnerAdapter(
-            grades.map { if (severalCampuses) "${it.campus} · Grade ${it.label}" else "Grade ${it.label}" },
-        )
-        renderDivisions()
+        // Web ad-hoc form (Nov 25): grade first, then any mix of the campuses
+        // assigned for it, then the divisions offered in every chosen campus.
+        adhocGradeList = ClassLogic.adhocGrades(grades)
+        binding.gradeSpinner.adapter = spinnerAdapter(adhocGradeList.map { "Grade ${it.second}" })
+        pickAdhocGrade()
+        Reminders.schedule(this, s.upcoming)
+    }
+
+    private var adhocGradeList: List<Pair<String, String>> = emptyList()
+    private val adhoc = AdhocState()
+
+    private class AdhocState {
+        var grade = ""
+        var campuses = mutableListOf<String>()
+        var divisions = mutableListOf<String>()
+        var all = false
+    }
+
+    private fun pickAdhocGrade() {
+        val g = adhocGradeList.getOrNull(binding.gradeSpinner.selectedItemPosition)?.first ?: ""
+        if (g != adhoc.grade) {
+            adhoc.grade = g
+            adhoc.campuses.clear()
+            adhoc.divisions.clear()
+            adhoc.all = false
+        }
+        renderAdhoc()
+    }
+
+    private fun check(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
+        android.widget.CheckBox(this).apply {
+            text = label
+            isChecked = checked
+            isEnabled = enabled
+            setTextColor(0xFFE2E8F0.toInt())
+            minHeight = dp(44)
+            setOnCheckedChangeListener { _, on -> onChange(on) }
+        }
+
+    private fun renderAdhoc() {
+        val campuses = ClassLogic.adhocCampuses(grades, adhoc.grade)
+        adhoc.campuses.retainAll(campuses.toSet())
+        // One campus for this grade: pick it. Several: the teacher ticks them.
+        if (adhoc.campuses.isEmpty() && campuses.size == 1) adhoc.campuses.add(campuses[0])
+        binding.campusChecks.removeAllViews()
+        if (campuses.size > 1) {
+            binding.campusChecks.addView(note("Campuses"))
+            for (c in campuses) {
+                binding.campusChecks.addView(check(c, c in adhoc.campuses) { on ->
+                    if (on) adhoc.campuses.add(c) else adhoc.campuses.remove(c)
+                    renderAdhoc()
+                })
+            }
+        }
+        val (divs, whole) = ClassLogic.adhocDivisions(grades, adhoc.grade, adhoc.campuses)
+        adhoc.divisions.retainAll(divs.map { it.first }.toSet())
+        if (!whole) adhoc.all = false
+        if (adhoc.divisions.isEmpty() && !adhoc.all) divs.firstOrNull()?.let { adhoc.divisions.add(it.first) }
+        binding.divisionChecks.removeAllViews()
+        binding.divisionChecks.addView(note(if (adhoc.campuses.isEmpty()) "Divisions (choose a campus first)" else "Divisions"))
+        for ((name, label) in divs) {
+            binding.divisionChecks.addView(check("${adhoc.grade}-$label", name in adhoc.divisions, enabled = !adhoc.all) { on ->
+                if (on) adhoc.divisions.add(name) else adhoc.divisions.remove(name)
+            })
+        }
+        if (whole) {
+            binding.divisionChecks.addView(check("All divisions of grade ${adhoc.grade}", adhoc.all) { on ->
+                adhoc.all = on
+                renderAdhoc()
+            })
+        }
     }
 
     private fun spinnerAdapter(items: List<String>) =
         ArrayAdapter(this, R.layout.spinner_item, items).apply { setDropDownViewResource(R.layout.spinner_dropdown_item) }
 
-    private fun divisionOptions(): List<Pair<String?, String>> {
-        val g = grades.getOrNull(binding.gradeSpinner.selectedItemPosition) ?: return emptyList()
-        val list = ArrayList<Pair<String?, String>>()
-        if (g.allowAll) list.add(null to "All divisions")
-        g.divisions.forEach { (name, label) -> list.add(name to "Division $label") }
-        return list
-    }
-
-    private fun renderDivisions() {
-        binding.divisionSpinner.adapter = spinnerAdapter(divisionOptions().map { it.second })
-    }
 
     private fun startScheduled(c: ClassChoice, button: Button) {
         val client = api ?: return
@@ -660,14 +813,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun startAdHoc() {
         val client = api ?: return
-        val g = grades.getOrNull(binding.gradeSpinner.selectedItemPosition) ?: return
-        val division = divisionOptions().getOrNull(binding.divisionSpinner.selectedItemPosition)?.first
+        val problem = ClassLogic.adhocProblem(adhoc.campuses, adhoc.grade, adhoc.all, adhoc.divisions)
+        if (problem != null) return showError(problem)
         val subject = binding.subjectInput.text.toString().trim()
         binding.adhocButton.isEnabled = false
         clearError()
         lifecycleScope.launch {
             try {
-                val res = withContext(Dispatchers.IO) { client.startAdHoc(g.campus, g.grade, division, subject) }
+                val res = withContext(Dispatchers.IO) { client.startAdHoc(adhoc.campuses.toList(), adhoc.grade, adhoc.divisions.toList(), adhoc.all, subject) }
                 enterClass(res.optString("code"), res.optString("name"))
             } catch (e: SessionEndedException) {
                 sessionEnded(e)
@@ -692,8 +845,8 @@ class MainActivity : AppCompatActivity() {
         binding.classStatus.text = "Connecting…"
         students = emptyList()
         visibleIdentities = emptyList()
-        stickySpeakers.clear()
         speakingId = null
+        videoPage = null
         chatMessages = emptyList()
         chatSince = null
         chatQuestion = null
@@ -702,7 +855,6 @@ class MainActivity : AppCompatActivity() {
         spotlightName = null
         micQueue = emptyList()
         drawAllowed.clear()
-        inkStrokes = ArrayList()
         renderRail()
         renderVideos()
         lifecycleScope.launch {
@@ -726,13 +878,12 @@ class MainActivity : AppCompatActivity() {
                 binding.classStatus.text = "In class · students join muted"
                 renderRail()
                 renderVideos()
-                startRotation()
                 updateToolbar()
-                // The video column shows three students: let the server sample
-                // (who may publish camera) match, so pins count toward it.
+                // The class home shows you + 5 students: the server samples as
+                // many cameras as are on screen (web studentCapForSlots).
                 launch(Dispatchers.IO) {
                     try {
-                        client.setVideoCap(code, ClassLogic.STUDENT_TILES)
+                        client.setVideoCap(code, ClassLogic.HOME_STUDENT_TILES)
                     } catch (e: Exception) {
                         android.util.Log.w(TAG, "video cap", e)
                     }
@@ -887,7 +1038,51 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Offers the floating toolbar once per run before the first share, then starts the capture consent. */
+    /**
+     * Do Not Disturb while sharing (Nov 29): calls and other apps'
+     * notifications stay off the shared screen. Android asks the teacher once
+     * for "Do Not Disturb access"; until then sharing works as before.
+     */
+    private var savedInterruptionFilter: Int? = null
+
+    private fun quietNotifications(on: Boolean) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (!nm.isNotificationPolicyAccessGranted) return
+        try {
+            if (on) {
+                if (savedInterruptionFilter == null) savedInterruptionFilter = nm.currentInterruptionFilter
+                nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
+            } else {
+                savedInterruptionFilter?.let { nm.setInterruptionFilter(it) }
+                savedInterruptionFilter = null
+            }
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "do not disturb", e)
+        }
+    }
+
+    private fun askQuietOnce(then: () -> Unit) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.isNotificationPolicyAccessGranted || prefs.getBoolean(KEY_DND_ASKED, false)) return then()
+        prefs.edit().putBoolean(KEY_DND_ASKED, true).apply()
+        AlertDialog.Builder(this)
+            .setTitle("Silence notifications while you share?")
+            .setMessage("Calls and other apps' pop-ups would be seen by the class. Allow \"Do Not Disturb access\" for Classroom Teacher and the app turns Do Not Disturb on while you share, and back off after.")
+            .setPositiveButton("Open setting") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                } catch (_: Exception) {
+                    then()
+                }
+            }
+            .setNegativeButton("Not now") { _, _ -> then() }
+            .setOnCancelListener { then() }
+            .show()
+    }
+
     private fun proceedToCapture() {
+        if (!getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(KEY_DND_ASKED, false)) return askQuietOnce { proceedToCapture() }
         if (toolbarWanted && !Settings.canDrawOverlays(this) && !overlayExplained) {
             overlayExplained = true
             AlertDialog.Builder(this)
@@ -927,7 +1122,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun launchCapture() {
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        captureLauncher.launch(manager.createScreenCaptureIntent())
+        // Android 14+: the teacher may share one app only (notifications and
+        // other apps stay out of the picture) or the entire screen.
+        val intent = if (Build.VERSION.SDK_INT >= 34) {
+            manager.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForUserChoice())
+        } else {
+            manager.createScreenCaptureIntent()
+        }
+        captureLauncher.launch(intent)
     }
 
     /**
@@ -983,6 +1185,8 @@ class MainActivity : AppCompatActivity() {
             screenTrack = track
             sharing = true
             sharePaused = false
+            startSnapshots()
+            quietNotifications(true)
             renderRail()
             updateToolbar()
             binding.classStatus.text = "Sharing this device's screen with the class"
@@ -999,7 +1203,7 @@ class MainActivity : AppCompatActivity() {
             delay(if (bubble) 350 else 3000)
             if (sharing) moveTaskToBack(true)
             startInk()
-            withContext(Dispatchers.IO) { api?.stage(code, "screen", desktopInk = inkOverlay?.shown == true) }
+            withContext(Dispatchers.IO) { api?.stage(code, "screen", desktopInk = false) }
         } catch (e: SessionEndedException) {
             sessionEnded(e)
         } catch (e: CancellationException) {
@@ -1040,6 +1244,9 @@ class MainActivity : AppCompatActivity() {
         }
         maskProcessor.paused = false
         stopInk()
+        setPhoneSound(false)
+        stopSnapshots()
+        quietNotifications(false)
         val was = sharing
         sharing = false
         sharePaused = false
@@ -1068,11 +1275,59 @@ class MainActivity : AppCompatActivity() {
         val next = !micOn
         lifecycleScope.launch {
             try {
-                connected.localParticipant.setMicrophoneEnabled(next)
+                setMicPublished(connected, next)
                 setMic(next)
             } catch (e: Exception) {
                 showError(e.message ?: "Could not change the microphone")
             }
+        }
+    }
+
+    /** The published microphone (kept so phone sound can be mixed into it while sharing). */
+    private var micTrack: io.livekit.android.room.track.LocalAudioTrack? = null
+    /** Phone sound while sharing (Android 10+): mixed into the microphone stream. */
+    private var shareAudio: io.livekit.android.audio.ScreenAudioCapturer? = null
+
+    /**
+     * Lip sync (web, Nov 29): the microphone and the camera publish under one
+     * stream name, so students' browsers play them as one synchronised pair
+     * (server LiveKit `room.sync_streams: true`). Published by hand because
+     * setMicrophoneEnabled has no stream option.
+     */
+    private suspend fun setMicPublished(r: Room, on: Boolean) {
+        val lp = r.localParticipant
+        if (on) {
+            val existing = micTrack
+            if (existing != null) {
+                (lp.getTrackPublication(Track.Source.MICROPHONE) as? LocalTrackPublication)?.muted = false
+                existing.enabled = true
+                return
+            }
+            val track = lp.createAudioTrack("microphone")
+            track.enabled = true
+            val ok = lp.publishAudioTrack(
+                track,
+                io.livekit.android.room.participant.AudioTrackPublishOptions(
+                    name = "microphone",
+                    source = Track.Source.MICROPHONE,
+                    stream = AV_STREAM,
+                ),
+            )
+            if (!ok) {
+                track.stop()
+                throw ApiException("The microphone did not start")
+            }
+            micTrack = track
+            shareAudio?.let { track.setAudioBufferCallback(it) }
+        } else {
+            val track = micTrack ?: return
+            micTrack = null
+            try {
+                lp.unpublishTrack(track, true)
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "unpublish mic", e)
+            }
+            try { track.stop() } catch (_: Exception) {}
         }
     }
 
@@ -1089,6 +1344,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setMic(on: Boolean) {
         micOn = on
+        if (!on && room == null) micTrack = null
         updateMediaService()
         renderRail()
         renderToolbar()
@@ -1138,7 +1394,7 @@ class MainActivity : AppCompatActivity() {
         railCamera.isEnabled = false
         var track: LocalVideoTrack? = null
         try {
-            val preset = Media.camera(mediaProfile)
+            val preset = if (documentCamera) Media.documentCamera(mediaProfile) else Media.camera(mediaProfile)
             track = connected.localParticipant.createVideoTrack(
                 "camera",
                 LocalVideoTrackOptions(false, null, cameraPosition, VideoCaptureParameter(preset.width, preset.height, preset.fps, true)),
@@ -1152,6 +1408,7 @@ class MainActivity : AppCompatActivity() {
                     videoEncoding = VideoEncoding(preset.maxBitrate, preset.fps),
                     simulcast = preset.layers.isNotEmpty(),
                     source = Track.Source.CAMERA,
+                    stream = AV_STREAM,
                     simulcastLayers = preset.layers.map {
                         CustomVideoPreset(VideoCaptureParameter(it.width, it.height, it.fps, true), VideoEncoding(it.maxBitrate, it.fps))
                     },
@@ -1194,6 +1451,35 @@ class MainActivity : AppCompatActivity() {
         try { track.stopCapture() } catch (_: Exception) {}
         try { track.stop() } catch (_: Exception) {}
         try { track.dispose() } catch (_: Exception) {}
+    }
+
+    /** Document camera: back camera, sharper picture (long-press the camera button). */
+    private var documentCamera = false
+
+    private fun cameraOptions() {
+        val items = arrayOf(
+            if (cameraPosition == CameraPosition.FRONT) "Use the back camera" else "Use the front camera",
+            if (documentCamera) "Document camera off (normal picture)" else "Document camera: back camera, sharper for pages",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Camera")
+            .setItems(items) { _, which ->
+                if (which == 0) {
+                    if (cameraOn) switchCamera() else cameraPosition = if (cameraPosition == CameraPosition.FRONT) CameraPosition.BACK else CameraPosition.FRONT
+                    renderRail()
+                    return@setItems
+                }
+                documentCamera = !documentCamera
+                if (documentCamera) cameraPosition = CameraPosition.BACK
+                showToast(if (documentCamera) "Document camera on: point the back camera at the page." else "Document camera off.")
+                // Republish at the new size.
+                if (cameraOn) lifecycleScope.launch {
+                    stopCamera()
+                    startCamera()
+                } else ensureCameraThenToggle()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun switchCamera() {
@@ -1240,26 +1526,32 @@ class MainActivity : AppCompatActivity() {
             b.setOnClickListener { onClick() }
             rail.addView(b, LinearLayout.LayoutParams(dp(52), dp(52)).apply { topMargin = dp(gapBefore) })
         }
-        railShare = add(R.drawable.ic_screen_share, "Share screen", 0) { onShareButton() }
-        railBoard = add(R.drawable.ic_board, "Whiteboard") { if (wbHost != null) showWhiteboardView() else openWhiteboard() }
-        railMic = add(R.drawable.ic_mic_off, "Turn microphone on") { ensureMicThenToggle() }
+        // Same order and icons as the website's class bar: mic, camera, share,
+        // whiteboard, chat, roster, Mute all, then one Leave button (Leave
+        // class / End class for everyone). Switch camera and the floating
+        // bubble are this app's own.
+        railMic = add(R.drawable.ui_mic_off, "Turn microphone on", 0) { ensureMicThenToggle() }
         railMic.setOnLongClickListener {
             toggleVoiceFocus()
             true
         }
-        railCamera = add(R.drawable.ic_videocam_off, "Turn camera on") { ensureCameraThenToggle() }
-        railSwitch = add(R.drawable.ic_cameraswitch, "Switch camera") { switchCamera() }
-        railChat = add(R.drawable.ic_chat, "Chat", 14) { togglePanel(ClassPanel.Kind.CHAT) }
-        railRoster = add(R.drawable.ic_group, "Students and waiting room") { togglePanel(ClassPanel.Kind.ROSTER) }
-        railMuteAll = add(R.drawable.ic_volume_off, "Mute all students", 14) { muteStudents(true) }
-        railAllowUnmute = add(R.drawable.ic_record_voice_over, "Allow all students to unmute") { muteStudents(false) }
+        railCamera = add(R.drawable.ui_cam_off, "Turn camera on") { ensureCameraThenToggle() }
+        railCamera.setOnLongClickListener {
+            cameraOptions()
+            true
+        }
+        railSwitch = add(R.drawable.ui_rotate, "Switch camera") { switchCamera() }
+        railShare = add(R.drawable.ui_screen, "Share screen", 14) { onShareButton() }
+        railBoard = add(R.drawable.ui_board, "Whiteboard") { if (wbHost != null) showWhiteboardView() else openWhiteboard() }
+        railChat = add(R.drawable.ui_chat, "Chat", 14) { togglePanel(ClassPanel.Kind.CHAT) }
+        railRoster = add(R.drawable.ui_users, "Roster") { togglePanel(ClassPanel.Kind.ROSTER) }
+        railMuteAll = add(R.drawable.ui_speaker_off, "Mute all students", 14) { muteStudents(true) }
         railBubble = add(R.drawable.ic_bubble, "Floating bubble") { onOverlayButton() }
-        railLeave = add(R.drawable.ic_logout, "Leave (class keeps running)", 14) { lifecycleScope.launch { leaveClass() } }
-        railEnd = add(R.drawable.ic_call_end, "End class for everyone") { confirmEnd() }
-        railEnd.setStyle(RailButton.Style.DANGER)
+        railLeave = add(R.drawable.ui_leave, "Leave or end the class", 14) { leaveMenu() }
+        railLeave.setStyle(RailButton.Style.DANGER)
 
         tileGrid = TileGrid(this)
-        repeat(1 + ClassLogic.STUDENT_TILES) { i ->
+        repeat(1 + ClassLogic.HOME_STUDENT_TILES) { i ->
             val tile = VideoTile(this)
             if (i > 0) {
                 tile.isClickable = true
@@ -1365,26 +1657,23 @@ class MainActivity : AppCompatActivity() {
     private val panelListener = object : ClassPanel.Listener {
         override fun onClosePanel() = closePanel()
         override fun onSendChat(text: String, to: String?) = sendChat(text, to)
-        override fun onAdmit(participantId: String) = admitOne(participantId)
-        override fun onAdmitAll() = admitAll()
+        override fun onMuteAll() = muteStudents(true)
+        override fun onRemove(participantId: String) = studentAction("Could not remove the student. Please retry.") {
+            it.removeStudent(code, participantId)
+            runOnUiThread { showToast("Student removed from the class. They can join again from the school app.") }
+        }
         override fun onMuteStudent(participantId: String, muted: Boolean) = studentAction("Could not change the microphone") {
             it.muteOne(code, participantId, muted)
         }
         override fun onPinStudent(participantId: String, pinned: Boolean) = pinStudent(participantId, pinned)
         override fun onLowerHand(participantId: String) = studentAction("Could not lower the hand") { it.lowerHand(code, participantId) }
-        override fun onWaitingRoom(on: Boolean) {
-            waitingRoomOn = on
-            showToast(if (on) "Waiting room on: you admit each student." else "Waiting room off: students enter directly, muted.")
-            studentAction("Could not change the waiting room") { it.setWaitingRoom(code, on) }
-        }
         override fun onSpotlight(participantId: String?) = studentAction("Could not change the spotlight") { it.spotlight(code, participantId) }
         override fun onDrawAllow(participantId: String) {
-            if (!canAllowDraw()) return showError("Share your screen or the whiteboard first")
-            studentAction("Could not allow drawing") { it.draw(code, "allow", participantId) }
+            // Students annotate the whiteboard only (server rule, Nov 26).
+            if (wbHost == null) return showError("Open the whiteboard to let students annotate")
+            studentAction("Could not allow annotating") { it.draw(code, "allow", participantId) }
         }
-        override fun onDrawDeny(participantId: String) = studentAction("Could not answer the request") { it.draw(code, "revoke", participantId) }
-        override fun onDrawRevoke(participantId: String?) = studentAction("Could not stop the drawing") { it.draw(code, "revoke", participantId) }
-        override fun onDrawClear() = studentAction("Could not clear the drawing") { it.draw(code, "clear") }
+        override fun onDrawRevoke(participantId: String?) = studentAction("Could not stop annotating") { it.draw(code, "revoke", participantId) }
     }
 
     private fun renderRosterPanel() {
@@ -1392,20 +1681,19 @@ class MainActivity : AppCompatActivity() {
         if (panelKind != ClassPanel.Kind.ROSTER) return
         p.renderRoster(
             ClassPanel.Roster(
-                waiting = waitingList,
                 students = students,
                 pinsFull = students.count { it.pinned } >= maxVisible,
-                waitingRoomOn = waitingRoomOn,
                 spotlightId = spotlightId,
                 spotlightName = spotlightName,
                 micQueue = micQueue,
-                canAllowDraw = canAllowDraw(),
+                micLive = micLiveIdentities(),
+                whiteboardOpen = wbHost != null,
             ),
         )
     }
 
     /** Run a teacher action against the API, then refresh the class state. */
-    private fun studentAction(errorText: String, admitting: Boolean = false, block: (ClassroomApi) -> Unit) {
+    private fun studentAction(errorText: String, block: (ClassroomApi) -> Unit) {
         val client = api ?: return
         lifecycleScope.launch {
             try {
@@ -1414,13 +1702,50 @@ class MainActivity : AppCompatActivity() {
             } catch (e: SessionEndedException) {
                 sessionEnded(e)
             } catch (e: Exception) {
-                if (admitting && (e as? ApiException)?.status == 409) showError(Realtime.classFullMessage(e.message))
-                else showError(e.message ?: errorText)
+                showError(e.message ?: errorText)
             }
         }
     }
 
-    private fun admitOne(participantId: String) = studentAction("Could not admit", admitting = true) { it.admit(code, participantId) }
+    /** LiveKit identities with their microphone on now (roster: allowed vs live). */
+    private fun micLiveIdentities(): Set<String> =
+        room?.remoteParticipants?.values?.filter { it.isMicrophoneEnabled }?.mapNotNull { it.identity?.value }?.toSet() ?: emptySet()
+
+    /** Next / previous page of student videos (server lib/videoPages). */
+    private fun turnVideoPage(delta: Int) = studentAction("Could not change the page of student videos. Please retry.") { it.videoPage(code, delta) }
+
+    /** Raised-hands strip: unmute the first student and lower the hand (web "Let … speak"). */
+    private fun letFirstHandSpeak() {
+        val first = ClassLogic.sortRoster(students).firstOrNull { it.handRaised } ?: return
+        studentAction("Could not give ${first.name} the floor") {
+            it.muteOne(code, first.id, false)
+            it.lowerHand(code, first.id)
+        }
+    }
+
+    private fun renderHands() {
+        val hands = ClassLogic.sortRoster(students).filter { it.handRaised }
+        val first = hands.firstOrNull()
+        binding.handsBanner.visibility = if (first != null) View.VISIBLE else View.GONE
+        if (first == null) return
+        binding.handsText.text = if (hands.size > 1) "\u270B ${first.name} and ${hands.size - 1} more" else "\u270B ${first.name} raised a hand"
+        binding.letSpeakButton.text = "Let ${first.name.substringBefore(' ')} speak"
+        binding.letSpeakButton.contentDescription = "Unmute ${first.name} and lower the hand"
+        binding.handsBanner.contentDescription = "${binding.handsText.text}. Tap to open the roster."
+    }
+
+    /** One Leave button (web LeaveEndMenu): Leave class (it keeps running) or End class for everyone. */
+    private fun leaveMenu() {
+        PopupMenu(this, railLeave).apply {
+            menu.add(0, 1, 0, "Leave class")
+            menu.add(0, 2, 1, "End class for everyone")
+            setOnMenuItemClickListener { item ->
+                if (item.itemId == 1) lifecycleScope.launch { leaveClass() } else confirmEnd()
+                true
+            }
+            show()
+        }
+    }
 
     private fun pinStudent(participantId: String, pinned: Boolean) {
         if (pinned && students.count { it.pinned } >= maxVisible) {
@@ -1455,7 +1780,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderRail() {
         if (!::railShare.isInitialized) return
         val connected = room != null && room?.state == Room.State.CONNECTED
-        railShare.setIcon(if (sharing && !sharePaused) R.drawable.ic_stop_screen_share else R.drawable.ic_screen_share)
+        railShare.setIcon(R.drawable.ui_screen)
         railShare.label = when {
             sharing && sharePaused -> "Share paused. Tap to resume or stop"
             sharing -> "Sharing. Tap to pause or stop"
@@ -1472,12 +1797,12 @@ class MainActivity : AppCompatActivity() {
         railBoard.setStyle(if (wbHost != null) RailButton.Style.ACTIVE else RailButton.Style.NEUTRAL)
         railBoard.label = if (wbHost != null) "Whiteboard open. Tap to show it" else "Open the whiteboard"
         railBoard.isEnabled = connected || wbHost != null
-        railMic.setIcon(if (micOn) R.drawable.ic_mic else R.drawable.ic_mic_off)
+        railMic.setIcon(if (micOn) R.drawable.ui_mic else R.drawable.ui_mic_off)
         railMic.label = (if (micOn) "Microphone on. Tap to mute" else "Microphone off. Tap to speak") +
             if (voiceFocus.on) ". Voice focus on (long-press to turn off)" else ". Long-press for voice focus"
         railMic.setStyle(if (micOn) RailButton.Style.ON else RailButton.Style.OFF_WARN)
         railMic.isEnabled = connected
-        railCamera.setIcon(if (cameraOn) R.drawable.ic_videocam else R.drawable.ic_videocam_off)
+        railCamera.setIcon(if (cameraOn) R.drawable.ui_cam else R.drawable.ui_cam_off)
         railCamera.label = if (cameraOn) "Camera on. Tap to turn off" else "Camera off. Tap to turn on"
         railCamera.setStyle(if (cameraOn) RailButton.Style.ON else RailButton.Style.OFF_WARN)
         railCamera.isEnabled = connected
@@ -1486,9 +1811,9 @@ class MainActivity : AppCompatActivity() {
         railChat.setStyle(if (panelKind == ClassPanel.Kind.CHAT) RailButton.Style.ACTIVE else RailButton.Style.NEUTRAL)
         railChat.setBadge(unreadChat, 0xFF3B82F6.toInt())
         railRoster.setStyle(if (panelKind == ClassPanel.Kind.ROSTER) RailButton.Style.ACTIVE else RailButton.Style.NEUTRAL)
-        railRoster.setBadge(waitingList.size + handsRaised + students.count { it.drawRequested && !it.drawing })
+        // Raised hands and fullscreen alerts are the roster's badge, like the website.
+        railRoster.setBadge(handsRaised + focusAlerts)
         railMuteAll.isEnabled = room != null
-        railAllowUnmute.isEnabled = room != null
         val canOverlay = Settings.canDrawOverlays(this)
         railBubble.label = when {
             !canOverlay -> "Floating bubble: needs permission"
@@ -1502,33 +1827,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun onSpeakers(speakers: List<Participant>) {
         val local = room?.localParticipant
-        speakingId = null
-        for (p in speakers) {
-            if (p === local) continue
-            val id = p.identity?.value ?: continue
-            if (id.startsWith("teacher")) continue
-            if (p.isMicrophoneEnabled) {
-                stickySpeakers.add(id)
-                if (speakingId == null) speakingId = id
-            } else {
-                stickySpeakers.remove(id)
-            }
-        }
+        speakingId = speakers.firstOrNull { p -> p !== local && p.identity?.value?.startsWith("teacher") == false && p.isMicrophoneEnabled }?.identity?.value
         renderVideos()
-    }
-
-    /** Rolling rotation among students who are not pinned or speaking (8 s, as on the web). */
-    private fun startRotation() {
-        rotationJob?.cancel()
-        rotationJob = lifecycleScope.launch {
-            while (isActive) {
-                delay(8000)
-                // Nobody sees the tiles while the app is in the background.
-                if (!appVisible) continue
-                rotationOrder = ClassLogic.rotate(rotationOrder)
-                renderVideos()
-            }
-        }
     }
 
     /**
@@ -1551,18 +1851,17 @@ class MainActivity : AppCompatActivity() {
         )
         val byIdentity = HashMap<String, io.livekit.android.room.participant.RemoteParticipant>()
         r?.remoteParticipants?.values?.forEach { p -> p.identity?.value?.let { byIdentity[it] = p } }
-        // Drop sticky speakers who left or muted themselves.
-        stickySpeakers.retainAll { id -> byIdentity[id]?.isMicrophoneEnabled == true }
         fun cameraPub(id: String) = byIdentity[id]?.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication
         val visibleSet = visibleIdentities.toSet()
         val pool = byIdentity.keys.filter { id ->
             !id.startsWith("teacher") && (visibleSet.isEmpty() || id in visibleSet) && cameraPub(id)?.muted == false
         }
-        // Keep a stable rotation order; new publishers join at the end.
-        rotationOrder = rotationOrder.filter { it in pool } + pool.filter { it !in rotationOrder }.shuffled()
+        // Tile order = the server's page order (pins, then this page in roster
+        // order). Nothing rotates on the device (web, Nov 29).
         val spot = students.firstOrNull { it.id == spotlightId }?.identity
         val pins = listOfNotNull(spot) + ClassLogic.pinOrder(students).filter { it != spot }
-        val shown = ClassLogic.pickTiles(pool, pins, speakingId, stickySpeakers, rotationOrder, ClassLogic.STUDENT_TILES)
+        val names = { id: String -> students.firstOrNull { it.identity == id }?.name ?: id }
+        val shown = ClassLogic.pageTiles(pool, pins, videoPage?.order ?: emptyList(), names, ClassLogic.HOME_STUDENT_TILES)
         // Subscribe only to the shown cameras, at the lowest layer.
         for ((id, _) in byIdentity) {
             val pub = cameraPub(id) ?: continue
@@ -1672,14 +1971,35 @@ class MainActivity : AppCompatActivity() {
             renderToolbar()
         }
 
-        override fun onAllowAllDraw() {
-            val ids = students.filter { it.drawRequested && !it.drawing }.map { it.id }
-            studentAction("Could not allow drawing") { c -> ids.forEach { c.draw(code, "allow", it) } }
+        override fun onAnnotate(on: Boolean) = setAnnotating(on)
+
+        override fun onAnnotateTool(highlighter: Boolean) {
+            val a = annotate ?: return
+            a.tool = if (highlighter) AnnotateOverlay.Tool.HIGHLIGHTER else AnnotateOverlay.Tool.PEN
+            a.setDrawing(true)
+            renderToolbar()
         }
 
-        override fun onClearDrawing() = studentAction("Could not clear the drawing") { it.draw(code, "clear") }
+        override fun onAnnotateColor() {
+            val a = annotate ?: return
+            a.color = AnnotateOverlay.nextColor(a.color)
+            renderToolbar()
+        }
 
-        override fun onStopDrawing() = studentAction("Could not stop the drawing") { it.draw(code, "revoke") }
+        override fun onAnnotateUndo() {
+            annotate?.undo()
+        }
+
+        override fun onAnnotateClear() {
+            annotate?.clear()
+        }
+
+        override fun onAnnotateMode(drawing: Boolean) {
+            annotate?.setDrawing(drawing)
+            renderToolbar()
+        }
+
+        override fun onPhoneSound(on: Boolean) = setPhoneSound(on)
 
         override fun onRectChanged(rect: IntRect?) {
             updateDisplaySize()
@@ -1724,13 +2044,16 @@ class MainActivity : AppCompatActivity() {
             ToolbarState(
                 sharing = sharing && !sharePaused,
                 micOn = micOn,
-                waiting = waitingList.size,
                 hands = handsRaised,
                 unreadChat = unreadChat,
                 focusAlerts = focusAlerts,
                 maskOn = maskProcessor.enabled,
-                drawRequests = students.count { it.drawRequested && !it.drawing },
-                drawing = students.count { it.drawing },
+                annotating = annotating && annotate?.shown == true,
+                annotateDrawing = annotate?.drawing ?: true,
+                annotateHighlighter = annotate?.tool == AnnotateOverlay.Tool.HIGHLIGHTER,
+                annotateColor = annotate?.color ?: AnnotateOverlay.COLORS[0],
+                annotateCanUndo = annotate?.canUndo == true,
+                phoneSound = if (Build.VERSION.SDK_INT >= 29) shareAudio != null else null,
             ),
         )
     }
@@ -1751,20 +2074,6 @@ class MainActivity : AppCompatActivity() {
                 sessionEnded(e)
             } catch (e: Exception) {
                 showError(e.message ?: "Could not change student microphones")
-            }
-        }
-    }
-
-    private fun admitAll() {
-        lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.IO) { api?.admitAll(code) }
-                refreshState()
-            } catch (e: SessionEndedException) {
-                sessionEnded(e)
-            } catch (e: Exception) {
-                if ((e as? ApiException)?.status == 409) showError(Realtime.classFullMessage(e.message))
-                else showError(e.message ?: "Could not admit students")
             }
         }
     }
@@ -1839,9 +2148,8 @@ class MainActivity : AppCompatActivity() {
         wbStoreJob?.cancel()
         renderRail()
         updateToolbar()
-        waitingList = emptyList()
         students = emptyList()
-        rotationJob?.cancel()
+        videoPage = null
         closePanel()
         chatIds = emptyList()
         chatMessages = emptyList()
@@ -1897,17 +2205,15 @@ class MainActivity : AppCompatActivity() {
             loadHome()
             return false
         }
-        val waiting = state.optJSONArray("waiting") ?: JSONArray()
-        renderWaiting(waiting)
-        waitingList = (0 until waiting.length()).map {
-            val w = waiting.getJSONObject(it)
-            w.optString("id") to w.optString("displayName", "Student")
-        }
+        val before = students
         students = ClassLogic.parseStudents(state.optJSONArray("admitted"))
+        noteAttention(before, students)
+        videoPage = ClassLogic.parseVideoPage(state.optJSONObject("videoPage"))
+        renderHands()
+        renderPager()
         handsRaised = students.count { it.handRaised }
         focusAlerts = students.count { it.focusAlert }
-        maxVisible = state.optInt("maxVisibleVideos", ClassLogic.STUDENT_TILES).coerceIn(1, 6)
-        waitingRoomOn = state.optBoolean("waitingRoomOn", true)
+        maxVisible = state.optInt("maxVisibleVideos", ClassLogic.HOME_STUDENT_TILES).coerceIn(1, 6)
         val spot = state.optJSONObject("spotlight")
         spotlightId = spot?.optString("participantId")?.takeIf { it.isNotBlank() }
         spotlightName = spot?.optString("name")?.takeIf { it.isNotBlank() }
@@ -1919,8 +2225,6 @@ class MainActivity : AppCompatActivity() {
         if (wbServerOn && wbHost == null && !wbClosing) openWhiteboard(fromServerState = true)
         val vis = state.optJSONArray("visibleIdentities") ?: JSONArray()
         visibleIdentities = (0 until vis.length()).map { vis.optString(it) }
-        // Students muted by the teacher drop their sticky speaker slot.
-        students.filter { it.muted }.forEach { stickySpeakers.remove(it.identity) }
         renderToolbar()
         renderRail()
         renderVideos()
@@ -1928,21 +2232,28 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    private fun renderWaiting(waiting: JSONArray) {
-        val n = waiting.length()
-        val first = if (n > 0) waiting.getJSONObject(0).optString("displayName", "A student") else ""
-        if (n > knownWaiting && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            notifyWaiting(if (n == 1) "$first is waiting to join" else "$n students are waiting to join")
+    private fun renderPager() {
+        val pg = videoPage
+        binding.filmTitle.text = if (pg != null && pg.total > 0) "${pg.total} student camera${if (pg.total == 1) "" else "s"} on" else "Class videos"
+        val many = pg != null && pg.pages > 1
+        for (v in listOf(binding.prevPageButton, binding.pageLabel, binding.nextPageButton)) v.visibility = if (many) View.VISIBLE else View.GONE
+        if (pg != null) {
+            binding.pageLabel.text = "${pg.page + 1}/${pg.pages}"
+            binding.pageLabel.contentDescription = "Student videos, page ${pg.page + 1} of ${pg.pages}"
         }
-        knownWaiting = n
-        binding.waitingBanner.visibility = if (n > 0) View.VISIBLE else View.GONE
-        binding.waitingText.text = if (n == 1) "$first is waiting" else "$n students waiting"
-        binding.admitAllButton.text = if (n == 1) "Admit" else "Admit all"
-        binding.waitingBanner.contentDescription = "${binding.waitingText.text}. Tap to see the waiting room."
+    }
+
+    /** New raised hands while the app is in the background: a notification (vibrates), like the web tab title. */
+    private fun noteAttention(before: List<StudentInfo>, after: List<StudentInfo>) {
+        if (appVisible && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        val had = before.filter { it.handRaised }.map { it.id }.toSet()
+        val fresh = after.filter { it.handRaised && it.id !in had }
+        if (fresh.isEmpty() || before.isEmpty() && after.size > 1) return
+        notifyAttention(if (fresh.size == 1) "${fresh[0].name} raised a hand" else "${fresh.size} students raised a hand")
     }
 
     @SuppressLint("MissingPermission")
-    private fun notifyWaiting(text: String) {
+    private fun notifyAttention(text: String) {
         if (needsNotificationPermission()) return
         getSystemService(NotificationManager::class.java).notify(Notifications.WAITING_ID, Notifications.waiting(this, text))
     }
@@ -1971,7 +2282,13 @@ class MainActivity : AppCompatActivity() {
         } else {
             val seen = lastSeenChatId
             val idx = if (seen == null) -1 else ids.lastIndexOf(seen)
+            val before = unreadChat
             unreadChat = if (idx >= 0) ids.size - 1 - idx else if (seen == null) ids.size else minOf(ids.size, 9)
+            // A new message while the app is in the background: a notification (vibrates).
+            if (unreadChat > before && !appVisible && fresh.isNotEmpty()) {
+                val m = fresh.last()
+                if (m.optString("senderRole") == "STUDENT") notifyAttention("${m.optString("senderName").ifBlank { "A student" }}: ${m.optString("body").take(120)}")
+            }
             renderToolbar()
             renderRail()
         }
@@ -1988,6 +2305,9 @@ class MainActivity : AppCompatActivity() {
         listOf(binding.loginGroup, binding.homeGroup, binding.handoffGroup)
             .forEach { it.visibility = if (it === group) View.VISIBLE else View.GONE }
         val inClass = group === binding.classScreen
+        // The screen stays awake while a class is open (Nov 29).
+        if (inClass) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!inClass) closeWhiteboardView()
         binding.classScreen.visibility = if (inClass) View.VISIBLE else View.GONE
         binding.scroll.visibility = if (inClass) View.GONE else View.VISIBLE
@@ -2076,36 +2396,150 @@ class MainActivity : AppCompatActivity() {
         updateToolbar()
         startInk()
         try {
-            withContext(Dispatchers.IO) { api?.stage(code, "screen", desktopInk = inkOverlay?.shown == true) }
+            withContext(Dispatchers.IO) { api?.stage(code, "screen", desktopInk = false) }
         } catch (_: Exception) {
         }
     }
 
-    // ---- Student ink on the share -------------------------------------------
+    // ---- Teacher annotation on the share (Nov 29) ------------------------------
+    //
+    // Students draw on the whiteboard only (server rule, Nov 26). The teacher
+    // marks the shared screen on an overlay that is part of the capture.
 
-    /** Show allowed students' ink over the shared screen (burned into the capture, so students fade their copy). */
+    private fun setAnnotating(on: Boolean) {
+        if (on && !Settings.canDrawOverlays(this)) return openAppWith("Annotating needs \"Display over other apps\". Turn it on with the bubble button.")
+        annotating = on && sharing
+        startInk()
+        if (!annotating) annotate?.hide()
+        renderToolbar()
+    }
+
+    /** Show the annotation overlay while sharing (and annotating); the bubble stays above it. */
     private fun startInk() {
-        val o = inkOverlay ?: InkOverlay(applicationContext).also { inkOverlay = it }
-        if (!o.available) return
-        o.show()
-        o.update(inkStrokes)
-        val c = api ?: return
-        val cc = code
-        lifecycleScope.launch {
-            try {
-                val st = withContext(Dispatchers.IO) { c.drawState(cc) }
-                inkStrokes = Realtime.parseInkStrokes(st.optJSONArray("strokes"))
-                inkOverlay?.update(inkStrokes)
-            } catch (_: Exception) {
+        if (!annotating || !sharing || sharePaused) return
+        val a = annotate ?: AnnotateOverlay(applicationContext).also {
+            annotate = it
+            it.onChange = { renderToolbar() }
+        }
+        if (a.shown) return
+        a.show()
+        // Overlays stack in the order they are added: put the bubble back on top.
+        toolbar?.let {
+            if (it.isShowing) {
+                it.hide()
+                it.show()
             }
         }
     }
 
     private fun stopInk() {
-        inkOverlay?.hide()
+        annotate?.hide()
+        annotating = false
     }
 
-    private fun canAllowDraw() = (sharing && !sharePaused) || wbHost != null
+    // ---- Slide snapshots for Audio-only students -----------------------------
+
+    private var snapshotJob: Job? = null
+
+    private fun startSnapshots() {
+        snapshotJob?.cancel()
+        val cc = code
+        snapshotJob = lifecycleScope.launch {
+            var sent: ByteArray? = null
+            var lastUploadAt = 0L
+            var pending = false
+            delay(1_500)
+            while (isActive && sharing) {
+                if (!sharePaused) {
+                    // No frames while paused or on a still screen for long: give up after 3 s.
+                    val bmp = withTimeoutOrNull(3_000) {
+                        kotlinx.coroutines.suspendCancellableCoroutine<android.graphics.Bitmap?> { cont ->
+                            maskProcessor.snapshotRequest = { b -> if (cont.isActive) cont.resumeWith(Result.success(b)) }
+                        }
+                    }
+                    if (bmp == null) maskProcessor.snapshotRequest = null
+                    if (bmp != null) {
+                        val result = withContext(Dispatchers.Default) {
+                            val thumb = SlideSnapshots.thumb(bmp)
+                            val changed = SlideSnapshots.changed(sent, thumb)
+                            val now = System.currentTimeMillis()
+                            if (!SlideSnapshots.shouldUpload(changed, now, lastUploadAt, pending)) {
+                                Triple(thumb, null as String?, changed)
+                            } else {
+                                val out = java.io.ByteArrayOutputStream()
+                                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 62, out)
+                                var bytes = out.toByteArray()
+                                if (bytes.size > SlideSnapshots.MAX_BYTES * 0.9) {
+                                    out.reset()
+                                    bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 45, out)
+                                    bytes = out.toByteArray()
+                                }
+                                Triple(thumb, if (bytes.size <= SlideSnapshots.MAX_BYTES) android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) else null, changed)
+                            }
+                        }
+                        bmp.recycle()
+                        val (thumb, b64, changed) = result
+                        if (b64 == null) {
+                            if (changed) pending = true
+                        } else {
+                            try {
+                                withContext(Dispatchers.IO) { api?.snapshot(cc, b64, "image/jpeg") }
+                                lastUploadAt = System.currentTimeMillis()
+                                pending = false
+                                sent = thumb
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                }
+                delay(SlideSnapshots.CHECK_MS)
+            }
+        }
+    }
+
+    /** Share stopped: no stale picture for anyone. */
+    private fun stopSnapshots() {
+        val was = snapshotJob != null
+        snapshotJob?.cancel()
+        snapshotJob = null
+        maskProcessor.snapshotRequest = null
+        if (!was) return
+        val c = api ?: return
+        val cc = code
+        lifecycleScope.launch(Dispatchers.IO) {
+            try { c.clearSnapshot(cc) } catch (_: Exception) {}
+        }
+    }
+
+    // ---- Phone sound while sharing (Android 10+) -----------------------------
+
+    /**
+     * Sound from apps on the phone (a video playing) mixed into the teacher's
+     * microphone stream (LiveKit ScreenAudioCapturer, AudioPlaybackCapture).
+     * Apps that forbid capture stay silent. Sent while the mic is on.
+     */
+    private fun setPhoneSound(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 29) return
+        if (!on) {
+            shareAudio?.let { micTrack?.setAudioBufferCallback(null); it.releaseAudioResources() }
+            shareAudio = null
+            renderToolbar()
+            return
+        }
+        val projection = (screenTrack?.capturer as? livekit.org.webrtc.ScreenCapturerAndroid)?.mediaProjection
+        if (projection == null || !hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            return openAppWith("Phone sound needs the screen share and the microphone permission.")
+        }
+        val capturer = io.livekit.android.audio.ScreenAudioCapturer(projection)
+        shareAudio = capturer
+        if (!micOn) toggleMic() // the sound travels with the microphone stream
+        micTrack?.setAudioBufferCallback(capturer)
+        showToast("Phone sound on: students hear what plays on this phone (and your microphone).")
+        renderToolbar()
+    }
+
 
     private fun drawHolders(): Set<String> {
         val now = System.currentTimeMillis()
@@ -2123,18 +2557,9 @@ class MainActivity : AppCompatActivity() {
                 if (s is Realtime.Signal.DrawAllow) {
                     if (s.on) drawAllowed[s.identity] = s.until else drawAllowed.remove(s.identity)
                 }
-                if (s is Realtime.Signal.DrawReq && s.on && appVisible) showToast("A student asks to draw")
                 pollWake.trySend(Unit)
             }
-            Realtime.DRAW_TOPIC -> {
-                if (!sharing) return
-                val o = try { JSONObject(String(data, Charsets.UTF_8)) } catch (_: Exception) { return }
-                val p = Realtime.decodeInk(o) ?: return
-                if (!Realtime.inkTrusted(p, sender)) return
-                if (p is Realtime.Ink.Pts && sender != null && sender !in drawHolders()) return
-                Realtime.applyInk(inkStrokes, p)
-                inkOverlay?.update(inkStrokes)
-            }
+            // Student ink on a shared screen was removed (server, Nov 26): only the whiteboard takes it.
             Wb.TOPIC -> {
                 val h = wbHost ?: return
                 if (h.receive(data, sender, drawHolders())) {
@@ -2208,6 +2633,16 @@ class MainActivity : AppCompatActivity() {
         screen.board.me = "teacher"
         // Laser pointer: lossy data on the board topic (a late laser point is useless).
         screen.board.onLaser = { pts -> room?.let { r -> sendWbLossy(r, WbCodec.laserPacket(pts)) } }
+        // Pictures stored for the class (asset:<id>) that this device did not upload itself.
+        screen.board.assetFetcher = { id ->
+            val c = api
+            val cc = code
+            lifecycleScope.launch {
+                val bytes = withContext(Dispatchers.IO) { try { c?.whiteboardAssetBytes(cc, id) } catch (_: Exception) { null } }
+                val bmp = bytes?.let { withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) } }
+                if (bmp != null) screen.board.assetArrived(id, bmp)
+            }
+        }
         if (screen.parent == null) {
             // Under the panels / toast so chat and the roster still open over the board.
             binding.classScreen.addView(screen, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -2332,11 +2767,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderBoardButtons() {
         val s = wbScreen ?: return
-        s.micButton.setIcon(if (micOn) R.drawable.ic_mic else R.drawable.ic_mic_off)
+        s.micButton.setIcon(if (micOn) R.drawable.ui_mic else R.drawable.ui_mic_off)
         s.micButton.setStyle(if (micOn) RailButton.Style.ON else RailButton.Style.OFF_WARN)
         s.micButton.label = if (micOn) "Microphone on. Tap to mute" else "Microphone off. Tap to speak"
         s.chatButton.setBadge(unreadChat, 0xFF3B82F6.toInt())
-        s.rosterButton.setBadge(waitingList.size + handsRaised + students.count { it.drawRequested && !it.drawing })
+        s.rosterButton.setBadge(handsRaised + focusAlerts)
     }
 
     private val boardListener = object : WhiteboardScreen.Listener {
@@ -2376,9 +2811,21 @@ class MainActivity : AppCompatActivity() {
         override fun onBoardChanged() = scheduleWbSave()
         override fun onBoardInsertImage() {
             try {
-                boardImagePicker.launch("image/*")
+                boardImagePicker.launch(arrayOf("image/*", "application/pdf"))
             } catch (_: Exception) {
                 showError("No app on this device can pick a picture.")
+            }
+        }
+        override fun onBoardTakePhoto() {
+            if (!hasPermission(Manifest.permission.CAMERA)) return cameraPermission.launch(Manifest.permission.CAMERA)
+            try {
+                val dir = java.io.File(cacheDir, "photos").apply { mkdirs() }
+                val file = java.io.File(dir, "board-${System.currentTimeMillis()}.jpg")
+                val uri = androidx.core.content.FileProvider.getUriForFile(this@MainActivity, "$packageName.files", file)
+                photoUri = uri
+                boardPhoto.launch(uri)
+            } catch (e: Exception) {
+                showError("The camera could not be opened.")
             }
         }
         override fun onBoardExport(pdf: Boolean) {
@@ -2437,11 +2884,14 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "ClassroomTeacher"
+        /** Camera and microphone stream name (web SelectivePublisher AV_STREAM): lip sync. */
+        const val AV_STREAM = "av"
         /** LiveKit data topics sent by the web server (see apps/web lib/pollPolicy.ts, Chat.tsx). */
         private const val STATE_TOPIC = "cls-state"
         private const val CHAT_TOPIC = "chat"
         /** Session renewal interval (the server's idle limit is 24 h). */
         private const val RENEW_MS = 30 * 60_000L
+        private const val KEY_DND_ASKED = "dnd_asked"
         private const val PREFS = "classroom_teacher"
         private const val KEY_SERVER = "server"
         private const val KEY_EMAIL = "email"

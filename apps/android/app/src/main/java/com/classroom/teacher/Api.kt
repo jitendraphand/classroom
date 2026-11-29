@@ -37,6 +37,9 @@ data class ClassChoice(
     val timeLabel: String,
     val canStart: Boolean,
     val live: Boolean,
+    /** Start time (ISO) for the "class starting soon" reminder. */
+    val start: String? = null,
+    val mine: Boolean = true,
 )
 
 /** A grade on one campus the teacher may start an ad-hoc class for (the server needs the campus too). */
@@ -53,6 +56,8 @@ data class Schedule(
     val activeLabel: String?,
     val today: List<ClassChoice>,
     val grades: List<GradeChoice>,
+    /** Every class of mine in the answer (today and the next days), for reminders. */
+    val upcoming: List<ClassChoice> = emptyList(),
 )
 
 /**
@@ -133,20 +138,22 @@ class ClassroomApi(rawBase: String) {
         val active = res.optJSONObject("active")
         val classes = res.optJSONArray("classes") ?: JSONArray()
         val today = ArrayList<ClassChoice>()
+        val upcoming = ArrayList<ClassChoice>()
         for (i in 0 until classes.length()) {
             val c = classes.getJSONObject(i)
-            if (c.optString("date") != todayDate) continue
             val session = c.optJSONObject("session")
-            today.add(
-                ClassChoice(
-                    key = c.optString("key"),
-                    subject = c.optString("subject"),
-                    audience = c.optString("audience"),
-                    timeLabel = "${c.optString("startLabel")}–${c.optString("endLabel")}",
-                    canStart = c.optBoolean("canStart"),
-                    live = session?.optBoolean("live") == true,
-                ),
+            val choice = ClassChoice(
+                key = c.optString("key"),
+                subject = c.optString("subject"),
+                audience = c.optString("audience"),
+                timeLabel = "${c.optString("startLabel")}–${c.optString("endLabel")}",
+                canStart = c.optBoolean("canStart"),
+                live = session?.optBoolean("live") == true,
+                start = c.optString("start").takeIf { it.isNotBlank() && it != "null" },
+                mine = c.optBoolean("mine", true),
             )
+            if (choice.mine) upcoming.add(choice)
+            if (c.optString("date") == todayDate) today.add(choice)
         }
         val grades = ArrayList<GradeChoice>()
         val gc = res.optJSONArray("gradeChoices") ?: JSONArray()
@@ -167,28 +174,69 @@ class ClassroomApi(rawBase: String) {
         val activeLabel = active?.let {
             listOf(it.optString("subject"), it.optString("audience")).filter { s -> s.isNotBlank() }.joinToString(" · ")
         }
-        return Schedule(activeCode, activeLabel, today, grades)
+        return Schedule(activeCode, activeLabel, today, grades, upcoming)
     }
 
     fun startScheduled(key: String): JSONObject =
         call("POST", "/api/teacher/sessions/start", JSONObject().put("kind", "scheduled").put("key", key))
 
-    fun startAdHoc(campus: String, grade: String, division: String?, subject: String): JSONObject {
-        val body = JSONObject().put("kind", "adhoc").put("campus", campus).put("grade", grade)
-        if (division == null) body.put("allDivisions", true).put("divisions", JSONArray())
-        else body.put("allDivisions", false).put("divisions", JSONArray().put(division))
+    /** Ad-hoc class (web dashboard, Nov 25): one grade, any mix of campuses and divisions. No camera-count choice. */
+    fun startAdHoc(campuses: List<String>, grade: String, divisions: List<String>, allDivisions: Boolean, subject: String): JSONObject {
+        val body = JSONObject().put("kind", "adhoc").put("campus", campuses.first()).put("campuses", JSONArray(campuses)).put("grade", grade)
+        body.put("allDivisions", allDivisions).put("divisions", JSONArray(if (allDivisions) emptyList() else divisions))
         if (subject.isNotBlank()) body.put("subject", subject)
         return call("POST", "/api/teacher/sessions/start", body)
     }
 
     fun state(code: String): JSONObject = call("GET", "/api/rooms/${code.uppercase()}/state", null)
 
-    fun admit(code: String, participantId: String) {
-        call("POST", "/api/rooms/${code.uppercase()}/admit", JSONObject().put("participantIds", JSONArray().put(participantId)))
+    /** Remove a student from the class (no waiting room since Nov 28; they may join again from the school app). */
+    fun removeStudent(code: String, participantId: String) {
+        call("POST", "/api/rooms/${code.uppercase()}/leave", JSONObject().put("participantId", participantId))
     }
 
-    fun admitAll(code: String) {
-        call("POST", "/api/rooms/${code.uppercase()}/admit", JSONObject().put("all", true))
+    /** Next / previous page of student videos (server lib/videoPages). */
+    fun videoPage(code: String, delta: Int) {
+        call("POST", "/api/rooms/${code.uppercase()}/video-page", JSONObject().put("delta", delta))
+    }
+
+    /** Slide snapshot for students in "Audio only" (web lib/slideSnapshot): the latest still of the share. */
+    fun snapshot(code: String, base64: String, type: String) {
+        call("POST", "/api/rooms/${code.uppercase()}/snapshot", JSONObject().put("image", base64).put("type", type))
+    }
+
+    fun clearSnapshot(code: String) {
+        call("DELETE", "/api/rooms/${code.uppercase()}/snapshot", null)
+    }
+
+    /** A stored whiteboard picture's bytes (the board shows `asset:<id>` items from other devices). */
+    fun whiteboardAssetBytes(code: String, id: String): ByteArray? {
+        if (!Regex("^[A-Za-z0-9_-]{1,80}$").matches(id)) return null
+        ServerAddress.problem(base)?.let { throw ApiException(it) }
+        val builder = Request.Builder().url("$base/api/rooms/${code.uppercase()}/whiteboard/asset/$id").get()
+        teacherCookie?.let { builder.header("Cookie", it) }
+        client.newCall(builder.build()).execute().use { res ->
+            if (!res.isSuccessful) return null
+            if (res.header("Content-Type")?.startsWith("image/") != true) return null
+            return res.body?.bytes()
+        }
+    }
+
+    /** Whiteboard picture / PDF page, stored once for the class: returns its asset id (items use `asset:<id>`). */
+    fun whiteboardAsset(code: String, bytes: ByteArray, type: String): String? {
+        ServerAddress.problem(base)?.let { throw ApiException(it) }
+        val builder = Request.Builder().url("$base/api/rooms/${code.uppercase()}/whiteboard/asset")
+            .post(bytes.toRequestBody(type.toMediaType()))
+        teacherCookie?.let { builder.header("Cookie", it) }
+        client.newCall(builder.build()).execute().use { res ->
+            if (res.code == 401) {
+                teacherCookie = null
+                throw SessionEndedException(null)
+            }
+            val text = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw ApiException(runCatching { JSONObject(text).optString("error") }.getOrNull()?.ifBlank { null } ?: "Upload failed (${res.code})", res.code)
+            return runCatching { JSONObject(text).optString("id") }.getOrNull()?.takeIf { Regex("^[A-Za-z0-9_-]{1,80}$").matches(it) }
+        }
     }
 
     fun token(code: String): JSONObject = call("GET", "/api/rooms/${code.uppercase()}/token", null)
@@ -258,12 +306,7 @@ class ClassroomApi(rawBase: String) {
         call("POST", "/api/rooms/${code.uppercase()}/hand", JSONObject().put("participantId", participantId).put("raised", false))
     }
 
-    /** How many student cameras the server lets publish at once (1–6). */
-    /** Waiting room on/off for the running class session (off admits everyone waiting). */
-    fun setWaitingRoom(code: String, on: Boolean) {
-        call("PATCH", "/api/rooms/${code.uppercase()}/settings", JSONObject().put("waitingRoomOn", on))
-    }
-
+    /** How many student cameras the server lets publish at once (1–6): as many as are on screen. */
     fun setVideoCap(code: String, max: Int) {
         call("PATCH", "/api/rooms/${code.uppercase()}/settings", JSONObject().put("maxVisibleVideos", max))
     }

@@ -40,7 +40,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 100 + gitCommits
-        versionName = "1.2.0-$buildDate"
+        versionName = "1.3.0-$buildDate"
         buildConfigField("String", "DEFAULT_SERVER", "\"$defaultServer\"")
     }
 

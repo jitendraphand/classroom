@@ -76,15 +76,33 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    // View transform: the page fitted to the view, then the viewer-local zoom / pan.
+    // View transform (web long page, Nov 26): the page fills the view's width
+    // with a fixed top edge and scrolls down to Wb.BOARD_MAX_H. No zoom for
+    // the teacher (web, Nov 27).
     private var baseScale = 1f
-    private var baseX = 0f
-    private var baseY = 0f
-    private var zp = ZoomPan()
-    private val scale get() = baseScale * zp.s
-    private val tx get() = baseX * zp.s + zp.x
-    private val ty get() = baseY * zp.s + zp.y
-    val zoom get() = zp.s
+    /** Vertical scroll in view pixels (0 = top of the board). */
+    private var scrollPx = 0f
+    private val scale get() = baseScale
+    private val tx get() = 0f
+    private val ty get() = -scrollPx
+    val zoom get() = 1f
+
+    /** Board units currently at the top / bottom edge of the view. */
+    val visibleTop get() = (scrollPx / scale).toInt()
+    val visibleBottom get() = ((scrollPx + height) / scale).toInt()
+
+    private fun clampScroll(v: Float): Float = v.coerceIn(0f, max(0f, Wb.BOARD_MAX_H * scale - height))
+
+    fun scrollBy(dyPx: Float) {
+        scrollPx = clampScroll(scrollPx + dyPx)
+        invalidate()
+    }
+
+    /** Back to the top of the board (web "Back to the top"). */
+    fun scrollToTop() {
+        scrollPx = 0f
+        invalidate()
+    }
 
     // Cached layer of everything that is not moving.
     private var layer: Bitmap? = null
@@ -99,7 +117,7 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
     private var holdY = 0.0
     private var shapeStart: Pair<Double, Double>? = null
     private var shapeEnd: Pair<Double, Double>? = null
-    private var panFrom: Triple<Float, Float, ZoomPan>? = null
+    private var panFrom: Triple<Float, Float, Float>? = null
     private var pinch: FloatArray? = null
     private var lastStylusAt = 0L
     private var selMode: String? = null
@@ -116,45 +134,40 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        baseScale = max(0.01f, min(w.toFloat() / Wb.PAGE_W, h.toFloat() / Wb.PAGE_H))
-        baseX = (w - Wb.PAGE_W * baseScale) / 2
-        baseY = (h - Wb.PAGE_H * baseScale) / 2
-        zp = ZoomPan.clamp(zp, w.toFloat(), h.toFloat(), MIN_ZOOM)
+        val top = if (oldw > 0) scrollPx / baseScale else 0f
+        baseScale = max(0.01f, w.toFloat() / Wb.PAGE_W)
+        scrollPx = clampScroll(top * baseScale)
         layer = null
     }
 
     private fun toPage(x: Float, y: Float) = ((x - tx) / scale).toDouble() to ((y - ty) / scale).toDouble()
 
     // ---- zoom (toolbar) ----
-    fun zoomBy(factor: Float) {
-        zp = ZoomPan.zoomAt(zp, factor, width / 2f, height / 2f, width.toFloat(), height.toFloat(), MIN_ZOOM)
-        onZoom?.invoke(zp.s)
-        invalidate()
-    }
+    /** No zoom for the teacher (web, Nov 27): kept for callers, does nothing. */
+    @Suppress("UNUSED_PARAMETER")
+    fun zoomBy(factor: Float) = Unit
 
-    fun resetZoom() {
-        zp = ZoomPan.clamp(ZoomPan(), width.toFloat(), height.toFloat(), MIN_ZOOM)
-        onZoom?.invoke(zp.s)
-        invalidate()
-    }
+    fun resetZoom() = scrollToTop()
 
     // ---- drawing ----
     private fun parse(c: String) = try { Color.parseColor(c) } catch (_: Exception) { Color.BLACK }
 
-    private fun drawBackground(c: Canvas, bg: String) {
+    private fun drawBackground(c: Canvas, bg: String, y0: Float = 0f, y1: Float = Wb.PAGE_H.toFloat()) {
         fill.alpha = 255
         fill.style = Paint.Style.FILL
         fill.color = WbStyle.bgColor(bg).toInt()
         val pw = Wb.PAGE_W.toFloat()
-        val ph = Wb.PAGE_H.toFloat()
-        c.drawRect(0f, 0f, pw, ph, fill)
+        val ph = y1
+        // Patterns stay fixed to the page while it scrolls: start at the first step after y0.
+        fun first(step: Float) = max(step, kotlin.math.ceil(y0 / step) * step)
+        c.drawRect(0f, y0, pw, ph, fill)
         ui.style = Paint.Style.STROKE
         ui.pathEffect = null
         ui.alpha = 255
         when (bg) {
             "dots" -> {
                 fill.color = 0xFFB8C2CF.toInt()
-                var y = 40f
+                var y = first(40f)
                 while (y < ph) {
                     var x = 40f
                     while (x < pw) { c.drawCircle(x, y, 2.2f, fill); x += 40f }
@@ -165,25 +178,25 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
                 // Graph paper: a fine 20-unit grid with a darker line every 100 units.
                 ui.color = 0xFFE4E9F0.toInt(); ui.strokeWidth = 1f
                 var v = 20
-                while (v < Wb.PAGE_W) { if (v % 100 != 0) c.drawLine(v.toFloat(), 0f, v.toFloat(), ph, ui); v += 20 }
-                v = 20
-                while (v < Wb.PAGE_H) { if (v % 100 != 0) c.drawLine(0f, v.toFloat(), pw, v.toFloat(), ui); v += 20 }
+                while (v < Wb.PAGE_W) { if (v % 100 != 0) c.drawLine(v.toFloat(), y0, v.toFloat(), ph, ui); v += 20 }
+                v = first(20f).toInt()
+                while (v < ph) { if (v % 100 != 0) c.drawLine(0f, v.toFloat(), pw, v.toFloat(), ui); v += 20 }
                 ui.color = 0xFFB9C6D6.toInt(); ui.strokeWidth = 1.6f
                 v = 100
-                while (v < Wb.PAGE_W) { c.drawLine(v.toFloat(), 0f, v.toFloat(), ph, ui); v += 100 }
-                v = 100
-                while (v < Wb.PAGE_H) { c.drawLine(0f, v.toFloat(), pw, v.toFloat(), ui); v += 100 }
+                while (v < Wb.PAGE_W) { c.drawLine(v.toFloat(), y0, v.toFloat(), ph, ui); v += 100 }
+                v = first(100f).toInt()
+                while (v < ph) { c.drawLine(0f, v.toFloat(), pw, v.toFloat(), ui); v += 100 }
             }
             "grid", "lined" -> {
                 ui.color = if (bg == "grid") 0xFFD6DDE6.toInt() else 0xFFC9D7EE.toInt()
                 ui.strokeWidth = 1.5f
-                var y = 60f
+                var y = first(60f)
                 while (y < ph) { c.drawLine(0f, y, pw, y, ui); y += 60f }
                 if (bg == "grid") {
                     var x = 60f
-                    while (x < pw) { c.drawLine(x, 0f, x, ph, ui); x += 60f }
+                    while (x < pw) { c.drawLine(x, y0, x, ph, ui); x += 60f }
                 }
-                if (bg == "lined") { ui.color = 0xFFF2A7A7.toInt(); c.drawLine(120f, 0f, 120f, ph, ui) }
+                if (bg == "lined") { ui.color = 0xFFF2A7A7.toInt(); c.drawLine(120f, y0, 120f, ph, ui) }
             }
         }
     }
@@ -235,9 +248,8 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         stroke.strokeCap = if (s.tool == "hl") Paint.Cap.BUTT else Paint.Cap.ROUND
         stroke.strokeWidth = s.w.toFloat()
         stroke.pathEffect = null
-        if (pr != null && s.tool == "pen" && pr.size == pts.size / 2) {
-            drawPressure(c, pts, pr, s.w.toFloat())
-        } else if (pts.size == 2) {
+        // Uniform width like the web board (no pen pressure since Nov 27); `pr` is ignored.
+        if (pts.size == 2) {
             fill.style = Paint.Style.FILL
             fill.color = stroke.color; fill.alpha = stroke.alpha
             c.drawCircle(pts[0].toFloat(), pts[1].toFloat(), s.w / 2f, fill)
@@ -305,7 +317,30 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         }
     }
 
+    /**
+     * Pictures and PDF pages stored for the class (`asset:<id>`, web
+     * lib/whiteboardAssets): what this device uploaded is kept here; anything
+     * else is fetched once through [assetFetcher] (then the board repaints).
+     */
+    val assets = HashMap<String, Bitmap>()
+    private var assetsVersion = 0
+
+    /** A stored picture arrived: repaint (the cached layer key changes). */
+    fun assetArrived(id: String, bmp: Bitmap) {
+        assets[id] = bmp
+        assetsVersion++
+        invalidate()
+    }
+    var assetFetcher: ((String) -> Unit)? = null
+    private val asked = HashSet<String>()
+
     private fun image(it: Item.Image): Bitmap? {
+        if (it.src.startsWith("asset:")) {
+            val id = it.src.removePrefix("asset:")
+            assets[id]?.let { b -> return b }
+            if (asked.add(id)) assetFetcher?.invoke(id)
+            return null
+        }
         val key = it.id + ":" + it.src.length
         images.get(key)?.let { b -> return b }
         return try {
@@ -326,17 +361,18 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         c.save()
         c.translate(tx, ty)
         c.scale(scale, scale)
-        c.clipRect(0f, 0f, Wb.PAGE_W.toFloat(), Wb.PAGE_H.toFloat())
-        drawBackground(c, p.bg)
+        c.clipRect(0f, 0f, Wb.PAGE_W.toFloat(), Wb.BOARD_MAX_H.toFloat())
+        drawBackground(c, p.bg, visibleTop.toFloat(), visibleBottom.toFloat() + 1f)
         for (it in p.items) if (it.id !in skip) drawItem(c, it)
         c.restore()
     }
 
-    /** One page at full size (export): 1920×1080. */
-    fun renderPage(p: Page): Bitmap {
+    /** A screen-high band of the board at full width (export): 1920×1080 from [top] (default: what is on screen). */
+    fun renderPage(p: Page, top: Int = visibleTop): Bitmap {
         val bmp = Bitmap.createBitmap(Wb.PAGE_W, Wb.PAGE_H, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        drawBackground(c, p.bg)
+        c.translate(0f, -top.toFloat())
+        drawBackground(c, p.bg, top.toFloat(), (top + Wb.PAGE_H).toFloat())
         for (it in p.items) drawItem(c, it)
         return bmp
     }
@@ -351,7 +387,7 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         drawingId?.let { live.add(it) }
         val xf = selXf
         if (xf != null) live.addAll(selection)
-        val key = "${pg.id}|${pg.bg}|${h.version}|${live.sorted().joinToString(",")}|$scale|$tx|$ty|${width}x$height"
+        val key = "${pg.id}|${pg.bg}|${h.version}|a$assetsVersion|${live.sorted().joinToString(",")}|$scale|$tx|$ty|${width}x$height"
         val l = layer?.takeIf { it.width == width && it.height == height }
             ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { layer = it; layerKey = "" }
         if (key != layerKey) {
@@ -363,7 +399,7 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         canvas.save()
         canvas.translate(tx, ty)
         canvas.scale(scale, scale)
-        canvas.clipRect(0f, 0f, Wb.PAGE_W.toFloat(), Wb.PAGE_H.toFloat())
+        canvas.clipRect(0f, 0f, Wb.PAGE_W.toFloat(), Wb.BOARD_MAX_H.toFloat())
         val selSet = selection.toHashSet()
         for (it in pg.items) {
             if (it.id !in live) continue
@@ -508,19 +544,59 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         onLocalChange?.invoke()
     }
 
-    /** Insert a picture in the middle of the page, selected and ready to move (web insertImage). */
-    fun insertImage(src: Bitmap) {
-        val h = host() ?: return
-        val k = min(1f, 1280f / max(src.width, src.height))
-        val bmp = if (k < 1f) Bitmap.createScaledBitmap(src, max(1, (src.width * k).toInt()), max(1, (src.height * k).toInt()), true) else src
+    /** A picture's item source: an uploaded asset (`asset:<id>`) or, without upload, a small data URL. */
+    fun imageSource(bmp: Bitmap, upload: ((ByteArray) -> String?)?): String {
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
-        val url = "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        val fit = min(1f, min(Wb.PAGE_W * 0.7f / bmp.width, Wb.PAGE_H * 0.7f / bmp.height))
+        val bytes = out.toByteArray()
+        val asset = try { upload?.invoke(bytes) } catch (_: Exception) { null }
+        if (asset != null) {
+            assets[asset.removePrefix("asset:")] = bmp
+            return asset
+        }
+        return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+
+    /** Scale to at most [maxSide] px on the longest side. */
+    fun fitBitmap(src: Bitmap, maxSide: Int = 1280): Bitmap {
+        val k = min(1f, maxSide.toFloat() / max(src.width, src.height))
+        return if (k < 1f) Bitmap.createScaledBitmap(src, max(1, (src.width * k).toInt()), max(1, (src.height * k).toInt()), true) else src
+    }
+
+    /**
+     * PDF pages stacked down the long page from the visible top (web
+     * importPdf): each page ~85 % of the board width, with a thin outline.
+     * [srcs] are already uploaded sources with their pixel sizes.
+     */
+    fun insertPages(srcs: List<Triple<String, Int, Int>>) {
+        val h = host() ?: return
+        var y = visibleTop + 40
+        val ops = ArrayList<org.json.JSONObject>()
+        val w = (Wb.PAGE_W * 0.85f).toInt()
+        for ((src, pw, ph) in srcs) {
+            val hh = max(1, (ph * (w.toFloat() / max(1, pw))).toInt())
+            if (y + hh > Wb.BOARD_MAX_H) break
+            ops.add(WbOps.add(h.doc.currentPage().id, Item.Image(Wb.newId("t"), me, (Wb.PAGE_W - w) / 2, y, w, hh, src)))
+            y += hh + 40
+        }
+        if (ops.isEmpty()) return
+        h.local(ops)
+        onLocalChange?.invoke()
+        invalidate()
+    }
+
+    /** Insert a picture in the middle of the visible band, selected and ready to move (web insertImage). */
+    fun insertImage(src: Bitmap, prepared: String? = null) {
+        val h = host() ?: return
+        val bmp = fitBitmap(src)
+        if (prepared != null && prepared.startsWith("asset:")) assets[prepared.removePrefix("asset:")] = bmp
+        val url = prepared ?: imageSource(bmp, null)
+        val bandH = max(200, visibleBottom - visibleTop)
+        val fit = min(1f, min(Wb.PAGE_W * 0.7f / bmp.width, bandH * 0.7f / bmp.height))
         val w = max(1, (bmp.width * fit).toInt())
         val hh = max(1, (bmp.height * fit).toInt())
         val id = Wb.newId("t")
-        h.local(listOf(WbOps.add(h.doc.currentPage().id, Item.Image(id, me, (Wb.PAGE_W - w) / 2, (Wb.PAGE_H - hh) / 2, w, hh, url))))
+        h.local(listOf(WbOps.add(h.doc.currentPage().id, Item.Image(id, me, (Wb.PAGE_W - w) / 2, visibleTop + (bandH - hh) / 2, w, hh, url))))
         tool = Tool.SELECT
         setSelection(listOf(id))
         onLocalChange?.invoke()
@@ -549,10 +625,10 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
         val p0 = pinch
         if (p0 != null) {
             if (e.actionMasked == MotionEvent.ACTION_MOVE && e.pointerCount >= 2) {
-                zp = ZoomPan.pinch(zp, p0[0], p0[1], p0[2], p0[3], e.getX(0), e.getY(0), e.getX(1), e.getY(1), width.toFloat(), height.toFloat(), MIN_ZOOM)
+                // Two fingers scroll the long page (no zoom).
+                val dy = ((e.getY(0) + e.getY(1)) - (p0[1] + p0[3])) / 2f
+                scrollBy(-dy)
                 pinch = floatArrayOf(e.getX(0), e.getY(0), e.getX(1), e.getY(1))
-                onZoom?.invoke(zp.s)
-                invalidate()
             }
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) pinch = null
             return true
@@ -572,7 +648,7 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 when (t) {
-                    Tool.HAND -> panFrom = Triple(e.x, e.y, zp)
+                    Tool.HAND -> panFrom = Triple(e.x, e.y, scrollPx)
                     Tool.LASER -> laserAt(x, y)
                     Tool.PEN, Tool.HIGHLIGHT -> startStroke(pg, t, x, y, stylus, e.pressure)
                     Tool.ERASER -> eraseAt(pg, x, y)
@@ -587,8 +663,8 @@ class WhiteboardView(context: Context, private val host: () -> WbHost?, private 
             }
             MotionEvent.ACTION_MOVE -> {
                 when (t) {
-                    Tool.HAND -> panFrom?.let { (sx, sy, z0) ->
-                        zp = ZoomPan.panBy(z0, e.x - sx, e.y - sy, width.toFloat(), height.toFloat(), MIN_ZOOM)
+                    Tool.HAND -> panFrom?.let { (_, sy, s0) ->
+                        scrollPx = clampScroll(s0 - (e.y - sy))
                         invalidate()
                     }
                     Tool.LASER -> laserAt(x, y)

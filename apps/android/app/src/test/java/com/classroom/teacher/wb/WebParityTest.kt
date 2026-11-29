@@ -80,8 +80,8 @@ class WebParityTest {
         val widths = Regex("""export const WIDTHS = \[([^\]]*)]""").find(board)!!.groupValues[1].split(",").map { it.trim().toInt() }
         assertEquals(widths, WbStyle.WIDTHS)
         val render = read("render.ts")
-        // Pressure width rule: w * (0.35 + 0.9 * pr / 100).
-        assertEquals(true, render.contains("return w * (0.35 + (0.9 * pr) / 100);"))
+        // No pen pressure on the web board (Nov 27): strokes keep one width there, and here.
+        assertEquals(false, render.contains("0.9 * pr"))
         assertEquals(WbStyle.widthAt(10f, 0), 3.5f, 0.001f)
         assertEquals(WbStyle.widthAt(10f, 100), 12.5f, 0.001f)
     }

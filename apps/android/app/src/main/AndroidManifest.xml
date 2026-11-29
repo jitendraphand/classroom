@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Android 13+: runtime permission for notifications (share / waiting alerts). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Do Not Disturb while sharing (the teacher grants it once in Settings). -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
@@ -34,6 +36,7 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize|stateHidden">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -49,6 +52,11 @@
 
         <receiver
             android:name=".ShareStopReceiver"
+            android:exported="false" />
+
+        <!-- "Class starting soon" alarms (Reminders.kt). -->
+        <receiver
+            android:name=".ReminderReceiver"
             android:exported="false" />
 
         <!-- Whiteboard PNG / PDF exports handed to the share sheet. -->
