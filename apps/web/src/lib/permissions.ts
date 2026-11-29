@@ -22,6 +22,8 @@ export type PermissionBrowserKind =
   | 'desktop-chromium'
   | 'firefox'
   | 'safari-mac'
+  /** Another app's built-in browser (school app, WhatsApp, Instagram, Facebook…). */
+  | 'in-app'
   | 'other';
 
 export type MediaAccessIssue = {
@@ -33,7 +35,23 @@ export type MediaAccessIssue = {
   canRetry: boolean;
 };
 
+/**
+ * Opened inside another app's built-in browser (Nov 29). These often cannot
+ * use the camera or microphone at all (the app never forwards the request),
+ * and the browser's own settings are not reachable there. Android WebView
+ * marks itself "; wv)"; iOS in-app views lack the "Safari/" token that Safari,
+ * Chrome and Firefox on iOS all send; Facebook, Instagram, LINE and similar
+ * name themselves.
+ */
+export function isInAppBrowser(ua: string): boolean {
+  if (/FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|Snapchat|TikTok|musical_ly|Twitter/i.test(ua)) return true;
+  if (/Android/i.test(ua) && /; wv\)/.test(ua)) return true;
+  if (/iPhone|iPad|iPod/i.test(ua) && !/Safari\//.test(ua)) return true;
+  return false;
+}
+
 export function detectPermissionBrowser(ua: string, maxTouchPoints = 0): PermissionBrowserKind {
+  if (isInAppBrowser(ua)) return 'in-app';
   const isIOS =
     /iPhone|iPad|iPod|CriOS|FxiOS/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1);
   if (isIOS) return 'ios-safari';
@@ -50,6 +68,8 @@ export function permissionDeniedHint(media: MediaKind, browser: PermissionBrowse
   // own setting for the browser app (Nov 27: both are named, because a block in
   // the device settings never shows a popup either).
   switch (browser) {
+    case 'in-app':
+      return `This app's built-in browser cannot use the ${label.toLowerCase()}. Open the class link in Chrome (Android) or Safari (iPhone/iPad): use the app's ⋮ or share menu → "Open in browser".`;
     case 'chrome-android':
       return `Tap the tune/lock icon to the left of the address bar → Permissions → ${label} → Allow (or "Reset permissions"). If it is already allowed: Android Settings → Apps → Chrome → Permissions → ${label} → Allow. Then tap Try again.`;
     case 'ios-safari':
@@ -204,7 +224,7 @@ export function buildMediaIssue(opts: {
       kind,
       title: `${label} unavailable`,
       message: `This browser cannot open a ${lower} here.`,
-      hint: 'Use a current version of Chrome, Edge, Firefox, or Safari over https.',
+      hint: browser === 'in-app' ? permissionDeniedHint(opts.media, browser) : 'Use a current version of Chrome, Edge, Firefox, or Safari over https.',
       canRetry: false,
     };
   }

@@ -200,6 +200,21 @@ docker compose down -v
 - [ ] Join links show the public IP, not localhost
 
 
+## Upgrading an existing server: lip sync (2026-11-29)
+
+Camera and microphone now reach viewers as one stream, so browsers keep them
+in sync. This needs `room.sync_streams: true` in the LiveKit config, which the
+template now has. Regenerate the config (keys are kept) and restart LiveKit:
+
+```bash
+./scripts/sync-livekit-keys.sh
+docker compose up -d --force-recreate livekit
+```
+
+Media nodes (`docker-compose.media.yml`): the same setting is in
+`infra/livekit-media.example.yaml`; add `sync_streams: true` under `room:` in
+each node's config and restart it.
+
 ## Upgrading an existing server (secret rotation, 2026-09-30)
 
 An early commit of this repo contained a real LiveKit API secret in

@@ -215,6 +215,14 @@ teacher's video until the student is back; audio keeps playing.
   whatever the admin names it (A, B, Mahaveer…). Only grades 6–10 and the three
   campuses are created on a new server; divisions are never created
   automatically.
+- **Lip sync**: each person's camera and microphone are published as one
+  stream (`stream: "av"`) and LiveKit runs with `room.sync_streams: true`, so
+  browsers keep them in step (a little delay is added to whichever is early).
+  On desktops the camera is also held back by the noise-removal delay
+  (Chrome/Edge), so the voice is never behind the face.
+- **In-app browsers** (opened inside a school app, WhatsApp, Instagram…): the
+  camera/microphone notice tells the student to open the link in Chrome or
+  Safari, since those built-in browsers often cannot use them.
 - **Camera / microphone permission**: "Allow camera / microphone" asks the
   browser straight from the tap. If the browser still shows no popup (it was
   blocked, or Chrome stopped asking after the popup was closed a few times),

@@ -27,6 +27,7 @@ import {
   parseVoiceSettings,
   planLabel,
   planVoice,
+  voiceDelayEstimateMs,
   type VoiceEnv,
   type VoicePlan,
   type VoiceSettings,
@@ -126,6 +127,12 @@ function setStatus(s: VoiceStatus): void {
   status = s;
   statusListeners.forEach((fn) => fn());
 }
+/** How much the processed microphone currently lags the camera (ms; 0 = plain mic). See lib/videoDelay. */
+let activeVoiceDelayMs = 0;
+export function voiceDelayMs(): number {
+  return activeVoiceDelayMs;
+}
+
 export function voiceStatus(): VoiceStatus | null {
   return status;
 }
@@ -423,6 +430,7 @@ export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?:
   const plan = currentVoicePlan(isTeacher);
   const pick = device?.deviceId ? { deviceId: device.deviceId } : {};
   const plain = (note?: string) => {
+    activeVoiceDelayMs = 0;
     setStatus({ label: 'Browser noise suppression', active: false, note });
     return createLocalAudioTrack({ ...MIC_CAPTURE, ...pick });
   };
@@ -456,6 +464,7 @@ export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?:
     if (fellBack) return;
     fellBack = true;
     console.warn('voice processing off:', why);
+    activeVoiceDelayMs = 0;
     try {
       if (track.getProcessor()) await track.stopProcessor();
       // Captured without the browser's suppression: ask for it again.
@@ -468,6 +477,7 @@ export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?:
   try {
     track.setAudioContext(c);
     await track.setProcessor(new VoiceProcessor(plan, model, (why) => void fallBack(why)));
+    activeVoiceDelayMs = voiceDelayEstimateMs(plan);
     setStatus({ label: planLabel(plan), active: true });
   } catch (e) {
     await fallBack(e instanceof Error ? e.message : 'could not start');

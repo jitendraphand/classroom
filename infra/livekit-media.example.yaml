@@ -16,6 +16,11 @@ keys:
 # crashed-participant detection (that ping is hardcoded in v1.13.9; see
 # infra/livekit.example.yaml). rtc.ping_interval / rtc.ping_timeout are ignored.
 room:
+  # Lip sync (Nov 2026): a participant's camera and microphone go to viewers
+  # as ONE stream (the web app publishes both with stream "av"), so browsers
+  # keep them in sync. Without this every track got its own stream id and the
+  # audio and video jitter buffers drifted apart on real networks.
+  sync_streams: true
   auto_create: true
   empty_timeout: 300
   departure_timeout: 10

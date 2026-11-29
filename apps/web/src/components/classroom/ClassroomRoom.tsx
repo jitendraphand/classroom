@@ -106,6 +106,7 @@ import {
   IconStar,
   IconScreen,
   IconSearch,
+  IconUserMinus,
   IconUsers,
   IconVideo,
 } from '@/components/ui/Icons';
@@ -3214,9 +3215,14 @@ function RoomInner({
           storageKey="teacher_roster"
           open={rosterOpen && !screenOn}
           onClose={() => setRosterOpen(false)}
-          width={320}
+          // Wide enough for a name plus every row icon (mic, pin, hand, pen,
+          // spotlight, remove) without wrapping (Nov 29); the teacher can resize.
+          width={430}
           height={480}
-          defaultPos={() => ({ x: Math.max(8, window.innerWidth - 340), y: 72 })}
+          resizable
+          minWidth={300}
+          minHeight={220}
+          defaultPos={() => ({ x: Math.max(8, window.innerWidth - 450), y: 72 })}
           extraInsets={wbOpen ? wbFloatInsets : undefined}
         >
           <div className="flex h-full min-h-0 flex-col space-y-3 overflow-hidden">
@@ -3300,23 +3306,30 @@ function RoomInner({
                       </span>
                     )}
                     <Avatar name={p.displayName} size="xs" />
-                    <span className="roster-name" title={p.displayName}>{p.displayName}</span>
-                    {focus && (
-                      <span
-                        className={cn('roster-chip', isFocusAlert(p.focus) ? 'roster-chip-warn' : '')}
-                        title={focus}
-                      >
-                        {focus}
-                      </span>
-                    )}
-                    {(reconnectingIds.has(p.livekitIdentity) || p.reconnecting) && (
-                      <span className="roster-chip roster-chip-warn" title="Reconnecting">
-                        Reconnecting
-                      </span>
-                    )}
-                    {p.late && <span className="roster-chip roster-chip-red">Late</span>}
+                    {/* Name with its status labels underneath (Nov 29), so the
+                        name keeps its room and the row icons always fit. */}
+                    <span className="roster-main">
+                      <span className="roster-name" title={p.displayName}>{p.displayName}</span>
+                      {(focus || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
+                        <span className="roster-chips">
+                          {focus && (
+                            <span
+                              className={cn('roster-chip', isFocusAlert(p.focus) ? 'roster-chip-warn' : '')}
+                              title={focus}
+                            >
+                              {focus}
+                            </span>
+                          )}
+                          {(reconnectingIds.has(p.livekitIdentity) || p.reconnecting) && (
+                            <span className="roster-chip roster-chip-warn" title="Reconnecting">
+                              Reconnecting
+                            </span>
+                          )}
+                          {p.late && <span className="roster-chip roster-chip-red">Late</span>}
+                        </span>
+                      )}
+                    </span>
                     <span className="roster-actions">
-                      <button type="button" className="text-xs text-red-300" onClick={() => void removeStudent(p.id)} aria-label={`Remove ${p.displayName}`}>Remove</button>
                       {(() => {
                         // Three states (Nov 25): locked · allowed (mic off) · live.
                         const mic = rosterMicState({
@@ -3386,6 +3399,8 @@ function RoomInner({
                       >
                         <IconStar size={13} />
                       </RosterIconButton>
+                      {/* Last on the row (Nov 29), as a symbol, two taps. */}
+                      <RemoveStudentButton name={p.displayName} onRemove={() => void removeStudent(p.id)} />
                     </span>
                   </li>
                 );
@@ -3408,6 +3423,9 @@ function RoomInner({
           onClose={() => setChatOpen(false)}
           width={320}
           height={420}
+          resizable
+          minWidth={280}
+          minHeight={240}
           defaultPos={() => ({
             x: Math.max(8, window.innerWidth - 340),
             // Whiteboard: near the top, not at the bottom of a tall tablet screen.
@@ -4393,6 +4411,37 @@ function rosterLabel(p: { displayName: string } & RosterInfo): string {
   return p.displayName;
 }
 
+/** How long the armed Remove waits for the second tap. */
+const REMOVE_ARM_MS = 4000;
+
+/**
+ * Remove a student from the class: a symbol at the end of the roster row.
+ * First tap arms it (solid red, "Tap again to remove"), a second tap within
+ * REMOVE_ARM_MS removes; otherwise it disarms. One stray tap never removes.
+ */
+function RemoveStudentButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), REMOVE_ARM_MS);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <RosterIconButton
+      label={armed ? `Tap again to remove ${name} from the class` : `Remove ${name} from the class`}
+      tone={armed ? 'armed' : 'danger'}
+      testId={armed ? 'roster-remove-armed' : 'roster-remove'}
+      onClick={() => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        onRemove();
+      }}
+    >
+      <IconUserMinus size={14} />
+    </RosterIconButton>
+  );
+}
+
 /** Small square icon button for roster rows, with tooltip and aria-label. */
 function RosterIconButton({
   label,
@@ -4406,7 +4455,7 @@ function RosterIconButton({
   label: string;
   onClick: () => void;
   children: ReactNode;
-  tone?: 'plain' | 'warn' | 'on' | RosterMicState;
+  tone?: 'plain' | 'warn' | 'on' | 'danger' | 'armed' | RosterMicState;
   pressed?: boolean;
   /** Greyed out; the label is the tooltip that says why (e.g. "Camera must be on"). */
   disabled?: boolean;

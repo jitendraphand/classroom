@@ -57,6 +57,11 @@ logging:
 # host, never to the internet.
 # prometheus_port: 6789
 room:
+  # Lip sync (Nov 2026): a participant's camera and microphone go to viewers
+  # as ONE stream (the web app publishes both with stream "av"), so browsers
+  # keep them in sync. Without this every track got its own stream id and the
+  # audio and video jitter buffers drifted apart on real networks.
+  sync_streams: true
   # Screen share publishes VP9 (L1T3 simulcast, needs server >= 1.13.6 for SVC
   # simulcast) with a VP8 backup codec for subscribers that cannot decode VP9
   # (older iOS Safari). Opus + RED for audio. Dynacast / adaptive stream are

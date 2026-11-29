@@ -106,3 +106,14 @@ export function isMobileOs(ua: string, maxTouchPoints = 0): boolean {
   if (/Android|iPhone|iPad|iPod|Mobile Safari|CriOS|FxiOS/i.test(ua)) return true;
   return /Macintosh/i.test(ua) && maxTouchPoints > 1;
 }
+
+/**
+ * How much later than the camera the processed microphone leaves this device
+ * (ms), measured in Chromium with a flash + tone test (Nov 29): RNNoise about
+ * 45, voice focus about 25 more, GTCRN 50-100 (it varies). Under-estimated on
+ * purpose: audio a little late is not noticed, audio early is.
+ */
+export function voiceDelayEstimateMs(p: VoicePlan): number {
+  const denoise = p.denoiser === 'gtcrn' ? 45 : p.denoiser === 'rnnoise' ? 35 : 0;
+  return denoise + (p.focus ? 20 : 0);
+}

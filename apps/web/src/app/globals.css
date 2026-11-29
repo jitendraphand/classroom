@@ -568,6 +568,15 @@ input[type='time'].input {
   .roster-name {
     @apply min-w-[4.5rem] flex-1 break-words font-medium leading-tight text-slate-100;
   }
+  .roster-main {
+    @apply flex min-w-[6rem] flex-1 flex-col gap-0.5;
+  }
+  .roster-main .roster-name {
+    @apply min-w-0 flex-none;
+  }
+  .roster-chips {
+    @apply flex flex-wrap gap-1;
+  }
   .roster-meta {
     @apply min-w-0 max-w-[40%] shrink truncate text-[10px] text-slate-400;
   }
@@ -646,6 +655,13 @@ input[type='time'].input {
   .roster-icon-btn-live {
     @apply bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30;
   }
+  /* Remove: red; armed (second tap removes) solid red. */
+  .roster-icon-btn-danger {
+    @apply text-red-300 hover:bg-red-500/20 hover:text-red-200;
+  }
+  .roster-icon-btn-armed {
+    @apply bg-red-600 text-white hover:bg-red-500 hover:text-white;
+  }
   .roster-icon-btn-on {
     @apply bg-amber-500 text-ink-950 hover:bg-amber-400 hover:text-ink-950;
   }
@@ -672,6 +688,12 @@ input[type='time'].input {
   .float-panel {
     @apply fixed z-[45] flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-surface-1/95 shadow-lift backdrop-blur-xl;
     max-width: calc(100vw - 16px);
+  }
+  /* Corner handle of a resizable panel (roster, chat). */
+  .float-panel-resize {
+    @apply absolute bottom-0 right-0 h-5 w-5 cursor-nwse-resize;
+    touch-action: none;
+    background: linear-gradient(135deg, transparent 50%, rgba(148, 163, 184, 0.55) 50%, rgba(148, 163, 184, 0.55) 58%, transparent 58%, transparent 70%, rgba(148, 163, 184, 0.55) 70%, rgba(148, 163, 184, 0.55) 78%, transparent 78%);
   }
   .float-panel-minimized {
     @apply h-auto;

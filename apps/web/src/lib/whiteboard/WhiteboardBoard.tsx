@@ -126,6 +126,19 @@ function unionBounds(items: Item[]): Box | null {
 
 const xfBox = (b: Box, t: Xf): Box => ({ x: (b.x - t.ox) * t.s + t.ox + t.dx, y: (b.y - t.oy) * t.s + t.oy + t.dy, w: b.w * t.s, h: b.h * t.s });
 
+/**
+ * Board cursors (Nov 29): drawn, not the system crosshair, which some systems
+ * draw white (invisible on a white board). A dark line inside a white outline
+ * shows on white and black backgrounds alike. The keyword after the image is
+ * the fallback where custom cursors are not allowed.
+ */
+const svgCursor = (body: string, x: number, y: number, fallback: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>${body}</svg>`)}") ${x} ${y}, ${fallback}`;
+const halo = (d: string) => `<path d='${d}' stroke='white' stroke-width='4' stroke-linecap='round' fill='none'/><path d='${d}' stroke='%23111' stroke-width='1.6' stroke-linecap='round' fill='none'/>`.replace(/%23/g, '#');
+export const CURSOR_DRAW = svgCursor(`${halo('M12 3v6M12 15v6M3 12h6M15 12h6')}<circle cx='12' cy='12' r='2' fill='#111' stroke='white' stroke-width='1.2'/>`, 12, 12, 'crosshair');
+export const CURSOR_ERASER = svgCursor(`<circle cx='12' cy='12' r='8' fill='none' stroke='white' stroke-width='4'/><circle cx='12' cy='12' r='8' fill='rgba(255,255,255,0.25)' stroke='#111' stroke-width='1.6'/>`, 12, 12, 'cell');
+export const CURSOR_TEXT = svgCursor(halo('M9 4h6M12 4v16M9 20h6'), 12, 12, 'text');
+
 /** No text selection, no iOS long-press menu or magnifier on the board. */
 const NO_SELECT: CSSProperties = { userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' } as CSSProperties;
 
@@ -959,7 +972,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
 
-  const cursor = !editing ? (!disableZoom && isZoomed(zp) ? 'grab' : 'default') : tool === 'hand' ? 'grab' : tool === 'text' ? 'text' : tool === 'select' ? 'default' : tool === 'laser' ? 'none' : 'crosshair';
+  const cursor = !editing ? (!disableZoom && isZoomed(zp) ? 'grab' : 'default') : tool === 'hand' ? 'grab' : tool === 'text' ? CURSOR_TEXT : tool === 'select' ? 'default' : tool === 'laser' ? 'none' : tool === 'eraser' || tool === 'area' ? CURSOR_ERASER : CURSOR_DRAW;
   const btn = (active: boolean, extra?: CSSProperties): CSSProperties => barBtn(active, { minWidth: 38, height: 38, fontSize: 13, ...extra });
   const icon = (n: WbIconName) => <WbIcon name={n} />;
   const toolBtn = (t: Tool) => (

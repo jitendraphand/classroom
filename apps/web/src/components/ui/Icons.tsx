@@ -72,6 +72,16 @@ export function IconUsers(p: P) {
   );
 }
 
+/** Remove from the class: a person with a minus. */
+export function IconUserMinus(p: P) {
+  return (
+    <svg {...base(p)}>
+      <circle cx="9" cy="8" r="3.5" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 11h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export function IconChat(p: P) {
   return (
     <svg {...base(p)}>

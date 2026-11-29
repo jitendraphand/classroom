@@ -16,7 +16,19 @@ import {
   type Participant,
 } from 'livekit-client';
 import { useEffect, useRef, useState } from 'react';
-import { createVoiceTrack, onVoiceSettings, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
+import { createVoiceTrack, onVoiceSettings, voiceDelayMs, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
+import { isMobileOs } from '@/lib/audio/voiceSettings';
+import { delayedVideoTrack } from '@/lib/videoDelay';
+
+/**
+ * Camera and microphone are published in ONE named stream (Nov 29). Without a
+ * name the SFU gave each track its own stream id (msid "PA_…|TR_…"), so the
+ * receiving browser treated them as unrelated and never lip-synced them: on a
+ * real network the audio and video jitter buffers drifted apart. With a shared
+ * stream they form one sync group and the browser keeps them aligned (adding
+ * a little delay to whichever is early).
+ */
+export const AV_STREAM = 'av';
 import { cameraProfile, studentCamera, teacherCamera } from '@/lib/videoQuality';
 import { withNegotiationRetry } from '@/lib/joinPacingLogic';
 import { enqueueLocalPublish, safeStop, unpublishThenStop } from './localPublish';
@@ -358,13 +370,17 @@ export function SelectivePublisher({
       if (gen !== videoGen.current) return;
 
       const clone = source.clone();
-      const track = new LocalVideoTrack(clone, undefined, true);
+      // Desktops: hold the camera back as long as noise removal holds the
+      // microphone back, so they reach students in step (lib/videoDelay).
+      const delayed = isMobileOs(navigator.userAgent || '', navigator.maxTouchPoints || 0) ? null : delayedVideoTrack(clone, voiceDelayMs);
+      const track = new LocalVideoTrack(delayed ?? clone, undefined, true);
       try {
         // Retry a negotiation timeout (join waves) instead of giving up the camera.
         const camOpts =
           isTeacher
             ? {
                 source: Track.Source.Camera,
+                stream: AV_STREAM,
                 simulcast: teacherCamera().simulcast,
                 videoEncoding: teacherCamera().encoding,
                 videoSimulcastLayers: teacherCamera().layers.map(
@@ -373,6 +389,7 @@ export function SelectivePublisher({
               }
             : {
                 source: Track.Source.Camera,
+                stream: AV_STREAM,
                 simulcast: studentCamera().simulcast,
                 videoEncoding: studentCamera().encoding,
               };
@@ -508,6 +525,7 @@ export function SelectivePublisher({
               () =>
                 participant.publishTrack(track, {
                   source: Track.Source.Microphone,
+                  stream: AV_STREAM,
                   audioPreset: AudioPresets.speech,
                   dtx: true,
                   // RED re-sends every Opus frame (~2x audio bitrate). Worth it for

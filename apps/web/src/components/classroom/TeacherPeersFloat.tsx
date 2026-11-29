@@ -368,6 +368,8 @@ export function TeacherPeersFloat({
     defaultPos,
     extraInsets: whiteboard ? () => ({ left: WB_TOOL_CLEAR_PX, right: MEETING_BAR_PX }) : undefined,
     insetKey: whiteboard ? 'wb' : 'dock',
+    // Filling the class stage it is the background, not a float (Nov 29).
+    stack: !(fill && dock) && !portal,
   });
   // A 4/6-tile whiteboard pane is remembered so the next open can clamp it
   // back down. The compact 2-tile size is not written (opening always reclamps).

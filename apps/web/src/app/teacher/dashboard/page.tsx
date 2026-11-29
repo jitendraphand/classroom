@@ -66,7 +66,6 @@ export default function TeacherDashboard() {
   const router = useRouter();
   const [me, setMe] = useState<Me | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [maxVisible, setMaxVisible] = useState(6);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [lastStart, setLastStart] = useState<string | null>(null);
@@ -152,7 +151,8 @@ export default function TeacherDashboard() {
     setBusy(id);
     setError('');
     const { ok, data } = await api<{ code: string }>('/api/teacher/sessions/start', {
-      body: { ...body, maxVisibleVideos: maxVisible },
+      // No camera-count choice at start (Nov 29): the video panel's 2/4/6 button sets it in class.
+      body,
     });
     if (!ok) {
       void exitFullscreenIfActive();
@@ -433,19 +433,6 @@ export default function TeacherDashboard() {
                 />
               )}
             </fieldset>
-            <label className="block max-w-xs">
-              <span className="label">Student cameras on your screen</span>
-              <select className="input" name="maxVisible" value={maxVisible} onChange={(e) => setMaxVisible(Number(e.target.value))}>
-                {[1, 2, 3, 4, 5, 6].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-              <span className="mt-1.5 block text-xs text-slate-400">
-                You see this many student cameras at a time; the class rotates through the rest. Fewer uses less internet.
-              </span>
-            </label>
             {(adhocError || (busy !== 'adhoc' && error && lastStart === 'adhoc')) && (
               <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-danger-fg" role="alert">
                 {adhocError || error}

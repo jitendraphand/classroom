@@ -374,6 +374,37 @@ await step('whiteboard: stop', async () => {
   await teacher.locator('[data-testid=wb-host]').waitFor({ state: 'detached', timeout: 8000 }); return 'closed';
 });
 
+// ---------- Roster row ----------
+await step('roster: name and every icon fit; Remove is the last icon; the panel resizes', async () => {
+  const dockBtn = teacher.locator('[data-testid=teacher-dock]').getByRole('button', { name: /roster/i }).first();
+  if (!(await teacher.locator('.float-panel').filter({ hasText: 'Roster' }).count())) await dockBtn.click();
+  await teacher.waitForTimeout(800);
+  const panel = teacher.locator('.float-panel').filter({ hasText: 'Roster' }).first();
+  const info = await panel.evaluate((el) => {
+    const row = el.querySelector('.roster-row');
+    const acts = row?.querySelector('.roster-actions');
+    const last = acts?.lastElementChild;
+    const r = el.getBoundingClientRect();
+    const overflow = [...el.querySelectorAll('.roster-row')].some((x) => x.scrollWidth > x.clientWidth + 1 || x.getBoundingClientRect().right > r.right + 1);
+    return { last: last?.getAttribute('data-testid'), width: Math.round(r.width), overflow };
+  });
+  if (info.last !== 'roster-remove') throw new Error(`last icon ${info.last}`);
+  if (info.overflow) throw new Error('row overflows');
+  const handle = panel.getByTestId('float-panel-resize');
+  const hb = await handle.boundingBox();
+  await teacher.mouse.move(hb.x + 8, hb.y + 8); await teacher.mouse.down(); await teacher.mouse.move(hb.x + 68, hb.y + 48, { steps: 6 }); await teacher.mouse.up();
+  const hit = await teacher.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.getAttribute('data-testid') || String(e.className).slice(0, 40)) : null; }, [hb.x + 8, hb.y + 8]);
+  const w2 = await panel.evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  if (w2 <= info.width) throw new Error(`resize ${info.width} -> ${w2}; under the handle: ${hit}; handle at ${Math.round(hb.x)},${Math.round(hb.y)}`);
+  // Remove needs two taps: one tap only arms it.
+  await panel.getByTestId('roster-remove').first().click();
+  const armed = await panel.getByTestId('roster-remove-armed').count();
+  await teacher.waitForTimeout(4500);
+  const disarmed = await panel.getByTestId('roster-remove-armed').count();
+  return armed === 1 && disarmed === 0 ? `width ${info.width} -> ${w2} after drag; Remove last, needs a second tap` : (() => { throw new Error(`armed=${armed} disarmed=${disarmed}`); })();
+});
+await shot(teacher, '13a-roster');
+
 // ---------- Remove + rejoin ----------
 await step('teacher removes a student; student is out', async () => {
   const j = await (await teacher.request.get(`${BASE}/api/rooms/${code}/state`)).json();

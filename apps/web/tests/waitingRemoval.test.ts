@@ -6,8 +6,13 @@ test('both teacher rosters expose Remove via the scoped leave endpoint (no Deny:
   for (const file of ['ClassroomRoom', 'TeacherShareHud']) {
     const src = readFileSync(`src/components/classroom/${file}.tsx`, 'utf8');
     assert.doesNotMatch(src, /aria-label=\{`Deny /);
-    assert.match(src, /aria-label=\{`Remove /);
   }
+  // Main roster (Nov 29): a symbol at the end of the row, two taps.
+  const room = readFileSync('src/components/classroom/ClassroomRoom.tsx', 'utf8');
+  assert.match(room, /<RemoveStudentButton name=\{p\.displayName\} onRemove=\{\(\) => void removeStudent\(p\.id\)\} \/>\n\s+<\/span>/);
+  assert.match(room, /`Tap again to remove \$\{name\} from the class`/);
+  assert.match(room, /<IconUserMinus size=\{14\} \/>/);
+  assert.match(readFileSync('src/components/classroom/TeacherShareHud.tsx', 'utf8'), /aria-label=\{`Remove /);
   const leave = readFileSync('src/app/api/rooms/[code]/leave/route.ts', 'utf8');
   assert.match(leave, /if \(!isRoomTeacher\) return/);
   assert.match(leave, /roomId: room.id, role: 'STUDENT'/);

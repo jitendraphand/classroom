@@ -41,3 +41,21 @@ test('permission retry asks the browser straight from the tap', () => {
   assert.equal((room.match(/requestPermissionFromTap\('camera'\)/g) || []).length, 2);
   assert.equal((room.match(/requestPermissionFromTap\('microphone'\)/g) || []).length, 2);
 });
+
+test('in-app browsers (school app, WhatsApp, Instagram…) get "open in Chrome/Safari", not browser settings', async () => {
+  const { detectPermissionBrowser, isInAppBrowser, buildMediaIssue } = await import('../src/lib/permissions');
+  const androidWebView = 'Mozilla/5.0 (Linux; Android 13; SM-T225 Build/TP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Safari/537.36';
+  const iosInApp = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+  const instagram = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36 Instagram 300.0';
+  const chromeAndroid = 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+  const safariIphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  const chromeIos = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1';
+  for (const ua of [androidWebView, iosInApp, instagram]) assert.equal(isInAppBrowser(ua), true, ua);
+  for (const ua of [chromeAndroid, safariIphone, chromeIos]) assert.equal(isInAppBrowser(ua), false, ua);
+  assert.equal(detectPermissionBrowser(androidWebView), 'in-app');
+  assert.equal(detectPermissionBrowser(chromeAndroid), 'chrome-android');
+  const issue = buildMediaIssue({ media: 'camera', err: { name: 'NotAllowedError' }, permState: 'unknown', afterTap: true, ua: androidWebView });
+  assert.match(issue.hint, /Open the class link in Chrome/);
+  const none = buildMediaIssue({ media: 'microphone', hasMediaDevices: false, ua: iosInApp });
+  assert.match(none.hint, /Safari/);
+});
