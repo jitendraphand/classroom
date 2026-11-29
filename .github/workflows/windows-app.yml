@@ -5,6 +5,7 @@ on:
     branches: [windows]
   pull_request:
     branches: [windows]
+  workflow_dispatch:
 
 concurrency:
   group: windows-app-${{ github.ref }}
@@ -44,3 +45,40 @@ jobs:
           sudo apt-get install -y -qq gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
           bash scripts/build-helper.sh
       - run: npm run build
+
+  package:
+    # The installer and the portable exe, built on Windows, attached to the run
+    # (Actions → this run → Artifacts → classroom-teacher-windows).
+    name: Windows installers
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Capture helper (MinGW gcc on the runner)
+        shell: bash
+        run: bash scripts/build-helper.sh
+      - name: Native share sidecar (optional; without it the app publishes from Electron)
+        continue-on-error: true
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          cd native/share-sidecar
+          cargo build --release --target x86_64-pc-windows-msvc
+          cp target/x86_64-pc-windows-msvc/release/share-sidecar.exe ../share-sidecar.exe
+      - run: npm run build
+      - name: Installer and portable exe
+        run: npx electron-builder --win nsis portable --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: classroom-teacher-windows
+          path: |
+            release/ClassroomTeacher-setup.exe
+            release/ClassroomTeacher-portable.exe
+          retention-days: 30
+          compression-level: 0
