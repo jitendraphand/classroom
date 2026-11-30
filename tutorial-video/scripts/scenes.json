@@ -1,0 +1,199 @@
+[
+ {
+  "id": "intro",
+  "card": "intro",
+  "chapter": "Introduction",
+  "text": "Hello, and welcome. In the next few minutes, I'll show you how to teach a live class on the Classroom website, from signing in, to ending the class."
+ },
+ {
+  "id": "login",
+  "img": "01-login",
+  "chapter": "Signing in",
+  "caption": "Sign in with your school email",
+  "text": "Open the Classroom website in Google Chrome or Microsoft Edge, and sign in with the email and password your school gave you."
+ },
+ {
+  "id": "password",
+  "img": "02-new-password",
+  "caption": "First time: choose your own password",
+  "text": "The first time you sign in, you'll be asked to choose a password of your own. It needs at least ten characters."
+ },
+ {
+  "id": "dashboard",
+  "img": "03-dashboard",
+  "chapter": "Starting a class",
+  "caption": "Today's classes, from the timetable",
+  "zoom": 1.6,
+  "text": "Your dashboard lists today's classes from the timetable. Students can join ten minutes before a class begins. When it's time, simply press, Start class."
+ },
+ {
+  "id": "extra",
+  "img": "04-extra-class",
+  "caption": "Extra class, outside the timetable",
+  "zoom": 1.15,
+  "text": "Need a class that isn't on the timetable? Open, Start an extra class. Choose the grade, campuses and divisions, add a title, and start it straight away."
+ },
+ {
+  "id": "home",
+  "img": "05-class-home",
+  "chapter": "Your class and controls",
+  "caption": "All your controls are in the bar at the bottom",
+  "zoom": 1.25,
+  "text": "Your class opens with everyone's video. The bar at the bottom holds all your controls: microphone, camera, share, whiteboard, chat, and roster."
+ },
+ {
+  "id": "mic",
+  "img": "06-mic-options",
+  "caption": "Noise removal for your microphone",
+  "box": [
+   890,
+   560,
+   370,
+   210
+  ],
+  "zoom": 1.7,
+  "text": "The small arrow beside the microphone opens noise removal. Enhanced suits most rooms. If there's a fan, or traffic, or typing near you, choose Strong."
+ },
+ {
+  "id": "pages",
+  "img": "07-video-pages",
+  "caption": "Student videos come in pages",
+  "zoom": 2.2,
+  "text": "Student cameras are shown in pages. When more students have their cameras on, use the arrows at the top to move to the next page."
+ },
+ {
+  "id": "hands",
+  "img": "08-hands",
+  "chapter": "Hands, roster and chat",
+  "caption": "Raised hands, in the order they went up",
+  "zoom": 1.15,
+  "text": "When a student raises a hand, a bar appears at the top, in the order the hands went up. Press the button with the student's name to let them speak, or press Lower to put the hand down."
+ },
+ {
+  "id": "roster",
+  "img": "09-roster",
+  "caption": "The roster: raised hands first",
+  "box": [
+   1247,
+   110,
+   642,
+   716
+  ],
+  "zoom": 1.45,
+  "text": "Open the Roster to see every student, with raised hands listed first. A yellow tag tells you when a student has left full screen."
+ },
+ {
+  "id": "row",
+  "img": "10-roster-row",
+  "caption": "Microphone, pin, hand, pen, spotlight, remove",
+  "box": [
+   1262,
+   172,
+   612,
+   260
+  ],
+  "zoom": 1.9,
+  "text": "Each row lets you control a student's microphone, pin their video, lower their hand, let them write on the whiteboard, or put them in the spotlight. Mute all silences everyone at once. The last button removes a student. It needs two taps, so no one is removed by mistake."
+ },
+ {
+  "id": "speaking",
+  "img": "11-roster-speaking",
+  "caption": "A student speaking",
+  "box": [
+   1788,
+   108,
+   120,
+   100
+  ],
+  "zoom": 1.3,
+  "text": "When you let a student speak, their video pops up, so the class can see who's talking. You can only let a student speak while their camera is on."
+ },
+ {
+  "id": "chat",
+  "img": "12-chat",
+  "caption": "Chat with the class, or privately",
+  "zoom": 1.5,
+  "text": "Use Chat to send a message to the whole class. Students can also write to you privately, and you can reply to just them."
+ },
+ {
+  "id": "share",
+  "img": "share-composite",
+  "chapter": "Sharing your screen",
+  "caption": "Share a tab, a window or your screen",
+  "box": [
+   480,
+   24,
+   1416,
+   70
+  ],
+  "zoom": 1.0,
+  "text": "To show slides, or a website, press Share, and choose a tab, a window, or your whole screen. While you share, a small toolbar stays with you, with your microphone, camera, videos, chat, roster, and Stop."
+ },
+ {
+  "id": "share2",
+  "img": "share-composite",
+  "caption": "Tip: share a browser tab to send its sound",
+  "text": "If you share a browser tab, its sound goes to the class as well. And students who switch to audio only, to save data, still see your slides, as clear pictures that refresh every few seconds."
+ },
+ {
+  "id": "wbcolour",
+  "img": "16-wb-colour",
+  "chapter": "The whiteboard",
+  "caption": "Pick a pen, a colour and a size",
+  "zoom": 1.8,
+  "text": "Press Whiteboard to teach on a shared board. Pick the pen, then a colour and a size."
+ },
+ {
+  "id": "wbdraw",
+  "img": "17-wb-drawing",
+  "caption": "Students see every stroke live",
+  "box": [
+   370,
+   170,
+   640,
+   420
+  ],
+  "zoom": 1.3,
+  "text": "Now just write. Students see every stroke as you draw it."
+ },
+ {
+  "id": "wbpdf",
+  "img": "18-wb-pdf",
+  "caption": "Add pictures and PDFs; scroll down for more room",
+  "text": "You can also place a picture, or a P D F, on the board. Each page is added below the last. The board is one long page: scroll down for more room, and press Top to jump back up. Students who join late will see everything that's already on the board."
+ },
+ {
+  "id": "leave",
+  "img": "20-leave-menu",
+  "chapter": "Ending the class",
+  "caption": "Leave the class, or end it for everyone",
+  "box": [
+   1028,
+   775,
+   363,
+   164
+  ],
+  "zoom": 1.7,
+  "text": "When you're finished, press Leave. Leave class lets you step out while the class keeps running. End class for everyone closes it for all your students."
+ },
+ {
+  "id": "end",
+  "img": "21-end-confirm",
+  "caption": "Confirm, and the class is over",
+  "zoom": 1.5,
+  "text": "Confirm, and the class is over. Attendance is saved for you automatically."
+ },
+ {
+  "id": "attendance",
+  "img": "23-dashboard-after",
+  "caption": "Attendance, from your dashboard",
+  "zoom": 1.7,
+  "text": "You can check the attendance of any of your classes from, Attendance, at the top of your dashboard."
+ },
+ {
+  "id": "outro",
+  "card": "outro",
+  "chapter": "Wrap-up",
+  "text": "That's all you need to get started. Thank you for watching, and enjoy your classes."
+ }
+]

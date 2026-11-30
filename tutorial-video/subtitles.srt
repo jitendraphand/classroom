@@ -1,0 +1,208 @@
+1
+00:00:00,550 --> 00:00:01,859
+Hello, and welcome.
+
+2
+00:00:01,859 --> 00:00:10,683
+In the next few minutes, I'll show you how to teach a live class on the Classroom website, from signing in, to ending the class.
+
+3
+00:00:11,633 --> 00:00:20,380
+Open the Classroom website in Google Chrome or Microsoft Edge, and sign in with the email and password your school gave you.
+
+4
+00:00:21,330 --> 00:00:26,526
+The first time you sign in, you'll be asked to choose a password of your own.
+
+5
+00:00:26,526 --> 00:00:28,754
+It needs at least ten characters.
+
+6
+00:00:29,704 --> 00:00:33,909
+Your dashboard lists today's classes from the timetable.
+
+7
+00:00:33,909 --> 00:00:37,814
+Students can join ten minutes before a class begins.
+
+8
+00:00:37,814 --> 00:00:40,968
+When it's time, simply press Start class.
+
+9
+00:00:41,917 --> 00:00:44,932
+Need a class that isn't on the timetable?
+
+10
+00:00:44,932 --> 00:00:46,917
+Open Start an extra class.
+
+11
+00:00:46,917 --> 00:00:52,947
+Choose the grade, campuses and divisions, add a title, and start it straight away.
+
+12
+00:00:53,897 --> 00:00:56,965
+Your class opens with everyone's video.
+
+13
+00:00:56,965 --> 00:01:00,584
+The bar at the bottom holds all your controls:
+
+14
+00:01:00,584 --> 00:01:04,990
+microphone, camera, share, whiteboard, chat, and roster.
+
+15
+00:01:05,940 --> 00:01:10,321
+The small arrow beside the microphone opens noise removal.
+
+16
+00:01:10,321 --> 00:01:12,285
+Enhanced suits most rooms.
+
+17
+00:01:12,285 --> 00:01:17,119
+If there's a fan, or traffic, or typing near you, choose Strong.
+
+18
+00:01:18,069 --> 00:01:20,542
+Student cameras are shown in pages.
+
+19
+00:01:20,542 --> 00:01:27,114
+When more students have their cameras on, use the arrows at the top to move to the next page.
+
+20
+00:01:28,064 --> 00:01:34,160
+When a student raises a hand, a bar appears at the top, in the order the hands went up.
+
+21
+00:01:34,160 --> 00:01:40,886
+Press the button with the student's name to let them speak, or press Lower to put the hand down.
+
+22
+00:01:41,836 --> 00:01:46,850
+Open the Roster to see every student, with raised hands listed first.
+
+23
+00:01:46,850 --> 00:01:51,137
+A yellow tag tells you when a student has left full screen.
+
+24
+00:01:52,087 --> 00:02:02,961
+Each row lets you control a student's microphone, pin their video, lower their hand, let them write on the whiteboard, or put them in the spotlight.
+
+25
+00:02:02,961 --> 00:02:05,532
+Mute all silences everyone at once.
+
+26
+00:02:05,532 --> 00:02:08,030
+The last button removes a student.
+
+27
+00:02:08,030 --> 00:02:11,778
+It needs two taps, so no one is removed by mistake.
+
+28
+00:02:12,728 --> 00:02:18,397
+When you let a student speak, their video pops up, so the class can see who's talking.
+
+29
+00:02:18,397 --> 00:02:22,221
+You can only let a student speak while their camera is on.
+
+30
+00:02:23,171 --> 00:02:26,428
+Use Chat to send a message to the whole class.
+
+31
+00:02:26,428 --> 00:02:31,598
+Students can also write to you privately, and you can reply to just them.
+
+32
+00:02:32,548 --> 00:02:39,106
+To show slides, or a website, press Share, and choose a tab, a window, or your whole screen.
+
+33
+00:02:39,106 --> 00:02:46,948
+While you share, a small toolbar stays with you, with your microphone, camera, videos, chat, roster, and Stop.
+
+34
+00:02:47,898 --> 00:02:52,723
+If you share a browser tab, its sound goes to the class as well.
+
+35
+00:02:52,723 --> 00:03:02,148
+And students who switch to audio only, to save data, still see your slides, as clear pictures that refresh every few seconds.
+
+36
+00:03:03,098 --> 00:03:06,152
+Press Whiteboard to teach on a shared board.
+
+37
+00:03:06,152 --> 00:03:08,858
+Pick the pen, then a colour and a size.
+
+38
+00:03:09,808 --> 00:03:10,928
+Now just write.
+
+39
+00:03:10,928 --> 00:03:13,990
+Students see every stroke as you draw it.
+
+40
+00:03:14,940 --> 00:03:19,109
+You can also place a picture, or a PDF, on the board.
+
+41
+00:03:19,109 --> 00:03:21,686
+Each page is added below the last.
+
+42
+00:03:21,686 --> 00:03:23,733
+The board is one long page:
+
+43
+00:03:23,733 --> 00:03:28,053
+scroll down for more room, and press Top to jump back up.
+
+44
+00:03:28,053 --> 00:03:33,436
+Students who join late will see everything that's already on the board.
+
+45
+00:03:34,386 --> 00:03:36,678
+When you're finished, press Leave.
+
+46
+00:03:36,678 --> 00:03:40,725
+Leave class lets you step out while the class keeps running.
+
+47
+00:03:40,725 --> 00:03:44,434
+End class for everyone closes it for all your students.
+
+48
+00:03:45,384 --> 00:03:47,612
+Confirm, and the class is over.
+
+49
+00:03:47,612 --> 00:03:50,632
+Attendance is saved for you automatically.
+
+50
+00:03:51,582 --> 00:03:58,238
+You can check the attendance of any of your classes from Attendance, at the top of your dashboard.
+
+51
+00:03:59,188 --> 00:04:01,428
+That's all you need to get started.
+
+52
+00:04:01,428 --> 00:04:04,436
+Thank you for watching, and enjoy your classes.
+
