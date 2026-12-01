@@ -20,16 +20,27 @@ export type Layer = { width: number; height: number; maxBitrate: number; maxFram
  * teacher's uplink ~1.8 Mbps for pixels nobody displayed. 360p @ 15 fps
  * ≤300 kbps looks the same in that tile (measured ~190 kbps).
  */
+/*
+ * 2026-12-01 (user: "a little better when only the camera is shown"): the
+ * teacher camera is now the class home's main picture, so the top layer is
+ * 540p at 24 fps (≤700 kbps). The 360p and 180p layers below it are what
+ * phones, small tiles, slow links and data saver receive (adaptiveStream /
+ * dynacast pick them), so only students who actually show it large pay for
+ * the top layer; with a share on, students still take the 180p layer.
+ */
 export const TEACHER_CAMERA = {
-  capture: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 15, max: 15 } },
-  encoding: { maxBitrate: 300_000, maxFramerate: 15 },
+  capture: { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 24, max: 24 } },
+  encoding: { maxBitrate: 700_000, maxFramerate: 24 },
   /**
    * 2026-10-16 (bandwidth): a 180p ~90 kbps lower layer. While a share is on,
    * students subscribe to this small layer only (the camera is a corner tile
    * next to the share); dynacast stops encoding it when nobody wants it.
    */
   simulcast: true,
-  layers: [{ width: 320, height: 180, maxBitrate: 90_000, maxFramerate: 12 }] as Layer[],
+  layers: [
+    { width: 320, height: 180, maxBitrate: 90_000, maxFramerate: 12 },
+    { width: 640, height: 360, maxBitrate: 300_000, maxFramerate: 15 },
+  ] as Layer[],
 } as const;
 
 /**
@@ -49,9 +60,11 @@ export const SCREEN_SHARE = {
   // Motion-capable default: ideal 24 fps, max 30. Chrome's screen capturer
   // still skips unchanged frames, so a still slide stays cheap, while a
   // playing video or a moving pointer is no longer stuck at 8 fps.
-  capture: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 24, max: 30 } },
-  /** Top layer: the captured resolution (≤1080p with the capture hints). */
-  encoding: { maxBitrate: 2_500_000, maxFramerate: 30 },
+  // 2026-12-01: up to 1440p, so a high-DPI laptop's tab / window keeps its
+  // sharpness (the 720p layer still serves phones, slow links, data saver).
+  capture: { width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 24, max: 30 } },
+  /** Top layer: the captured resolution (≤1440p with the capture hints). */
+  encoding: { maxBitrate: 3_500_000, maxFramerate: 30 },
   simulcast: true,
   /**
    * VP8/H.264 fallback only (VP9 uses one spatial layer, see SHARE_CODEC):
@@ -118,9 +131,10 @@ export function screenShareSimulcastFor(width: number | undefined, height: numbe
  * under pressure (frame rate drops first) so text in the video stays legible.
  * Share audio is published as before (music preset).
  */
+// 2026-12-01: smooth mode 1080p at 30 fps (was 720p24); the low layer stays light.
 export const SCREEN_SHARE_VIDEO_MODE = {
-  capture: { frameRate: { ideal: 24, max: 24 }, height: { max: 720 }, width: { max: 1280 } },
-  top: { maxBitrate: 1_500_000, maxFramerate: 24 },
+  capture: { frameRate: { ideal: 30, max: 30 }, height: { max: 1080 }, width: { max: 1920 } },
+  top: { maxBitrate: 2_500_000, maxFramerate: 30 },
   low: { maxBitrate: 1_000_000, maxFramerate: 24 },
   degradationPreference: 'maintain-resolution',
   contentHint: 'motion',
