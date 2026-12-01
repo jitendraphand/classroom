@@ -5,7 +5,7 @@ A 4-minute narrated YouTube tutorial for teachers using the web app.
 - `youtube.txt`: title, description, chapters, tags
 - `subtitles.srt`: English captions to upload to YouTube
 - `thumbnail.png`: 1280×720 YouTube thumbnail
-- `tutorial.mp4` / `tutorial-720p.mp4`: the rendered video. Not in git (too large); see the session that made them.
+- `tutorial.mp4` (1080p, for YouTube) / `tutorial-720p.mp4`: the rendered video, stored with Git LFS
 
 ## Rebuilding after UI changes
 
