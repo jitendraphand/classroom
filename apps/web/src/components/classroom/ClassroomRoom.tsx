@@ -176,6 +176,7 @@ import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { TeacherRoster } from './TeacherRoster';
 import { TrackBackdrop } from './FitVideo';
+import { reportMediaBlock } from '@/lib/mediaBlockClient';
 import { CameraPicker, listCameraOptions } from './CameraPicker';
 import { setCameraChoice, type CameraChoice } from '@/lib/cameraChoice';
 import { MicBadge } from './MicBadge';
@@ -2656,8 +2657,14 @@ function RoomInner({
           micDesired={micOn}
           localCamStream={localCamStream}
           setLocalCamStream={setLocalCamStream}
-          onCameraIssue={setCamIssue}
-          onMicIssue={setMicIssue}
+          onCameraIssue={(issue) => {
+            reportMediaBlock(issue);
+            setCamIssue(issue);
+          }}
+          onMicIssue={(issue) => {
+            reportMediaBlock(issue);
+            setMicIssue(issue);
+          }}
           camRetryTick={camRetryTick}
           micRetryTick={micRetryTick}
         />
@@ -3016,10 +3023,12 @@ function RoomInner({
         localCamStream={localCamStream}
         setLocalCamStream={setLocalCamStream}
         onCameraIssue={(issue) => {
+          reportMediaBlock(issue);
           setCamIssue(issue);
           if (issue && screenOn) setHudNotice(`${issue.title}: ${issue.hint}`);
         }}
         onMicIssue={(issue) => {
+          reportMediaBlock(issue);
           setMicIssue(issue);
           if (issue && screenOn) setHudNotice(`${issue.title}: ${issue.hint}`);
         }}

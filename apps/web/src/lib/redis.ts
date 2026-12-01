@@ -75,6 +75,8 @@ export const keys = {
   studentCam: (code: string) => `room:${code}:student-cam`,
   /** Class mic rule (Dec 1), "<sessionId>|<rule>": a new class session reads as the default. */
   micRule: (code: string) => `room:${code}:mic-rule`,
+  /** Daily mic / camera block counts (Dec 1), hash field = lib/mediaBlockReport mediaBlockField. */
+  mediaBlocks: (day: string) => `media-blocks:${day}`,
   /** JSON {s: sessionId, p: boolean}: is the teacher connected to the LiveKit room (webhook / probe) */
   teacherPresent: (code: string) => `room:${code}:teacher-present`,
   /** '1': this student session token was taken over by another device (lib/deviceTakeover). */

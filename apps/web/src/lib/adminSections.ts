@@ -39,6 +39,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { href: '/admin/grades', title: 'Campuses, grades and divisions', body: 'The school structure that students, teachers and classes use.', view: ['manageSchool'] },
   { href: '/admin/system/years', title: 'Academic years', body: 'Year labels such as 2026-27, stored on every class.', view: ['manageSchool'] },
   { href: '/admin/system/settings', title: 'Class size and microphones', body: 'Optional limits. Leave them empty for no limit.', view: ['manageSchool'] },
+  { href: '/admin/system/media', title: 'Microphone and camera problems', body: 'Anonymous reports of blocked microphones and cameras, by device and browser.', view: ['manageSchool'] },
   { href: '/admin/system/admins', title: 'Sub-administrators', body: 'Create another administrator with every privilege except managing admin accounts, or give staff a smaller set of permissions.', view: 'SYSTEM' },
 ];
 
@@ -47,6 +48,7 @@ const PAGE_VIEW: { prefix: string; view: Need }[] = [
   { prefix: '/admin/system/admins', view: 'SYSTEM' },
   { prefix: '/admin/system/years', view: ['manageSchool'] },
   { prefix: '/admin/system/settings', view: ['manageSchool'] },
+  { prefix: '/admin/system/media', view: ['manageSchool'] },
   { prefix: '/admin/grades', view: ['manageSchool'] },
 ];
 

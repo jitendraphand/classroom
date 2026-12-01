@@ -33,6 +33,9 @@ export type MediaAccessIssue = {
   message: string;
   hint: string;
   canRetry: boolean;
+  /** For the anonymous block report (Dec 1): DOMException name and permission state. */
+  errName?: string;
+  permState?: string;
 };
 
 /**
@@ -116,7 +119,7 @@ export function classifyMediaError(
   return 'unknown';
 }
 
-export function buildMediaIssue(opts: {
+function buildMediaIssueInner(opts: {
   media: MediaKind;
   err?: unknown;
   permState?: PermissionStateEx;
@@ -430,4 +433,19 @@ export async function requestSeparatePermission(
       }),
     };
   }
+}
+
+
+/**
+ * The issue to show, plus the raw facts for the anonymous block report
+ * (Dec 1, lib/mediaBlockReport): the error name and the permission state.
+ */
+export function buildMediaIssue(opts: Parameters<typeof buildMediaIssueInner>[0]): MediaAccessIssue {
+  const issue = buildMediaIssueInner(opts);
+  const e = opts.err as { name?: unknown } | null | undefined;
+  return {
+    ...issue,
+    errName: e && typeof e === 'object' && typeof e.name === 'string' ? e.name : 'none',
+    permState: opts.permState ?? 'unknown',
+  };
 }
