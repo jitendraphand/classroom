@@ -198,7 +198,7 @@ export function useFloatDrag(opts: {
         left: Math.max(base.left, extra.left ?? 0),
       });
     },
-    [paneRef]
+    [paneRef, bounds]
   );
 
   const apply = useCallback(() => {
@@ -216,7 +216,7 @@ export function useFloatDrag(opts: {
     if (!want) return;
     const next = clampNow(want);
     setPos((prev) => (prev && prev.x === next.x && prev.y === next.y ? prev : next));
-  }, [clampNow]);
+  }, [clampNow, bounds]);
 
   // Restore (or default) before paint so the panel does not jump. A stored
   // spot from another screen size that no longer fits whole is dropped, and
