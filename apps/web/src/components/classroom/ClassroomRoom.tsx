@@ -173,6 +173,7 @@ import { StudentMediaPrivacy } from './StudentMediaPrivacy';
 import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { TeacherRoster } from './TeacherRoster';
+import { TrackBackdrop } from './FitVideo';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
 import { SpeakingStudentsFloat } from './SpeakingStudentsFloat';
@@ -345,7 +346,10 @@ function ParticipantGrid({
               )}
             >
               {t.publication?.track ? (
-                <VideoTrack trackRef={t} className="h-full w-full object-cover" />
+                <>
+                  <TrackBackdrop trackRef={t} />
+                  <VideoTrack trackRef={t} className="fit-video-fg" />
+                </>
               ) : (
                 <div className="flex h-full items-center justify-center bg-gradient-to-br from-surface-3 to-ink-950">
                   <Avatar name={t.participant.name || t.participant.identity} size="lg" />

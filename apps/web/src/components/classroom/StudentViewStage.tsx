@@ -7,6 +7,7 @@ import {
   VideoTrack,
 } from '@livekit/components-react';
 import { WhiteboardViewer } from './Whiteboard';
+import { TrackBackdrop } from './FitVideo';
 import { RoomEvent, Track, VideoQuality, type RemoteParticipant } from 'livekit-client';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 /** Mirrors SCREEN_SIDECAR_SUFFIX in lib/livekit (server-only module). */
@@ -189,7 +190,8 @@ export function StudentViewStage({
           )}
           {!compact && camera && (
             <ObserverCameraFloat>
-              <VideoTrack trackRef={camera} className="pointer-events-none h-full w-full object-cover" />
+              <TrackBackdrop trackRef={camera} />
+              <VideoTrack trackRef={camera} className="fit-video-fg pointer-events-none" />
             </ObserverCameraFloat>
           )}
         </>

@@ -38,6 +38,7 @@ import { IconPin } from '@/components/ui/Icons';
 import { pickTiles, type PanelSlots } from '@/lib/classSlots';
 import { naturalCompare } from '@/lib/naturalSort';
 import { FILL_GRID_HEADER, fillGridLayout } from '@/lib/videoGrid';
+import { VideoBackdrop } from './FitVideo';
 import { cn } from '@/lib/cn';
 import { SideWindowPortal } from './shareSideWindows';
 import {
@@ -1096,13 +1097,16 @@ export function PeerCamTile({
       style={{ width: tileW, height: tileH }}
     >
       {mediaTrack ? (
+        <>
+        <VideoBackdrop mediaTrack={mediaTrack} mirror={mirror} />
         <video
           ref={videoRef}
-          className={cn('h-full w-full object-cover', mirror && 'video-mirror')}
+          className={cn('fit-video-fg', mirror && 'video-mirror')}
           autoPlay
           playsInline
           muted
         />
+        </>
       ) : (
         <div className="flex h-full items-center justify-center bg-gradient-to-br from-surface-3 to-ink-950">
           <Avatar name={name} size="sm" />

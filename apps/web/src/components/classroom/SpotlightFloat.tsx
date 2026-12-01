@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
+import { VideoBackdrop } from './FitVideo';
 import { RoomEvent, Track } from 'livekit-client';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
 
@@ -121,7 +122,10 @@ export function SpotlightFloat({
       <div className="student-media-row">
         <div className="student-media-tile" aria-label={`${label} camera`}>
           {media ? (
-            <video ref={videoRef} className="pointer-events-none h-full w-full object-cover" autoPlay playsInline muted />
+            <>
+              <VideoBackdrop mediaTrack={media} />
+              <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
+            </>
           ) : (
             <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-slate-300">
               {videoOff ? 'Video off to save data' : 'Camera off'}

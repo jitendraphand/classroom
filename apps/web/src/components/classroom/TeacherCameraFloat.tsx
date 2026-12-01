@@ -5,6 +5,7 @@
  * ClassroomRoom.tsx.)
  */
 import { useRoomContext } from '@livekit/components-react';
+import { VideoBackdrop } from './FitVideo';
 import { Track, RoomEvent } from 'livekit-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
@@ -116,13 +117,16 @@ export function TeacherCameraFloat({
             {!teacherOnStage && (
               <div className="student-media-tile" aria-label="Teacher camera">
                 {hasVideo ? (
+                  <>
+                  <VideoBackdrop mediaTrack={mediaTrack} />
                   <video
                     ref={videoRef}
-                    className="pointer-events-none h-full w-full object-cover"
+                    className="fit-video-fg pointer-events-none"
                     autoPlay
                     playsInline
                     muted
                   />
+                  </>
                 ) : (
                   <div className="flex h-full items-start justify-center px-2 pt-2 text-center text-[10px] text-slate-300">
                     Camera off
@@ -280,7 +284,8 @@ export function TeacherStageCamera({ teacherIdentities, fallback }: { teacherIde
   return (
     <div className="relative h-full w-full bg-black" data-testid="teacher-stage-camera" aria-label={`${teacherName}, camera`}>
       {/* No name overlay: the floats and controls cover the stage's edges. */}
-      <video ref={videoRef} className="pointer-events-none h-full w-full object-contain" autoPlay playsInline muted />
+      <VideoBackdrop mediaTrack={live} />
+      <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
     </div>
   );
 }

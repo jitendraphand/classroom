@@ -636,6 +636,23 @@ input[type='time'].input {
   .chat-reply-btn {
     @apply inline-flex h-5 w-5 items-center justify-center rounded text-sky-300 hover:bg-sky-400/10 hover:text-sky-200;
   }
+  .fit-video-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(18px) brightness(0.55);
+    transform: scale(1.15);
+    pointer-events: none;
+  }
+  .fit-video-fg {
+    position: relative;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
   .roster-actions {
     @apply ml-auto flex shrink-0 items-center gap-0.5;
   }

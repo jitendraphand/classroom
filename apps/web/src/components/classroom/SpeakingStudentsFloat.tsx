@@ -9,6 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
+import { VideoBackdrop } from './FitVideo';
 import { RoomEvent, Track } from 'livekit-client';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
 import { MEETING_BAR_PX } from '@/lib/shareChrome';
@@ -70,7 +71,10 @@ function SpeakerTile({ identity, name }: Speaker) {
   return (
     <div className="student-media-tile speaking-tile" aria-label={`${name} camera`} data-testid="speaking-tile">
       {media ? (
-        <video ref={videoRef} className="pointer-events-none h-full w-full object-cover" autoPlay playsInline muted />
+        <>
+          <VideoBackdrop mediaTrack={media} />
+          <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
+        </>
       ) : (
         <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-slate-300">Connecting…</div>
       )}

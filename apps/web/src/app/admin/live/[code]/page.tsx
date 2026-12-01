@@ -1,6 +1,7 @@
 'use client';
 
 import { LiveKitRoom, RoomAudioRenderer, StartAudio, useRoomContext, VideoTrack } from '@livekit/components-react';
+import { TrackBackdrop } from '@/components/classroom/FitVideo';
 import { RoomEvent, Track, VideoQuality, type RemoteParticipant, type RemoteTrackPublication, type Room } from 'livekit-client';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -663,7 +664,8 @@ function ObserverStudentMedia({ student }: { student: Student }) {
     <div ref={boxRef} className="relative aspect-video w-full overflow-hidden bg-ink-900">
       {trackRef ? (
         <>
-          <VideoTrack trackRef={trackRef} className="h-full w-full object-cover" />
+          <TrackBackdrop trackRef={trackRef} />
+          <VideoTrack trackRef={trackRef} className="fit-video-fg" />
           {unmuted && (
             <span
               className="absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-emerald-500/80 px-1.5 py-0.5 text-[10px] font-medium text-white shadow"
