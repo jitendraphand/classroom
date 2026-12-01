@@ -39,6 +39,7 @@ import { pickTiles, type PanelSlots } from '@/lib/classSlots';
 import { naturalCompare } from '@/lib/naturalSort';
 import { FILL_GRID_HEADER, fillGridLayout } from '@/lib/videoGrid';
 import { VideoBackdrop } from './FitVideo';
+import { MicBadge } from './MicBadge';
 import { cn } from '@/lib/cn';
 import { SideWindowPortal } from './shareSideWindows';
 import {
@@ -561,15 +562,22 @@ export function TeacherPeersFloat({
       .sort((a, b) => naturalCompare(room?.remoteParticipants.get(a)?.name || a, room?.remoteParticipants.get(b)?.name || b));
     // Never backfill with students who are not publishing a sample camera.
     // The grid still paints `activeSlots` cells; the rest stay blank.
-    return pickTiles({
-      pool,
-      teacherPins: pins,
-      rotation: [...serverOrder, ...unordered],
+    // Dec 1: students speaking (mic on) come first, right after the teacher,
+    // camera or not (a blank tile with their name and the mic badge).
+    const speaking = (keepIdentities ?? []).filter(
+      (id) => id.startsWith('student_') && !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })
+    );
+    const rest = pickTiles({
+      pool: pool.filter((id) => !speaking.includes(id)),
+      teacherPins: pins.filter((id) => !speaking.includes(id)),
+      rotation: [...serverOrder, ...unordered].filter((id) => !speaking.includes(id)),
       studentSlots,
     });
+    return [...speaking, ...rest].slice(0, studentSlots);
     // `tick` is a recompute trigger (cameras appearing / going away).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    keepIdentities,
     visibleIdentities,
     teacherIdentities,
     room,
@@ -920,6 +928,7 @@ export function TeacherPeersFloat({
               return (
                 <PeerCamTile
                   key="self"
+                  identity={room.localParticipant?.identity}
                   name={selfTileLabel(selfName)}
                   mediaTrack={selfTrack}
                   speaking={false}
@@ -974,6 +983,7 @@ export function TeacherPeersFloat({
             return (
               <PeerCamTile
                 key={identity}
+                identity={identity}
                 name={name}
                 mediaTrack={mediaTrack}
                 speaking={speaking}
@@ -1049,10 +1059,11 @@ export function TeacherPeersFloat({
 }
 
 export function PeerCamTile({
+  identity,
   name,
   mediaTrack,
   speaking,
-  pinned,
+  pinned: _pinned,
   tileW,
   tileH,
   mirror = false,
@@ -1060,6 +1071,8 @@ export function PeerCamTile({
   teacherPinned = false,
   onTogglePin,
 }: {
+  /** LiveKit identity: the mic badge (Dec 1). */
+  identity?: string | null;
   /** Student left fullscreen / switched away. */
   alert?: string;
   /** The teacher pinned this student (stays in the panel, no rotation). */
@@ -1121,8 +1134,8 @@ export function PeerCamTile({
           )}
           <span className="truncate">{name}</span>
         </span>
-        {pinned && <span className="shrink-0 text-[9px] text-brand-300">Speaking</span>}
       </div>
+      <MicBadge identity={identity} />
       {onTogglePin && (
         <button
           type="button"

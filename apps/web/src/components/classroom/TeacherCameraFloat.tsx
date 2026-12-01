@@ -6,6 +6,7 @@
  */
 import { useRoomContext } from '@livekit/components-react';
 import { VideoBackdrop } from './FitVideo';
+import { MicBadge } from './MicBadge';
 import { Track, RoomEvent } from 'livekit-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
@@ -48,7 +49,8 @@ export function TeacherCameraFloat({
   );
   const { pos, handleProps } = useFloatDrag({ id: 'student_videos', paneRef, defaultPos });
 
-  const { mediaTrack, teacherName } = useTeacherCamera(teacherIdentities);
+  const room = useRoomContext();
+  const { mediaTrack, teacherName, teacherIdentity } = useTeacherCamera(teacherIdentities);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -135,6 +137,7 @@ export function TeacherCameraFloat({
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-2 pb-1 pt-4">
                   <span className="block truncate text-2xs font-semibold tracking-wide text-white" title={teacherName}>{teacherName}</span>
                 </div>
+                <MicBadge identity={teacherIdentity} />
               </div>
             )}
             {showSelf && (
@@ -155,6 +158,7 @@ export function TeacherCameraFloat({
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1.5 pb-1 pt-4">
                   <span className="block truncate text-2xs font-semibold text-white">{selfName || 'Me'}</span>
                 </div>
+                <MicBadge identity={room?.localParticipant?.identity} />
               </div>
             )}
           </div>
@@ -169,7 +173,7 @@ export function TeacherCameraFloat({
  * The teacher's live camera track (subscribing it if needed), re-read on
  * every track / participant event. Null while the camera is off or muted.
  */
-function useTeacherCamera(teacherIdentities: string[]): { mediaTrack: MediaStreamTrack | null; teacherName: string } {
+function useTeacherCamera(teacherIdentities: string[]): { mediaTrack: MediaStreamTrack | null; teacherName: string; teacherIdentity: string | null } {
   const room = useRoomContext();
   const teacherSet = useMemo(() => new Set(teacherIdentities), [teacherIdentities]);
   const [tick, setTick] = useState(0);
@@ -234,10 +238,12 @@ function useTeacherCamera(teacherIdentities: string[]): { mediaTrack: MediaStrea
     isMuted?: boolean;
   } | null = null;
   let teacherName = 'Teacher';
+  let teacherIdentity: string | null = null;
   if (room) {
     for (const p of Array.from(room.remoteParticipants.values())) {
       if (!isTeacherParticipant(p, teacherSet)) continue;
       teacherName = p.name || p.identity || 'Teacher';
+      teacherIdentity = p.identity;
       const pub = p.getTrackPublication(Track.Source.Camera);
       // Only treat as published when the camera track is live (not muted/unpublished).
       if (pub && !pub.isMuted && pub.track) {
@@ -247,7 +253,7 @@ function useTeacherCamera(teacherIdentities: string[]): { mediaTrack: MediaStrea
     }
   }
 
-  return { mediaTrack: teacherPub?.track?.mediaStreamTrack ?? null, teacherName };
+  return { mediaTrack: teacherPub?.track?.mediaStreamTrack ?? null, teacherName, teacherIdentity };
 }
 
 /**
@@ -258,7 +264,7 @@ function useTeacherCamera(teacherIdentities: string[]): { mediaTrack: MediaStrea
  */
 export function TeacherStageCamera({ teacherIdentities, fallback }: { teacherIdentities: string[]; fallback: string }) {
   const [dataSaver] = useDataSaver();
-  const { mediaTrack, teacherName } = useTeacherCamera(teacherIdentities);
+  const { mediaTrack, teacherName, teacherIdentity } = useTeacherCamera(teacherIdentities);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const live = !teacherCameraOff(dataSaver) ? mediaTrack : null;
   useEffect(() => {
@@ -286,6 +292,7 @@ export function TeacherStageCamera({ teacherIdentities, fallback }: { teacherIde
       {/* No name overlay: the floats and controls cover the stage's edges. */}
       <VideoBackdrop mediaTrack={live} />
       <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
+      <MicBadge identity={teacherIdentity} className="mic-badge-lg" />
     </div>
   );
 }

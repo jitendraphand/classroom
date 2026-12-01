@@ -5,7 +5,6 @@ import path from 'node:path';
 import { DRAW_GROUP_TOOLS, DRAW_GROUP_LABEL } from '../src/lib/whiteboard/toolGroups';
 import {
   rosterMicState,
-  speakingFloatState,
   speakingStudents,
   studentCameraAllowed,
 } from '../src/lib/speakingRules';
@@ -103,15 +102,12 @@ test('unmuted students may publish camera for the teacher pop-up; others need sa
   assert.equal(muted.canPublish, false);
 });
 
-test('speaking pop-up opens with speakers, a close holds until someone new is unmuted', () => {
-  assert.deepEqual(speakingFloatState([], null), { open: false, reopen: false });
-  assert.deepEqual(speakingFloatState(['a'], null), { open: true, reopen: false });
-  assert.equal(speakingFloatState(['a'], ['a']).open, false);
-  assert.deepEqual(speakingFloatState(['a', 'b'], ['a']), { open: true, reopen: true });
-  assert.equal(speakingFloatState([], ['a']).reopen, true);
+test('no speaking pop-up (Dec 1): speaking students get a tile first in the videos panel', () => {
   const room = src('components/classroom/ClassroomRoom.tsx');
-  assert.match(room, /isTeacher && speakers\.length > 0 && <SpeakingStudentsFloat/);
+  assert.doesNotMatch(room, /SpeakingStudentsFloat/);
+  assert.match(room, /micLive\.has\(p\.livekitIdentity\)/);
   assert.match(room, /keepIdentities=\{speakers\.map/);
+  assert.match(src('components/classroom/TeacherPeersFloat.tsx'), /return \[\.\.\.speaking, \.\.\.rest\]\.slice\(0, studentSlots\);/);
 });
 
 // Item 1

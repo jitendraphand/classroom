@@ -9,7 +9,7 @@
  *  - 'annotate' student allowed to draw: pen colours + erase own strokes
  *  - 'view'     student / admin preview: render only (and the teacher's laser)
  * One long page (Nov 2026): fixed width (PAGE_W) and a fixed top edge; the
- * teacher scrolls down (wheel, two fingers, Pan tool, PgDn, the scroll bar) and
+ * teacher scrolls down (wheel, two fingers, PgDn, the scroll bar) and
  * the page keeps going (to BOARD_MAX_H). The teacher's band is sent as a
  * `view` op and every student shows that band at their own screen width. On
  * top of that, zoom/pan is viewer-local (pinch / Ctrl+wheel / drag, Reset
@@ -1079,12 +1079,11 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     },
     {
       id: 'view',
-      label: 'Pan, image and export',
-      icon: icon('view'),
-      active: isTool('hand'),
+      // Dec 1: no Pan button (the board scrolls with the wheel, two fingers and Top).
+      label: 'Image and export',
+      icon: icon('image'),
       content: (
         <>
-          {toolBtn('hand')}
           <button type="button" style={btn(false)} onClick={() => fileRef.current?.click()} aria-label={uploadImage ? 'Insert image or PDF' : 'Insert image'} title={uploadImage ? 'Insert a picture or a PDF (pages go down the board)' : 'Insert image'} data-testid="wb-insert">
             {icon('image')}
           </button>

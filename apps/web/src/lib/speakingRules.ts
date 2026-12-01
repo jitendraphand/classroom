@@ -51,19 +51,6 @@ export function speakingStudents<T extends SpeakingCandidate>(admitted: readonly
   return admitted.filter((p) => p.role === 'STUDENT' && !p.mutedByTeacher && !hidden(p.livekitIdentity));
 }
 
-/**
- * Speaking pop-up visibility (Nov 25): open while anyone is unmuted; a close
- * by the teacher holds until a student not in the closed set is unmuted.
- */
-export function speakingFloatState(
-  speakerIds: readonly string[],
-  closedFor: readonly string[] | null
-): { open: boolean; reopen: boolean } {
-  if (speakerIds.length === 0) return { open: false, reopen: !!closedFor };
-  if (!closedFor) return { open: true, reopen: false };
-  const fresh = speakerIds.some((id) => !closedFor.includes(id));
-  return { open: fresh, reopen: fresh };
-}
 
 /** Roster mic button, three states (Nov 25). */
 export type RosterMicState = 'locked' | 'allowed' | 'live';

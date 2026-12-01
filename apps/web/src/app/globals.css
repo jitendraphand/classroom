@@ -1181,3 +1181,34 @@ body {
     @apply px-1.5 pt-0.5 text-[10px] text-slate-400;
   }
 }
+
+@layer components {
+  /* Mic state on video tiles (Dec 1): off, on, speaking (bars move with the voice). */
+  .mic-badge {
+    @apply pointer-events-none absolute bottom-1.5 right-1.5 z-[2] inline-grid h-6 min-w-6 place-items-center rounded-full px-1;
+    background: rgba(2, 6, 23, 0.72);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  }
+  .mic-badge.is-off {
+    @apply text-red-300;
+  }
+  .mic-badge.is-on {
+    @apply text-emerald-300;
+  }
+  .mic-badge.is-speaking {
+    background: rgba(16, 185, 129, 0.9);
+    box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.55), 0 0 10px rgba(16, 185, 129, 0.7);
+    @apply text-white;
+  }
+  .mic-badge-lg {
+    @apply bottom-3 right-3 h-8 min-w-8;
+  }
+  .mic-badge-bars {
+    @apply inline-flex h-3 items-end gap-[2px];
+  }
+  .mic-badge-bars > span {
+    @apply block h-3 w-[3px] rounded-full bg-current;
+    transform-origin: bottom;
+    transition: transform 140ms ease-out;
+  }
+}

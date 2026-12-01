@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
 import { VideoBackdrop } from './FitVideo';
+import { MicBadge } from './MicBadge';
 import { RoomEvent, Track } from 'livekit-client';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
 
@@ -125,6 +126,7 @@ export function SpotlightFloat({
             <>
               <VideoBackdrop mediaTrack={media} />
               <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
+              <MicBadge identity={identity} />
             </>
           ) : (
             <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-slate-300">

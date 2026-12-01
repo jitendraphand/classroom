@@ -176,11 +176,11 @@ import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { TeacherRoster } from './TeacherRoster';
 import { TrackBackdrop } from './FitVideo';
+import { MicBadge } from './MicBadge';
 import type { MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
-import { SpeakingStudentsFloat } from './SpeakingStudentsFloat';
-import { speakingStudents } from '@/lib/speakingRules';
+
 import { useMicLive } from './useMicLive';
 import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './participantRoles';
 
@@ -352,6 +352,7 @@ function ParticipantGrid({
                 <>
                   <TrackBackdrop trackRef={t} />
                   <VideoTrack trackRef={t} className="fit-video-fg" />
+                  <MicBadge identity={t.participant.identity} />
                 </>
               ) : (
                 <div className="flex h-full items-center justify-center bg-gradient-to-br from-surface-3 to-ink-950">
@@ -2262,12 +2263,12 @@ function RoomInner({
     }))
   );
   const studentCount = rosterStudents.length;
-  // Teacher speaking pop-up (Nov 25): every student the teacher has unmuted.
+  // Dec 1 (the speaking pop-up is gone): students whose mic is on get a tile
+  // first in the teacher's videos panel, camera or not.
   const speakers = isTeacher
-    ? speakingStudents(rosterStudents, (id) => videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })).map((p) => ({
-        identity: p.livekitIdentity,
-        name: p.displayName,
-      }))
+    ? rosterStudents
+        .filter((p) => micLive.has(p.livekitIdentity) && !videoHidden(p.livekitIdentity, { dropped: droppedStudents, now: Date.now(), liveRoster }))
+        .map((p) => ({ identity: p.livekitIdentity, name: p.displayName }))
     : [];
   /** Raised hands, earliest first: shown in the chat panel so they stay in
    * sight while the roster is closed. */
@@ -3006,7 +3007,6 @@ function RoomInner({
           })}
         />
       )}
-      {isTeacher && speakers.length > 0 && <SpeakingStudentsFloat speakers={speakers} whiteboard={wbOpen} />}
       {wbOpen && (
         <WhiteboardHost
           code={code}
