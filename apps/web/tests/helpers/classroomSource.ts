@@ -12,6 +12,7 @@ const FILES = [
   'SelectivePublisher.tsx',
   'TeacherPeersFloat.tsx',
   'TeacherCameraFloat.tsx',
+  'TeacherRoster.tsx',
 ];
 
 export function classroomViewSource(): string {

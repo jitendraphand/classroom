@@ -31,8 +31,8 @@ test('share toolbar order matches the Windows pill and omits controls with no we
     'live',
     'mic',
     'cam',
-    'videos',
     'video',
+    'videos',
     'chat',
     'people',
     'stop',
@@ -44,7 +44,7 @@ test('share toolbar order matches the Windows pill and omits controls with no we
   assert.deepEqual(OMITTED_SHARE_CONTROLS, ['eco', 'sound']);
   const order = SHARE_TOOLBAR_ORDER as readonly string[];
   for (const id of OMITTED_SHARE_CONTROLS) assert.ok(!order.includes(id));
-  assert.deepEqual(shareToolbarSeparators(shareToolbarIds({ video: true })), [{ before: 'chat' }, { before: 'stop' }]);
+  assert.deepEqual(shareToolbarSeparators(shareToolbarIds({ video: true })), [{ before: 'videos' }, { before: 'stop' }]);
 });
 
 test('badges follow the Windows rules; no Admit anywhere (no waiting room)', () => {

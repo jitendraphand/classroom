@@ -145,6 +145,7 @@ export function TeacherPeersFloat({
   portalWindow = null,
   onShownChange,
   embedHost = null,
+  embedBox = null,
   videosHidden = false,
   droppedStudents = EMPTY_DROPPED,
   liveRoster = null,
@@ -160,6 +161,11 @@ export function TeacherPeersFloat({
    * floating. A separate videos window (portalWindow) still wins.
    */
   embedHost?: HTMLElement | null;
+  /**
+   * Size of `embedHost` (share controls window, Videos tab): tiles fill it
+   * like the class-home grid instead of using the floating presets.
+   */
+  embedBox?: { w: number; h: number } | null;
   /**
    * While sharing: render the panel inside this separate window (beside the
    * share toolbar) instead of the classroom tab. Same tiles, pins, rotation.
@@ -739,7 +745,10 @@ export function TeacherPeersFloat({
   // The class-home grid only ever shows real tiles (it resizes as cameras come).
   const shownCells = fill || studentsInRoom === 0 ? rawCells.filter((id) => id != null) : rawCells;
   const fillGrid = fill && dock ? fillGridLayout(shownCells.length, dock.width, dock.height) : null;
-  const L = fillGrid ?? (portal && !clampedManual ? winGrid : view);
+  const embedGrid = !!embedHost && !portal && embedBox && embedBox.w > 0 && embedBox.h > 0
+    ? fillGridLayout(Math.max(1, rawCells.length), embedBox.w, embedBox.h)
+    : null;
+  const L = fillGrid ?? embedGrid ?? (portal && !clampedManual ? winGrid : view);
   const shownStudents = rawCells.filter((id) => id != null && id !== '__self__').length;
   let blankCursor = 0;
 
@@ -768,7 +777,11 @@ export function TeacherPeersFloat({
     style.top = 0;
     style.width = '100%';
     style.maxWidth = '100%';
-    style.height = 'auto';
+    style.height = embedGrid ? '100%' : 'auto';
+    if (embedGrid) {
+      style.borderRadius = 0;
+      style.border = 0;
+    }
   }
 
   // Pointer-up, cancel, and a lost capture all save the same clamped size.
@@ -807,10 +820,10 @@ export function TeacherPeersFloat({
     >
       <div
         className="peers-float-header"
-        {...(portal || fill ? {} : handleProps)}
-        title={fill || portal ? undefined : 'Drag to move'}
+        {...(portal || fill || embedGrid ? {} : handleProps)}
+        title={fill || portal || embedGrid ? undefined : 'Drag to move'}
       >
-        {!fill && !portal && (
+        {!fill && !portal && !embedGrid && (
           <span className="peers-float-grip" aria-hidden>
             ⋮⋮
           </span>
@@ -893,7 +906,7 @@ export function TeacherPeersFloat({
           style={{
             justifyContent: 'center',
             gridTemplateRows: `repeat(${L.rows}, ${L.tileH}px)`,
-            ...(portal || fillGrid ? { gridTemplateColumns: `repeat(${L.cols}, ${L.tileW}px)` } : {}),
+            ...(portal || fillGrid || embedGrid ? { gridTemplateColumns: `repeat(${L.cols}, ${L.tileW}px)` } : {}),
             ...(fillGrid ? { gap: fillGrid.gap, alignContent: 'center', height: `calc(100% - ${FILL_GRID_HEADER}px)` } : {}),
           }}
         >

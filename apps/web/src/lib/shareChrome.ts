@@ -26,14 +26,20 @@ export const MEETING_BAR_PX = 54;
 
 export const OMITTED_SHARE_CONTROLS = ['eco', 'sound'] as const;
 
-/** Share toolbar, left to right (Nov 29: no hands button; raised hands lead the roster). `video` is the web video-mode toggle. */
+/**
+ * Share toolbar, left to right. Nov 29: no hands button (raised hands lead the
+ * roster). Dec 1: your own controls first (mic, camera, `video` = Smooth mode),
+ * then the three panels that open inside the share window (Videos, Chat,
+ * Roster), then Stop. The camera and the Videos panel are separate, clearly
+ * labelled buttons.
+ */
 export const SHARE_TOOLBAR_ORDER = [
   'grip',
   'live',
   'mic',
   'cam',
-  'videos',
   'video',
+  'videos',
   'chat',
   'people',
   'stop',
@@ -56,10 +62,11 @@ export function shareToolbarIds(flags: ShareToolbarFlags = {}): ShareToolbarId[]
   });
 }
 
-/** Where the vertical rules sit: before chat, and before Stop. */
+/** Where the vertical rules sit: before the panel group (Videos, or Chat without it), and before Stop. */
 export function shareToolbarSeparators(ids: readonly ShareToolbarId[]): { before: ShareToolbarId }[] {
   const out: { before: ShareToolbarId }[] = [];
-  if (ids.includes('chat')) out.push({ before: 'chat' });
+  if (ids.includes('videos')) out.push({ before: 'videos' });
+  else if (ids.includes('chat')) out.push({ before: 'chat' });
   if (ids.includes('stop')) out.push({ before: 'stop' });
   return out;
 }
@@ -113,17 +120,4 @@ export function inlineShareDockHint(
 /** True until this browser has dismissed the Wayland position toast. */
 export function sharePositionNoticeOpen(seen: string | null): boolean {
   return seen !== '1';
-}
-
-/**
- * Entire-screen share with floating controls (blacked out for students): the
- * smallest useful set, so the black patch stays small. "more" opens the full
- * row; any button there acts and folds it back in the same click (Document
- * Picture-in-Picture resizes only during a click, so a timer could not shrink
- * the window again).
- */
-export type ShareMiniId = 'live' | 'mic' | 'chat' | 'people' | 'more' | 'stop';
-
-export function shareToolbarMiniIds(): ShareMiniId[] {
-  return ['live', 'mic', 'chat', 'people', 'more', 'stop'];
 }

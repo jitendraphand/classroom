@@ -124,6 +124,18 @@ export function IconVideo(p: P) {
   );
 }
 
+/** Videos panel (teacher and student tiles): four tiles, distinct from the camera. */
+export function IconGallery(p: P) {
+  return (
+    <svg {...base(p)}>
+      <rect x="3" y="4" width="8" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="13" y="4" width="8" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="3" y="13" width="8" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="13" y="13" width="8" height="7" rx="1.6" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
 export function IconSidebar(p: P) {
   return (
     <svg {...base(p)}>

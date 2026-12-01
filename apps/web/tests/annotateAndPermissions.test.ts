@@ -11,7 +11,8 @@ test('annotation: the teacher turns it on per student from the roster; students 
   assert.match(room, /testId="roster-annotate"/);
   assert.match(room, /`Let \$\{p\.displayName\} annotate the whiteboard`/);
   assert.match(room, /disabled=\{!p\.drawing && !wbOpen\}/);
-  assert.match(room, /onClick=\{\(\) => void \(p\.drawing \? revokeDrawing\(p\.id\) : allowDrawing\(p\.id\)\)\}/);
+  assert.match(room, /onClick=\{\(\) => void \(p\.drawing \? onRevokeDrawing\(p\.id\) : onAllowDrawing\(p\.id\)\)\}/);
+  assert.match(room, /onAllowDrawing=\{\(id\) => allowDrawing\(id\)\}/);
   // The allowed student gets the annotation tools on the board.
   assert.match(room, /canAnnotate=\{myDrawState === 'drawing' && !!state\?\.me\?\.canDraw\}/);
   // No Draw / request button for students.

@@ -8,11 +8,13 @@ test('both teacher rosters expose Remove via the scoped leave endpoint (no Deny:
     assert.doesNotMatch(src, /aria-label=\{`Deny /);
   }
   // Main roster (Nov 29): a symbol at the end of the row, two taps.
-  const room = readFileSync('src/components/classroom/ClassroomRoom.tsx', 'utf8');
-  assert.match(room, /<RemoveStudentButton name=\{p\.displayName\} onRemove=\{\(\) => void removeStudent\(p\.id\)\} \/>\n\s+<\/span>/);
+  // Dec 1: one roster component, shown in class and in the share window.
+  const room = readFileSync('src/components/classroom/TeacherRoster.tsx', 'utf8');
+  assert.match(room, /<RemoveStudentButton name=\{p\.displayName\} onRemove=\{\(\) => void onRemove\(p\.id\)\} \/>\n\s+<\/span>/);
   assert.match(room, /`Tap again to remove \$\{name\} from the class`/);
-  assert.match(room, /<IconUserMinus size=\{14\} \/>/);
-  assert.match(readFileSync('src/components/classroom/TeacherShareHud.tsx', 'utf8'), /aria-label=\{`Remove /);
+  assert.match(room, /<IconUserMinus size=\{ROSTER_ICON\} \/>/);
+  assert.match(readFileSync('src/components/classroom/ClassroomRoom.tsx', 'utf8'), /onRemove=\{\(id\) => removeStudent\(id\)\}/);
+  assert.match(readFileSync('src/components/classroom/TeacherShareHud.tsx', 'utf8'), /\{roster\}/);
   const leave = readFileSync('src/app/api/rooms/[code]/leave/route.ts', 'utf8');
   assert.match(leave, /if \(!isRoomTeacher\) return/);
   assert.match(leave, /roomId: room.id, role: 'STUDENT'/);

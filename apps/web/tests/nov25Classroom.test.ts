@@ -56,7 +56,9 @@ test('mute route: no unmute-all, single unmute checks the camera (409)', () => {
   }
   // Nov 29: Mute all is in the roster, not on the whiteboard bar.
   assert.doesNotMatch(src('components/classroom/MeetingBar.tsx'), /Mute all students|onMuteAll/);
-  assert.match(src('components/classroom/ClassroomRoom.tsx'), /onClick=\{\(\) => muteAllStudents\(\)\}/);
+  // Dec 1: one roster component (in class and in the share window).
+  assert.match(src('components/classroom/TeacherRoster.tsx'), /onClick=\{\(\) => onMuteAll\(\)\}/);
+  assert.match(src('components/classroom/ClassroomRoom.tsx'), /onMuteAll=\{\(\) => void muteAllStudents\(\)\}/);
 });
 
 test('several students can be unmuted at once (one click each)', () => {
@@ -92,7 +94,9 @@ test('roster mic: locked / allowed / live, and what a click does', () => {
 });
 
 test('roster + HUD render the three mic states with distinct icons', () => {
-  for (const f of ['components/classroom/ClassroomRoom.tsx', 'components/classroom/TeacherShareHud.tsx']) {
+  // Dec 1: the in-class roster and the share window both render TeacherRoster.
+  assert.match(src('components/classroom/TeacherShareHud.tsx'), /roster\?: ReactNode/);
+  for (const f of ['components/classroom/TeacherRoster.tsx']) {
     const s = src(f);
     assert.match(s, /rosterMicState\(/, f);
     assert.match(s, /IconMicLock/, f);
@@ -146,7 +150,7 @@ test('teacher notice is an overlay and toasts clear the meeting bar', () => {
 
 // Item 5
 test('roster shows the name only', () => {
-  const room = src('components/classroom/ClassroomRoom.tsx');
+  const room = src('components/classroom/TeacherRoster.tsx');
   assert.doesNotMatch(room, /\{p\.gradeDivision && <span/);
   assert.doesNotMatch(src('components/classroom/TeacherShareHud.tsx'), /gradeDivision && <span/);
   assert.match(room, /function rosterLabel\([^)]*\): string \{\n  return p\.displayName;/);

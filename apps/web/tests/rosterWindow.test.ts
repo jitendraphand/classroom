@@ -41,8 +41,11 @@ test('chat shows at most 40 raised-hand chips and counts the rest', async () => 
 });
 
 test('share HUD pages its roster like the main roster (no separate hands list)', () => {
+  // Dec 1: the share window shows the same TeacherRoster component as the class.
   const hud = readFileSync(new URL('../src/components/classroom/TeacherShareHud.tsx', import.meta.url), 'utf8');
-  assert.ok(hud.includes('filterPeople(students, rosterQuery), rosterLimit'));
+  const roster = readFileSync(new URL('../src/components/classroom/TeacherRoster.tsx', import.meta.url), 'utf8');
+  assert.ok(roster.includes('rosterWindow(filterPeople(rosterStudents, rosterQuery), rosterLimit)'));
+  assert.ok(hud.includes("{panel === 'roster' && <div className=\"tsh-roster-body\">{roster}</div>}"));
   assert.doesNotMatch(hud, /handsLimit|panel === 'hands'/);
   assert.doesNotMatch(hud, /\bhands\.map\(/);
 });

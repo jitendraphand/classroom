@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { shareToolbarMiniIds } from '../src/lib/shareChrome';
 import {
   FREEZE_LOOKBACK_MS,
   FROZEN_RESEND_MS,
@@ -17,16 +16,10 @@ const fhd = { width: 1920, height: 1080 };
 const left = { left: 0, top: 0, width: 1920, height: 1080 };
 const right4k = { left: 1920, top: 0, width: 2560, height: 1600 };
 
-test('mini share toolbar: the smallest useful set', () => {
-  // Nov 29: Roster (raised hands listed first, count badge) replaces the hands button.
-  assert.deepEqual(shareToolbarMiniIds(), ['live', 'mic', 'chat', 'people', 'more', 'stop']);
+test('share toolbar never shrinks to a mini row (Dec 1: always the full toolbar)', () => {
   const hud = src('components/classroom/TeacherShareHud.tsx');
-  assert.match(hud, /data-testid="hud-more"/);
-  assert.match(hud, /const miniMode = mini && !inline/);
-  // A click in the expanded row folds it back while the window may still resize.
-  assert.match(hud, /onClickCapture=/);
-  assert.match(hud, /\{miniMode \? null : 'Stop'\}/);
-  assert.match(classroomViewSource(), /mini=\{maskActive\}/);
+  assert.doesNotMatch(hud, /hud-more|miniMode|miniExpanded/);
+  assert.doesNotMatch(classroomViewSource(), /mini=\{maskActive\}/);
 });
 
 test('black patch margin is 8 DIPs', () => {

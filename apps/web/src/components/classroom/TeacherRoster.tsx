@@ -1,0 +1,365 @@
+'use client';
+
+/**
+ * The teacher's roster: one component for the in-class Roster panel and the
+ * Roster tab of the share controls window (Dec 1: the same rows, icons and
+ * order everywhere): hand badge and order, name with status chips, then the
+ * three-state mic, pin, lower hand, annotate pen, spotlight star and Remove
+ * (last, two taps). Mute all and search on top.
+ */
+import { useEffect, useState, type ReactNode } from 'react';
+import { Avatar } from '@/components/ui/Avatar';
+import { Button } from '@/components/ui/Button';
+import { EmptyState } from '@/components/ui/EmptyState';
+import {
+  IconHand,
+  IconHandDown,
+  IconMic,
+  IconMicLock,
+  IconMicOff,
+  IconPen,
+  IconPin,
+  IconSearch,
+  IconStar,
+  IconUserMinus,
+  IconUsers,
+} from '@/components/ui/Icons';
+import { cn } from '@/lib/cn';
+import { focusLabel, isFocusAlert, type FocusStatus } from '@/lib/focusStatus';
+import { handOrder, ordinal } from '@/lib/handOrder';
+import { filterPeople } from '@/lib/peopleSearch';
+import { ROSTER_PAGE, rosterWindow } from '@/lib/rosterWindow';
+import { rosterMicState, type RosterMicState } from '@/lib/speakingRules';
+
+export type TeacherRosterPerson = {
+  id: string;
+  displayName: string;
+  livekitIdentity: string;
+  sid?: string | null;
+  handRaised?: boolean;
+  handRaisedAt?: number | null;
+  drawing?: boolean;
+  focus?: FocusStatus;
+  focusIphone?: boolean;
+  reconnecting?: boolean;
+  late?: boolean;
+  mutedByTeacher?: boolean;
+  camOn?: boolean | null;
+  pinned?: boolean;
+};
+
+export type TeacherRosterProps = {
+  students: TeacherRosterPerson[];
+  /** LiveKit identities whose microphone is live. */
+  micLiveIds: ReadonlySet<string>;
+  /** LiveKit identities the room reports as reconnecting. */
+  reconnectingIds: ReadonlySet<string>;
+  micLimit: number;
+  micQueue: Array<{ id: string; name: string }>;
+  spotlight: { participantId: string; name: string } | null;
+  /** The whiteboard is open (students may be allowed to annotate it). */
+  wbOpen: boolean;
+  onMuteAll: () => void;
+  onMute: (participantId: string, muted: boolean) => unknown;
+  onPin: (participantId: string, pinned: boolean) => unknown;
+  onLowerHand: (participantId: string) => unknown;
+  onAllowDrawing: (participantId: string) => unknown;
+  onRevokeDrawing: (participantId: string) => unknown;
+  onSpotlight: (participantId: string | null) => unknown;
+  onRemove: (participantId: string) => unknown;
+  /** Extra control beside Mute all (the mic rules button). */
+  headerExtra?: ReactNode;
+};
+
+function rosterLabel(p: { displayName: string }): string {
+  return p.displayName;
+}
+
+export function TeacherRoster({
+  students: rosterStudents,
+  micLiveIds,
+  reconnectingIds,
+  micLimit,
+  micQueue,
+  spotlight,
+  wbOpen,
+  onMuteAll,
+  onMute,
+  onPin,
+  onLowerHand,
+  onAllowDrawing,
+  onRevokeDrawing,
+  onSpotlight,
+  onRemove,
+}: TeacherRosterProps) {
+  const [rosterQuery, setRosterQuery] = useState('');
+  // Large classes: a page of rows at a time (lib/rosterWindow).
+  const [rosterLimit, setRosterLimit] = useState(ROSTER_PAGE);
+  useEffect(() => {
+    setRosterLimit(ROSTER_PAGE);
+  }, [rosterQuery]);
+  const handRank = handOrder(rosterStudents);
+  const rosterWin = rosterWindow(filterPeople(rosterStudents, rosterQuery), rosterLimit);
+  const shownRoster = rosterWin.shown;
+  return (
+      <div className="flex h-full min-h-0 flex-col space-y-3 overflow-hidden">
+        <div className="flex shrink-0 flex-wrap items-center gap-2" data-no-drag>
+          <Button size="sm" variant="warning" onClick={() => onMuteAll()}>
+            Mute all
+          </Button>
+        </div>
+        <label className="roster-search shrink-0" data-no-drag>
+          <IconSearch size={13} aria-hidden />
+          <input
+            type="search"
+            className="roster-search-input"
+            placeholder="Search name or SID…"
+            value={rosterQuery}
+            onChange={(e) => setRosterQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setRosterQuery('');
+            }}
+            aria-label="Search students"
+          />
+          {rosterQuery.trim() && (
+            <span className="chat-search-count">
+              {shownRoster.length}/{rosterStudents.length}
+            </span>
+          )}
+        </label>
+        {(micLimit ?? 0) > 0 && (micQueue?.length ?? 0) > 0 && (
+          <div className="shrink-0 rounded-xl border border-white/10 bg-white/[0.03] p-1.5" data-no-drag>
+            <h3 className="px-1 text-2xs font-semibold uppercase tracking-wider text-slate-400">Speaking queue</h3>
+            <ul className="mt-1 space-y-0.5">
+              {micQueue?.map((q) => (
+                <li key={q.id} className="flex items-center justify-between gap-2 px-1 py-0.5 text-xs text-slate-100">
+                  <span className="min-w-0 truncate">{q.name}</span>
+                  <span className="shrink-0 text-[10px] text-amber-200">waiting to speak</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {spotlight && (
+          <p className="shrink-0 px-1 text-2xs text-amber-200" data-no-drag>
+            Spotlight: {spotlight.name}
+          </p>
+        )}
+        <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" data-no-drag>
+          {rosterStudents.length === 0 && (
+            <EmptyState
+              icon={<IconUsers size={22} />}
+              title="No students yet"
+              description="Admitted students will show up in this roster."
+              className="py-6"
+            />
+          )}
+          {rosterStudents.length > 0 && shownRoster.length === 0 && (
+            <li className="py-4 text-center text-2xs text-slate-400">No student matches “{rosterQuery.trim()}”.</li>
+          )}
+          {shownRoster.map((p) => {
+            const raised = !!p.handRaised;
+            const focus = focusLabel(p.focus, p.focusIphone);
+            return (
+              <li
+                key={p.id}
+                className={cn('roster-row', (raised || p.drawing) && 'roster-row-raised')}
+                title={rosterLabel(p)}
+              >
+                {p.drawing && (
+                  <span className="roster-hand text-sky-300" title="Annotating the whiteboard" aria-label="Annotating the whiteboard">
+                    <IconPen size={13} />
+                  </span>
+                )}
+                {raised && (
+                  <span
+                    className="roster-hand-badge"
+                    data-testid="roster-hand"
+                    title={`Hand raised (${ordinal(handRank.get(p.id) ?? 1)})`}
+                    aria-label={`Hand raised, ${ordinal(handRank.get(p.id) ?? 1)}`}
+                  >
+                    <IconHand size={12} />
+                    {handRank.get(p.id) ?? ''}
+                  </span>
+                )}
+                <Avatar name={p.displayName} size="xs" />
+                {/* Name with its status labels underneath (Nov 29), so the
+                    name keeps its room and the row icons always fit. */}
+                <span className="roster-main">
+                  <span className="roster-name" title={p.displayName}>{p.displayName}</span>
+                  {(focus || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
+                    <span className="roster-chips">
+                      {focus && (
+                        <span
+                          className={cn('roster-chip', isFocusAlert(p.focus) ? 'roster-chip-warn' : '')}
+                          title={focus}
+                        >
+                          {focus}
+                        </span>
+                      )}
+                      {(reconnectingIds.has(p.livekitIdentity) || p.reconnecting) && (
+                        <span className="roster-chip roster-chip-warn" title="Reconnecting">
+                          Reconnecting
+                        </span>
+                      )}
+                      {p.late && <span className="roster-chip roster-chip-red">Late</span>}
+                    </span>
+                  )}
+                </span>
+                <span className="roster-actions">
+                  {(() => {
+                    // Three states (Nov 25): locked · allowed (mic off) · live.
+                    const mic = rosterMicState({
+                      name: p.displayName,
+                      mutedByTeacher: !!p.mutedByTeacher,
+                      micLive: micLiveIds.has(p.livekitIdentity),
+                      camOn: p.camOn,
+                    });
+                    return (
+                      <RosterIconButton
+                        label={mic.label}
+                        tone={mic.state}
+                        pressed={mic.state !== 'locked'}
+                        disabled={mic.disabled}
+                        testId={`roster-mic-${mic.state}`}
+                        onClick={() => void onMute(p.id, mic.action === 'mute')}
+                      >
+                        {mic.state === 'locked' ? (
+                          <IconMicLock size={ROSTER_ICON} />
+                        ) : mic.state === 'allowed' ? (
+                          <IconMicOff size={ROSTER_ICON} />
+                        ) : (
+                          <IconMic size={ROSTER_ICON} />
+                        )}
+                      </RosterIconButton>
+                    );
+                  })()}
+                  <RosterIconButton
+                    label={p.pinned ? `Unpin ${p.displayName}'s video` : `Pin ${p.displayName}'s video`}
+                    tone={p.pinned ? 'on' : 'plain'}
+                    pressed={!!p.pinned}
+                    onClick={() => void onPin(p.id, !p.pinned)}
+                  >
+                    <IconPin size={ROSTER_ICON_SM} />
+                  </RosterIconButton>
+                  {raised && (
+                    <RosterIconButton
+                      label={`Lower ${p.displayName}'s hand`}
+                      tone="warn"
+                      onClick={() => void onLowerHand(p.id)}
+                    >
+                      <IconHandDown size={ROSTER_ICON} />
+                    </RosterIconButton>
+                  )}
+                  {/* Annotation is the teacher's choice (Nov 27): students cannot ask. */}
+                  <RosterIconButton
+                    label={
+                      p.drawing
+                        ? `Stop ${p.displayName} annotating`
+                        : wbOpen
+                          ? `Let ${p.displayName} annotate the whiteboard`
+                          : 'Open the whiteboard to let students annotate'
+                    }
+                    tone={p.drawing ? 'on' : 'plain'}
+                    pressed={!!p.drawing}
+                    disabled={!p.drawing && !wbOpen}
+                    testId="roster-annotate"
+                    onClick={() => void (p.drawing ? onRevokeDrawing(p.id) : onAllowDrawing(p.id))}
+                  >
+                    <IconPen size={ROSTER_ICON_SM} />
+                  </RosterIconButton>
+                  <RosterIconButton
+                    label={spotlight?.participantId === p.id ? `Stop spotlight on ${p.displayName}` : `Spotlight ${p.displayName} (shown large to the class)`}
+                    tone={spotlight?.participantId === p.id ? 'on' : 'plain'}
+                    pressed={spotlight?.participantId === p.id}
+                    onClick={() => void onSpotlight(spotlight?.participantId === p.id ? null : p.id)}
+                  >
+                    <IconStar size={ROSTER_ICON_SM} />
+                  </RosterIconButton>
+                  {/* Last on the row (Nov 29), as a symbol, two taps. */}
+                  <RemoveStudentButton name={p.displayName} onRemove={() => void onRemove(p.id)} />
+                </span>
+              </li>
+            );
+          })}
+          {rosterWin.hidden > 0 && (
+            <li>
+              <button type="button" className="roster-more" data-testid="roster-more" onClick={() => setRosterLimit((n) => n + ROSTER_PAGE)}>
+                Show {rosterWin.next} more ({rosterWin.hidden} not shown; search finds anyone)
+              </button>
+            </li>
+          )}
+        </ul>
+      </div>
+  );
+}
+
+/** How long the armed Remove waits for the second tap. */
+export const REMOVE_ARM_MS = 4000;
+
+/**
+ * Remove a student from the class: a symbol at the end of the roster row.
+ * First tap arms it (solid red, "Tap again to remove"), a second tap within
+ * REMOVE_ARM_MS removes; otherwise it disarms. One stray tap never removes.
+ */
+function RemoveStudentButton({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), REMOVE_ARM_MS);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <RosterIconButton
+      label={armed ? `Tap again to remove ${name} from the class` : `Remove ${name} from the class`}
+      tone={armed ? 'armed' : 'danger'}
+      testId={armed ? 'roster-remove-armed' : 'roster-remove'}
+      onClick={() => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
+        onRemove();
+      }}
+    >
+      <IconUserMinus size={ROSTER_ICON} />
+    </RosterIconButton>
+  );
+}
+
+/** Roster row icon size (Dec 1: about 25% bigger than before). */
+export const ROSTER_ICON = 17;
+export const ROSTER_ICON_SM = 16;
+
+/** Small square icon button for roster rows, with tooltip and aria-label. */
+function RosterIconButton({
+  label,
+  onClick,
+  children,
+  tone = 'plain',
+  pressed,
+  disabled,
+  testId,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+  tone?: 'plain' | 'warn' | 'on' | 'danger' | 'armed' | RosterMicState;
+  pressed?: boolean;
+  /** Greyed out; the label is the tooltip that says why (e.g. "Camera must be on"). */
+  disabled?: boolean;
+  testId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={cn('roster-icon-btn', tone !== 'plain' && `roster-icon-btn-${tone}`, disabled && 'cursor-not-allowed opacity-40')}
+      onClick={disabled ? undefined : onClick}
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      aria-disabled={disabled || undefined}
+      data-testid={testId}
+    >
+      {children}
+    </button>
+  );
+}

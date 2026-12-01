@@ -1,19 +1,12 @@
 'use client';
 
-import { rosterMicState } from '@/lib/speakingRules';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Avatar } from '@/components/ui/Avatar';
-import { IconCam, IconCamOff, IconChat, IconFilm, IconHand, IconHandDown, IconMic, IconMicLock, IconMicOff, IconPin, IconScreen, IconUsers, IconVideo } from '@/components/ui/Icons';
+import { IconCam, IconCamOff, IconChat, IconFilm, IconGallery, IconMic, IconMicOff, IconScreen, IconUsers } from '@/components/ui/Icons';
+import { cn } from '@/lib/cn';
 import { toolbarInnerSize } from '@/lib/sideWindowGeometry';
-import { closeSideWindow, openSideWindow, sideWindow, SideWindowPortal, useSideWindows } from './shareSideWindows';
-import { sortRoster } from '@/lib/classSlots';
-import { handOrder, ordinal } from '@/lib/handOrder';
-import { filterPeople } from '@/lib/peopleSearch';
-import { ROSTER_PAGE, rosterWindow } from '@/lib/rosterWindow';
 import { floatInsets, useFloatDrag, type FloatPos } from './FloatingPanel';
 import { whiteboardShareDockPos } from '@/lib/floatGeometry';
-import { focusLabel } from '@/lib/focusStatus';
 import { controlUrl, copyParentStyles, mountIn, waitForWindow } from './shareWindowDom';
 import {
   BADGE_AMBER,
@@ -22,9 +15,7 @@ import {
   FOCUS_RED,
   badgeText,
   shareToolbarIds,
-  shareToolbarMiniIds,
   shareToolbarSeparators,
-  type ShareMiniId,
   type ShareToolbarId,
 } from '@/lib/shareChrome';
 
@@ -81,19 +72,18 @@ export type TeacherShareHudProps = {
   host: HTMLElement | null;
   hostWindow: Window | null;
   admitted: RosterEntry[];
-  onRemove?: (participantId: string) => void;
   teacherMicOn: boolean;
   onToggleTeacherMic: () => void;
   onStopSharing: () => void;
-  onMuteStudent: (participantId: string, muted: boolean) => void;
-  /** Mute every student. No "allow all to unmute" (Nov 25). */
-  onMuteAll: () => void;
-  onLowerHand: (participantId: string) => void;
-  /** Pin / unpin a student's video in the class panel. */
-  onTogglePin?: (participantId: string, pinned: boolean) => void;
-  /** Student drawing (whiteboard only; never offered during a screen share). */
   chatUnread: number;
   chat?: ReactNode;
+  /** The teacher roster (same rows as the in-class roster), for the Roster panel. */
+  roster?: ReactNode;
+  /**
+   * Videos panel of the share window: its mount node and size (null when
+   * closed). The classroom portals the teacher + student tiles into it.
+   */
+  onVideosHost?: (el: HTMLElement | null, box: { w: number; h: number } | null) => void;
   onChatOpenChange?: (open: boolean) => void;
   /**
    * Video mode: the share is tuned for motion (a playing video) — smooth 30 fps
@@ -104,23 +94,11 @@ export type TeacherShareHudProps = {
   notice?: string;
   /** Students who left fullscreen or switched away. */
   focusAlertCount?: number;
-  /** Small pill with badges; expands to the full toolbar. */
-  compact?: boolean;
-  onCompactChange?: (compact: boolean) => void;
   /** Render in the classroom page (monitor capture / no pop-out) instead of a portal. */
   inline?: boolean;
-  /**
-   * Chat and roster may open as separate windows beside the toolbar: the share
-   * is a window/tab capture (side windows are not captured) or the whole-screen
-   * blackout mask is running (it paints them black). Otherwise they open inside
-   * the toolbar (masked with it).
-   */
-  sideWindowsAllowed?: boolean;
-  /** Whole-screen mask running: refuse side windows whose position the browser hides. */
-  sideWindowsNeedTrust?: boolean;
   teacherCamOn?: boolean;
   onToggleTeacherCam?: () => void;
-  /** Student video window (2/4/6 tiles) beside the toolbar. */
+  /** In-tab dock only: the in-page videos panel is shown / toggled. */
   videosOpen?: boolean;
   onToggleVideos?: () => void;
   /** Docked as a column on the right edge (whiteboard mode): panels open to its left. */
@@ -131,18 +109,16 @@ export type TeacherShareHudProps = {
   onEndClass?: () => void;
   /** Tooltip on the pill itself (for example why controls stayed in this tab). */
   toolbarTitle?: string;
-  /**
-   * Entire-screen share with the controls floating on the shared screen
-   * (blacked out for students): a mini toolbar so the black patch stays small.
-   */
-  mini?: boolean;
 };
 
-type Panel = 'chat' | 'roster' | null;
+type Panel = 'videos' | 'chat' | 'roster' | null;
 
 /** First size of the controls window. The fit effect then matches the pill. */
 const OPEN_W = 760;
 const OPEN_H = 52;
+/** Videos / Chat / Roster panel below the toolbar (the window grows to this). */
+const PANEL_W = 520;
+const PANEL_H = 560;
 
 const POPUP_FEATURES =
   'popup=yes,width=860,height=72,menubar=no,toolbar=no,location=no,status=no,resizable=yes';
@@ -287,7 +263,7 @@ padding:4px 6px;overflow-x:auto;background:#0d1219;position:sticky;top:0;z-index
 color:#bbf7d0;border:1px solid rgba(34,197,94,.4);background:rgba(34,197,94,.14);white-space:nowrap}
 .tsh-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .tsh-btn{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;
-height:28px;padding:0 7px;border-radius:8px;border:1px solid transparent;color:var(--text);
+height:30px;padding:0 8px;border-radius:8px;border:1px solid transparent;color:var(--text);
 font-size:11px;font-weight:650;white-space:nowrap;position:relative;flex:0 0 auto}
 .tsh-btn:hover{background:rgba(255,255,255,.1)}
 .tsh-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
@@ -348,6 +324,17 @@ background:${BADGE_AMBER};color:${BADGE_TEXT};font-size:9px;font-weight:800;disp
 .tsh-vertical .tsh-panel{width:min(340px,40vw);max-height:none;height:100%;border-top:0;border-right:1px solid var(--line)}
 .tsh-vertical .tsh-chat{height:auto;flex:1 1 auto;min-height:0}
 .tsh-vertical .tsh-tip{white-space:normal;max-width:200px}
+.tsh-open{display:flex;flex-direction:column;width:100%;height:100vh;overflow:hidden}
+.tsh-open .tsh-bar{flex:0 0 auto;position:static}
+.tsh-pane{display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--line);background:#0d1219}
+.tsh-open .tsh-pane{flex:1 1 auto}
+.tsh-inline .tsh-pane{width:min(480px,calc(100vw - 16px));height:min(420px,55vh)}
+.tsh-pane-head{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;border-bottom:1px solid var(--line);flex:0 0 auto}
+.tsh-close{font-size:18px;font-weight:500;width:28px;padding:0}
+.tsh-pane-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.tsh-videos{flex:1 1 auto;min-height:0;width:100%;overflow:hidden}
+.tsh-chat-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:8px}
+.tsh-roster-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;padding:8px}
 `;
 
 export function TeacherShareHud(props: TeacherShareHudProps) {
@@ -355,73 +342,96 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     host,
     hostWindow,
     admitted,
-    onRemove,
     teacherMicOn,
     onToggleTeacherMic,
     onStopSharing,
-    onMuteStudent,
-    onMuteAll,
-    onLowerHand,
-    onTogglePin,
     chatUnread,
     chat,
+    roster,
     onChatOpenChange,
     videoMode = false,
     onVideoModeChange,
     notice,
     inline = false,
     focusAlertCount = 0,
-    sideWindowsAllowed = false,
-    sideWindowsNeedTrust = false,
     teacherCamOn,
     onToggleTeacherCam,
     videosOpen = false,
     onToggleVideos,
+    onVideosHost,
     toolbarTitle,
-    mini = false,
   } = props;
-  const [miniExpanded, setMiniExpanded] = useState(false);
-  useSideWindows();
-  const chatWin = sideWindowsAllowed ? sideWindow('chat') : null;
-  const rosterWin = sideWindowsAllowed ? sideWindow('roster') : null;
-  const [sideNotice, setSideNotice] = useState('');
 
   const [panel, setPanel] = useState<Panel>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const lastFit = useRef<{ w: number; h: number } | null>(null);
-  // Nothing opens the roster by itself: Document PiP and pop-ups refuse
+  const panelWasOpen = useRef(false);
+  // Nothing opens a panel by itself: Document PiP and pop-ups refuse
   // resizeTo() without a user gesture, so an auto-opened panel could not grow
-  // the window. The teacher opens the roster with a click.
+  // the window. The teacher opens Videos, Chat or Roster with a click.
 
   useEffect(() => {
-    onChatOpenChange?.(panel === 'chat' || !!chatWin);
-  }, [panel, chatWin, onChatOpenChange]);
+    onChatOpenChange?.(panel === 'chat');
+  }, [panel, onChatOpenChange]);
 
   useEffect(() => {
     return () => onChatOpenChange?.(false);
   }, [onChatOpenChange]);
 
-  // Side windows belong to this share: close them when the controls go away
-  // or separate windows stop being safe (e.g. switched to the entire screen
-  // without a mask).
+  // Videos tab: hand the mount (and its size) to the classroom, which portals
+  // the same teacher + student tiles in (TeacherPeersFloat embed mode).
+  const [videosEl, setVideosEl] = useState<HTMLDivElement | null>(null);
+  const onVideosHostRef = useRef(onVideosHost);
+  onVideosHostRef.current = onVideosHost;
   useEffect(() => {
-    if (!sideWindowsAllowed) {
-      closeSideWindow('chat');
-      closeSideWindow('roster');
+    const el = panel === 'videos' && !inline ? videosEl : null;
+    if (!el) {
+      onVideosHostRef.current?.(null, null);
+      return;
     }
-  }, [sideWindowsAllowed]);
-  useEffect(
-    () => () => {
-      closeSideWindow('chat');
-      closeSideWindow('roster');
-    },
-    []
-  );
+    const view = el.ownerDocument.defaultView as (Window & { ResizeObserver?: typeof ResizeObserver }) | null;
+    const report = () => {
+      const r = el.getBoundingClientRect();
+      onVideosHostRef.current?.(el, { w: Math.floor(r.width), h: Math.floor(r.height) });
+    };
+    report();
+    const RO = view?.ResizeObserver ?? (typeof ResizeObserver !== 'undefined' ? ResizeObserver : null);
+    const ro = RO ? new RO(report) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+    };
+  }, [panel, videosEl, inline]);
+  useEffect(() => () => onVideosHostRef.current?.(null, null), []);
+
+  // Grow the window when a panel opens (the click is the user gesture the
+  // browser needs). Switching between Videos / Chat / Roster keeps the size
+  // the teacher chose; closing the panel shrinks back to the toolbar.
+  useEffect(() => {
+    const win = hostWindow;
+    const root = rootRef.current;
+    const wasOpen = panelWasOpen.current;
+    panelWasOpen.current = !!panel;
+    if (!win || win.closed || !root || inline || !panel || wasOpen) return;
+    root.style.zoom = '';
+    const bar = root.querySelector('.tsh-bar') as HTMLElement | null;
+    const barW = bar ? bar.scrollWidth : OPEN_W;
+    const barH = bar ? bar.offsetHeight : OPEN_H;
+    const availH = (win.screen && win.screen.availHeight) || 900;
+    const size = { w: Math.max(barW, PANEL_W), h: Math.min(barH + PANEL_H, Math.max(240, availH - 80)) };
+    const extraW = win.innerWidth > 0 ? Math.max(0, win.outerWidth - win.innerWidth) : 0;
+    const extraH = win.innerHeight > 0 ? Math.max(0, win.outerHeight - win.innerHeight) : 0;
+    try {
+      win.resizeTo(size.w + extraW, size.h + extraH);
+    } catch {
+      /* some browsers refuse resize without a gesture */
+    }
+  }, [panel, hostWindow, inline]);
 
   useEffect(() => {
     const win = hostWindow;
     const root = rootRef.current;
-    if (!win || !root || win.closed) return;
+    if (!win || !root || win.closed || panel) return;
     // Document PiP refuses resizeTo() without a click. If the content grew on
     // its own (a badge, a notice), shrink it to fit instead of clipping the
     // Stop button; the next click in the toolbar resizes the window properly.
@@ -451,13 +461,9 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
         barW += (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0);
         barH = bar.offsetHeight;
       }
-      // Just the row of controls (plus the in-toolbar panel only in the
-      // fallback, when separate windows are not available): no empty band.
-      const inPanel = !!panel;
-      const contentW = inPanel ? Math.max(barW, root.scrollWidth) : barW;
-      const contentH = inPanel || notice || sideNotice ? root.scrollHeight : barH || root.scrollHeight;
-      const size = toolbarInnerSize({ w: contentW, h: contentH }, { panel: inPanel || !!notice || !!sideNotice });
-      if (bar) bar.style.maxWidth = contentW > 980 ? '978px' : '';
+      const contentH = notice ? root.scrollHeight : barH || root.scrollHeight;
+      const size = toolbarInnerSize({ w: barW, h: contentH }, { panel: !!notice });
+      if (bar) bar.style.maxWidth = barW > 980 ? '978px' : '';
       if (Math.abs(win.innerWidth - size.w) <= 1 && Math.abs(win.innerHeight - size.h) <= 1) return;
       const extraW = win.innerWidth > 0 ? Math.max(0, win.outerWidth - win.innerWidth) : 0;
       const extraH = win.innerHeight > 0 ? Math.max(0, win.outerHeight - win.innerHeight) : 0;
@@ -480,172 +486,27 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
       win.removeEventListener('resize', applyZoom);
       win.document.removeEventListener('pointerdown', onPointer, true);
     };
-  }, [hostWindow, panel, videoMode, notice, sideNotice, mini, miniExpanded]);
+  }, [hostWindow, panel, videoMode, notice]);
 
-  // Raised hands first (earliest raise first), then by name.
-  const students = useMemo(() => sortRoster(admitted.filter((a) => a.role === 'STUDENT')), [admitted]);
-  const hands = useMemo(() => students.filter((s) => s.handRaised), [students]);
-  const handRank = useMemo(() => handOrder(students), [students]);
-  const [rosterQuery, setRosterQuery] = useState('');
-  // Large classes: a page of rows at a time, like the main roster (lib/rosterWindow).
-  const [rosterLimit, setRosterLimit] = useState(ROSTER_PAGE);
-  const studentsPage = useMemo(() => rosterWindow(filterPeople(students, rosterQuery), rosterLimit), [students, rosterQuery, rosterLimit]);
-  const shownStudents = studentsPage.shown;
+  // Raised hands (for the Roster badge).
+  const hands = useMemo(() => admitted.filter((a) => a.role === 'STUDENT' && a.handRaised), [admitted]);
 
   const togglePanel = (next: Exclude<Panel, null>) => {
     setPanel((cur) => (cur === next ? null : next));
   };
 
-  /**
-   * Chat / roster: a separate window beside the toolbar (toggle), so the
-   * toolbar never grows or moves. Falls back to the panel inside the
-   * (masked) toolbar when pop-ups are blocked or not safe here.
-   */
-  const toggleSide = (kind: 'chat' | 'roster') => {
-    if (sideWindowsAllowed && !inline) {
-      if (sideWindow(kind)) {
-        closeSideWindow(kind);
-        return;
-      }
-      const r = openSideWindow(kind, { anchor: hostWindow, requireTrustedPosition: sideWindowsNeedTrust });
-      if (r.ok) {
-        setPanel(null);
-        setSideNotice('');
-        return;
-      }
-      setSideNotice(
-        r.reason === 'blocked'
-          ? 'Pop-ups are blocked for this site, so this opens here. Allow pop-ups to get a separate window.'
-          : 'A separate window cannot be hidden from the entire-screen share on this system, so this opens here.'
-      );
-    }
-    togglePanel(kind);
-  };
-
   if (!host && !inline) return null;
-
-  const rosterBody = (
-          <div className="tsh-scroll">
-            <input
-              type="search"
-              className="tsh-search"
-              placeholder="Search name or SID…"
-              value={rosterQuery}
-              onChange={(e) => setRosterQuery(e.target.value)}
-              aria-label="Search students"
-            />
-            <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
-              <button type="button" className="tsh-btn" onClick={() => onMuteAll()}>
-                Mute all
-              </button>
-            </div>
-            {students.length === 0 ? (
-              <p className="tsh-empty">No students yet.</p>
-            ) : shownStudents.length === 0 ? (
-              <p className="tsh-empty">No student matches “{rosterQuery.trim()}”.</p>
-            ) : (
-              shownStudents.map((s) => {
-                const focus = focusLabel(s.focus, s.focusIphone);
-                return (
-                  <div
-                    className={s.handRaised ? 'tsh-person is-raised' : 'tsh-person'}
-                    key={s.id}
-                    title={s.displayName}
-                  >
-                    {s.handRaised && (
-                      <span className="tsh-hand-badge" title={`Hand raised (${ordinal(handRank.get(s.id) ?? 1)})`} aria-label={`Hand raised, ${ordinal(handRank.get(s.id) ?? 1)}`}>
-                        <IconHand size={11} />
-                        {handRank.get(s.id) ?? ''}
-                      </span>
-                    )}
-                    <Avatar name={s.displayName} size="xs" />
-                    <span className="tsh-person-name" title={s.displayName}>{s.displayName}</span>
-                    {onRemove && <button type="button" className="tsh-btn" onClick={() => onRemove(s.id)} aria-label={`Remove ${s.displayName}`}>Remove</button>}
-                    {focus ? <span className="tsh-chip tsh-chip-muted" title={focus}>{focus}</span> : null}
-                    {s.reconnecting ? <span className="tsh-chip" title="Reconnecting">Reconnecting</span> : null}
-                    {(() => {
-                      const mic = rosterMicState({ name: s.displayName, mutedByTeacher: !!s.mutedByTeacher, micLive: !!s.micLive, camOn: s.camOn });
-                      return (
-                        <button
-                          type="button"
-                          className={`tsh-btn tsh-icon tsh-mic-${mic.state}`}
-                          data-testid={`hud-mic-${mic.state}`}
-                          aria-pressed={mic.state !== 'locked'}
-                          aria-label={mic.label}
-                          title={mic.label}
-                          disabled={mic.disabled}
-                          style={mic.disabled ? { opacity: 0.4, cursor: 'not-allowed' } : undefined}
-                          onClick={() => onMuteStudent(s.id, mic.action === 'mute')}
-                        >
-                          {mic.state === 'locked' ? <IconMicLock size={13} /> : mic.state === 'allowed' ? <IconMicOff size={13} /> : <IconMic size={13} />}
-                        </button>
-                      );
-                    })()}
-                    {onTogglePin && (
-                      <button
-                        type="button"
-                        className={s.pinned ? 'tsh-btn tsh-icon is-on' : 'tsh-btn tsh-icon'}
-                        aria-pressed={!!s.pinned}
-                        aria-label={s.pinned ? `Unpin ${s.displayName}'s video` : `Pin ${s.displayName}'s video`}
-                        title={s.pinned ? `Unpin ${s.displayName}'s video` : `Pin ${s.displayName}'s video`}
-                        onClick={() => onTogglePin(s.id, !s.pinned)}
-                      >
-                        <IconPin size={12} />
-                      </button>
-                    )}
-                    {s.handRaised && (
-                      <button
-                        type="button"
-                        className="tsh-btn tsh-icon is-warn"
-                        aria-label={`Lower ${s.displayName}'s hand`}
-                        title={`Lower ${s.displayName}'s hand`}
-                        onClick={() => onLowerHand(s.id)}
-                      >
-                        <IconHandDown size={13} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
-            {studentsPage.hidden > 0 && (
-              <button type="button" className="tsh-btn tsh-more" data-testid="hud-roster-more" onClick={() => setRosterLimit((n) => n + ROSTER_PAGE)}>
-                Show {studentsPage.next} more ({studentsPage.hidden} not shown; search finds anyone)
-              </button>
-            )}
-          </div>
-  );
 
   const toolbarIds = shareToolbarIds({
     video: !!onVideoModeChange,
-    videos: !!onToggleVideos,
+    videos: inline ? !!onToggleVideos : true,
   });
-  const miniMode = mini && !inline;
-  const shownIds: Array<ShareToolbarId | ShareMiniId> = miniMode
-    ? miniExpanded
-      ? [...toolbarIds.filter((id) => id !== 'stop' && id !== 'grip'), 'more', 'stop']
-      : shareToolbarMiniIds()
-    : toolbarIds;
-  const sepBefore = new Set<string>(miniMode ? [] : shareToolbarSeparators(toolbarIds).map((s) => s.before));
-  const chatShown = panel === 'chat' || !!chatWin;
-  const rosterShown = panel === 'roster' || !!rosterWin;
-  const shareControl = (id: ShareToolbarId | ShareMiniId): ReactNode => {
+  const sepBefore = new Set<string>(shareToolbarSeparators(toolbarIds).map((s) => s.before));
+  const videosShown = inline ? videosOpen : panel === 'videos';
+  const chatShown = panel === 'chat';
+  const rosterShown = panel === 'roster';
+  const shareControl = (id: ShareToolbarId): ReactNode => {
     switch (id) {
-      case 'more':
-        return (
-          <button
-            type="button"
-            className="tsh-btn"
-            data-mini-toggle
-            data-testid="hud-more"
-            aria-expanded={miniExpanded}
-            onClick={() => setMiniExpanded((v) => !v)}
-            aria-label={miniExpanded ? 'Fewer controls' : 'More controls'}
-            title={miniExpanded ? 'Fewer controls (smaller black box for students)' : 'More controls'}
-          >
-            {miniExpanded ? '‹' : '⋯'}
-          </button>
-        );
       case 'grip':
         return (
           <span className="tsh-grip" title="Drag" aria-hidden>
@@ -664,7 +525,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             aria-label={teacherMicOn ? 'Mute mic' : 'Unmute mic'}
             title={teacherMicOn ? 'Mute mic' : 'Unmute mic'}
           >
-            {teacherMicOn ? <IconMic size={14} /> : <IconMicOff size={14} />}
+            {teacherMicOn ? <IconMic size={15} /> : <IconMicOff size={15} />}
           </button>
         );
       case 'cam':
@@ -672,25 +533,13 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
           <button
             type="button"
             className="tsh-btn"
+            data-testid="hud-cam"
             aria-pressed={!teacherCamOn}
             onClick={onToggleTeacherCam}
-            aria-label={teacherCamOn ? 'Turn camera off' : 'Turn camera on'}
-            title={teacherCamOn ? 'Turn camera off' : 'Turn camera on'}
+            aria-label={teacherCamOn ? 'Turn your camera off' : 'Turn your camera on'}
+            title={teacherCamOn ? 'Your camera is on. Click to turn it off' : 'Your camera is off. Click to turn it on'}
           >
-            {teacherCamOn ? <IconCam size={14} /> : <IconCamOff size={14} />}
-          </button>
-        ) : null;
-      case 'videos':
-        return onToggleVideos ? (
-          <button
-            type="button"
-            className="tsh-btn"
-            aria-pressed={videosOpen}
-            onClick={onToggleVideos}
-            aria-label={videosOpen ? 'Close student videos window' : 'Show student videos'}
-            title={videosOpen ? 'Close student videos window' : 'Student videos (2 / 4 / 6, pages)'}
-          >
-            <IconVideo size={14} />
+            {teacherCamOn ? <IconCam size={15} /> : <IconCamOff size={15} />}
           </button>
         ) : null;
       case 'video':
@@ -698,30 +547,47 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
           <button
             type="button"
             className="tsh-btn"
+            data-testid="hud-smooth"
             aria-pressed={videoMode}
             onClick={() => onVideoModeChange(!videoMode)}
             title={
               videoMode
-                ? 'Video mode on: smooth 30 fps for a playing video. Click for sharp slides/text.'
-                : 'Playing a video? Video mode sends smooth 30 fps (slides and text get slightly softer).'
+                ? 'Smooth mode on: smooth 30 fps for a playing video. Click for sharp slides and text.'
+                : 'Playing a video? Smooth mode sends smooth 30 fps (slides and text get slightly softer).'
             }
-            aria-label={videoMode ? 'Video mode on (turn off for slides)' : 'Video mode (smooth playback)'}
+            aria-label={videoMode ? 'Smooth mode on (turn off for slides)' : 'Smooth mode, for playing a video'}
           >
-            <IconFilm size={14} />
-            Video
+            <IconFilm size={15} />
+            Smooth
           </button>
         ) : null;
+      case 'videos':
+        return (
+          <button
+            type="button"
+            className="tsh-btn"
+            data-testid="hud-videos"
+            aria-pressed={videosShown}
+            onClick={() => (inline ? onToggleVideos?.() : togglePanel('videos'))}
+            aria-label={videosShown ? 'Close videos' : 'Open videos (you and your students)'}
+            title={videosShown ? 'Close videos' : 'Videos: you and your students'}
+          >
+            <IconGallery size={15} />
+            Videos
+          </button>
+        );
       case 'chat':
         return (
           <button
             type="button"
             className="tsh-btn"
+            data-testid="hud-chat"
             aria-pressed={chatShown}
-            onClick={() => toggleSide('chat')}
+            onClick={() => togglePanel('chat')}
             aria-label={chatShown ? 'Close chat' : 'Open chat'}
-            title={chatShown ? 'Close chat' : 'Open chat'}
+            title={chatShown ? 'Close chat' : 'Chat'}
           >
-            <IconChat size={14} />
+            <IconChat size={15} />
             {chatUnread > 0 && !chatShown ? <span className="tsh-count">{badgeText(chatUnread)}</span> : null}
           </button>
         );
@@ -731,12 +597,12 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             type="button"
             className="tsh-btn"
             aria-pressed={rosterShown}
-            onClick={() => toggleSide('roster')}
+            onClick={() => togglePanel('roster')}
             aria-label={rosterShown ? 'Close roster' : 'Open roster'}
             title={hands.length > 0 ? `Roster (${hands.length} raised ${hands.length === 1 ? 'hand' : 'hands'}, listed first)` : 'Roster'}
             data-testid="hud-roster"
           >
-            <IconUsers size={14} />
+            <IconUsers size={15} />
             {hands.length > 0 && !rosterShown ? <span className="tsh-count" data-testid="hud-hands-count">{badgeText(hands.length)}</span> : null}
             {focusAlertCount > 0 ? (
               <span
@@ -760,8 +626,8 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             title={props.stopLabel ?? 'Stop sharing'}
             aria-label={props.stopLabel ?? 'Stop sharing screen'}
           >
-            <IconScreen size={14} />
-            {miniMode ? null : 'Stop'}
+            <IconScreen size={15} />
+            Stop
           </button>
         );
       default:
@@ -769,74 +635,45 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     }
   };
 
+  const paneTitle = panel === 'videos' ? 'Videos' : panel === 'chat' ? 'Chat' : 'Roster';
+  const open = !!panel;
   const tree = (
     <div
       ref={rootRef}
-      className={props.vertical ? 'tsh tsh-inline tsh-vertical' : inline ? 'tsh tsh-inline' : !panel && !notice && !sideNotice ? 'tsh tsh-fill' : 'tsh'}
+      className={cn(
+        'tsh',
+        props.vertical && 'tsh-inline tsh-vertical',
+        !props.vertical && inline && 'tsh-inline',
+        !props.vertical && !inline && (open ? 'tsh-open' : !notice ? 'tsh-fill' : null)
+      )}
       role="region"
       aria-label="Share controls"
     >
       <style>{HUD_CSS}</style>
-      <div
-        className="tsh-bar"
-        role="toolbar"
-        aria-label="Share tools"
-        data-testid="share-toolbar"
-        data-mini={miniMode ? (miniExpanded ? 'expanded' : 'mini') : undefined}
-        title={toolbarTitle}
-        onClickCapture={(e) => {
-          // Expanded mini row: a button acts and the row folds back in the
-          // same click, while the window may still be resized.
-          if (!miniMode || !miniExpanded) return;
-          const btn = (e.target as HTMLElement).closest('button');
-          if (btn && !btn.hasAttribute('data-mini-toggle')) setMiniExpanded(false);
-        }}
-      >
-        {shownIds.map((id) => (
+      <div className="tsh-bar" role="toolbar" aria-label="Share tools" data-testid="share-toolbar" title={toolbarTitle}>
+        {toolbarIds.map((id) => (
           <Fragment key={id}>
             {sepBefore.has(id) ? <span className="tsh-sep" aria-hidden /> : null}
             {shareControl(id)}
           </Fragment>
         ))}
       </div>
-      {notice || sideNotice ? <div className="tsh-tip">{sideNotice || notice}</div> : null}
+      {notice ? <div className="tsh-tip">{notice}</div> : null}
 
-      {panel === 'chat' && (
-        <div className="tsh-panel">
-          <div className="tsh-panel-head">
-            <span className="tsh-panel-title">Chat</span>
-            <button type="button" className="tsh-btn" onClick={() => setPanel(null)} aria-label="Close chat">
-              Close
+      {panel && (
+        <div className="tsh-pane" data-testid={`hud-pane-${panel}`} role="region" aria-label={paneTitle}>
+          <div className="tsh-pane-head">
+            <span className="tsh-panel-title">{paneTitle}</span>
+            <button type="button" className="tsh-btn tsh-close" onClick={() => setPanel(null)} aria-label={`Close ${paneTitle.toLowerCase()}`} title="Close">
+              ×
             </button>
           </div>
-          <div className="tsh-chat">{chat}</div>
-        </div>
-      )}
-
-      {panel === 'roster' && (
-        <div className="tsh-panel">
-          <div className="tsh-panel-head">
-            <span className="tsh-panel-title">Roster</span>
-            <button type="button" className="tsh-btn" onClick={() => setPanel(null)} aria-label="Close roster">
-              Close
-            </button>
+          <div className="tsh-pane-body">
+            {panel === 'videos' && <div ref={setVideosEl} className="tsh-videos" data-testid="hud-videos-host" />}
+            {panel === 'chat' && <div className="tsh-chat-body">{chat}</div>}
+            {panel === 'roster' && <div className="tsh-roster-body">{roster}</div>}
           </div>
-          {rosterBody}
         </div>
-      )}
-
-      {chatWin && (
-        <SideWindowPortal win={chatWin} title="Class chat">
-          <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: 8, boxSizing: 'border-box' }}>{chat}</div>
-        </SideWindowPortal>
-      )}
-      {rosterWin && (
-        <SideWindowPortal win={rosterWin} title="Roster">
-          <div className="tsh tsh-side" role="region" aria-label="Roster">
-            <style>{HUD_CSS}</style>
-            {rosterBody}
-          </div>
-        </SideWindowPortal>
       )}
     </div>
   );

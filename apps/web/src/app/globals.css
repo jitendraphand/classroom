@@ -640,7 +640,7 @@ input[type='time'].input {
     @apply ml-auto flex shrink-0 items-center gap-0.5;
   }
   .roster-icon-btn {
-    @apply inline-grid h-7 w-7 place-items-center rounded-md text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-400;
+    @apply inline-grid h-9 w-9 place-items-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-400;
   }
   .roster-icon-btn-warn {
     @apply bg-amber-500/15 text-amber-200 hover:bg-amber-500/25;

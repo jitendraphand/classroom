@@ -136,7 +136,8 @@ test('teacher layout wiring: fill on the class home, 2/4/6 window + close while 
   assert.match(room, /const videoOverlay = isTeacher && \(shareLayout \|\| wbOpen\)/);
   assert.match(room, /fill=\{!videoOverlay\}/);
   assert.match(room, /onCycleSlots=\{\(\) => setOverlaySlots\(\(n\) => nextOverlaySlots\(n\)\)\}/);
-  assert.match(room, /onClose=\{closeVideoWindow\}/);
+  // Dec 1: no close button when the tiles sit in the share window's Videos panel.
+  assert.match(room, /onClose=\{hudVideos \? undefined : closeVideoWindow\}/);
   assert.match(room, /setOverlaySlots\(2\)/); // every share / whiteboard starts at 2
   assert.match(room, /studentCapForSlots\(teacherSlots\)/); // server cap follows what is on screen
   const panel = src('components/classroom/TeacherPeersFloat.tsx');
@@ -152,6 +153,7 @@ test('teacher layout wiring: fill on the class home, 2/4/6 window + close while 
   assert.match(bar, /icon: ic\(<IconUsers size=\{18\} \/>\)/);
   assert.match(src('components/classroom/TeacherShareHud.tsx'), /aria-label=\{rosterShown \? 'Close roster' : 'Open roster'\}/);
   // Roster: hands first (sortRoster) with a numbered badge in both rosters.
-  assert.match(room, /data-testid="roster-hand"/);
-  assert.match(src('components/classroom/TeacherShareHud.tsx'), /tsh-hand-badge/);
+  // Dec 1: one roster component in class and in the share window.
+  assert.match(src('components/classroom/TeacherRoster.tsx'), /data-testid="roster-hand"/);
+  assert.match(src('components/classroom/TeacherShareHud.tsx'), /\{roster\}/);
 });
