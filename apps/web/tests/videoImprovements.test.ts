@@ -59,7 +59,7 @@ test('a camera in standby still counts as on (pages, unmute), but only once it h
 test('standby is wired: the publisher releases the device, the room reports standby as on', () => {
   const pub = src('components/classroom/SelectivePublisher.tsx');
   assert.match(pub, /if \(!camDesired \|\| !camDeviceNeeded\) \{/);
-  assert.match(pub, /\}, \[camDesired, camDeviceNeeded, camRetryTick, camRecoveryTick\]\);/);
+  assert.match(pub, /\}, \[camDesired, camDeviceNeeded, camRetryTick, camRecoveryTick, camChoiceKey\]\);/);
   assert.match(pub, /camDesiredRef\.current && camNeededRef\.current/); // no recovery reopen in standby
   const room = src('components/classroom/ClassroomRoom.tsx');
   assert.match(room, /useTrueWithGrace\(camNeededNow, CAMERA_STANDBY_GRACE_MS\)/);

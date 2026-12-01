@@ -18,6 +18,8 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { createVoiceTrack, onVoiceSettings, voiceDelayMs, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
 import { keepMicWarmOnMute } from '@/lib/micWarm';
+import { cameraConstraints, choiceKey, getCameraChoice } from '@/lib/cameraChoice';
+import { useCameraChoice } from './CameraPicker';
 import { isMobileOs } from '@/lib/audio/voiceSettings';
 import { delayedVideoTrack } from '@/lib/videoDelay';
 
@@ -185,6 +187,10 @@ export function SelectivePublisher({
     };
   }, [isTeacher]);
 
+  // Chosen camera (front / back / named webcam), Dec 1.
+  const camChoiceKey = choiceKey(useCameraChoice());
+  const openedChoiceRef = useRef('');
+
   // Camera capture (separate from microphone so denying one never blocks the other).
   useEffect(() => {
     let cancelled = false;
@@ -201,9 +207,13 @@ export function SelectivePublisher({
         return;
       }
 
-      // If we already have a live video track (e.g. a late permission event fired), keep it.
+      // If we already have a live video track (e.g. a late permission event fired), keep it,
+      // unless a different camera was chosen (Dec 1: front / back / named webcam).
       const existingLive = localCamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
-      if (existingLive) {
+      if (existingLive && openedChoiceRef.current !== camChoiceKey) {
+        localCamRef.current?.getTracks().forEach((t) => t.stop());
+        setLocalCamStream(null);
+      } else if (existingLive) {
         onCameraErrorRef.current?.(null);
         onCameraIssueRef.current?.(null);
         return;
@@ -232,12 +242,18 @@ export function SelectivePublisher({
       }
 
       try {
-        stream = await withPermissionPrompt(() =>
-          navigator.mediaDevices.getUserMedia({
-            video: cameraProfile(isTeacher).capture,
-            audio: false,
-          })
-        );
+        const base = cameraProfile(isTeacher).capture as MediaTrackConstraints;
+        const choice = getCameraChoice();
+        try {
+          stream = await withPermissionPrompt(() =>
+            navigator.mediaDevices.getUserMedia({ video: cameraConstraints(base, choice), audio: false })
+          );
+        } catch (e) {
+          // The chosen camera is gone (unplugged): fall back to the default one.
+          if (!choice || (e as { name?: string })?.name !== 'OverconstrainedError') throw e;
+          stream = await withPermissionPrompt(() => navigator.mediaDevices.getUserMedia({ video: base, audio: false }));
+        }
+        openedChoiceRef.current = camChoiceKey;
       } catch (deviceErr) {
         console.warn('camera unavailable', deviceErr);
         if (!cancelled) {
@@ -290,7 +306,7 @@ export function SelectivePublisher({
       stream?.getTracks().forEach((t) => t.stop());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [camDesired, camDeviceNeeded, camRetryTick, camRecoveryTick]);
+  }, [camDesired, camDeviceNeeded, camRetryTick, camRecoveryTick, camChoiceKey]);
 
   // Recover ended camera or mic tracks after backgrounding (iOS Safari) or hardware switch.
   useEffect(() => {

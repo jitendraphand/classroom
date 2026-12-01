@@ -7,6 +7,9 @@
 import { useRoomContext } from '@livekit/components-react';
 import { VideoBackdrop } from './FitVideo';
 import { MicBadge } from './MicBadge';
+import { cn } from '@/lib/cn';
+import { useCameraChoice } from './CameraPicker';
+import { mirrorSelfView } from '@/lib/cameraChoice';
 import { Track, RoomEvent } from 'livekit-client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
@@ -49,6 +52,7 @@ export function TeacherCameraFloat({
   );
   const { pos, handleProps } = useFloatDrag({ id: 'student_videos', paneRef, defaultPos });
 
+  const selfMirror = mirrorSelfView(useCameraChoice());
   const room = useRoomContext();
   const { mediaTrack, teacherName, teacherIdentity } = useTeacherCamera(teacherIdentities);
 
@@ -145,7 +149,7 @@ export function TeacherCameraFloat({
                 {camOn && selfStream ? (
                   <video
                     ref={selfVideoRef}
-                    className="student-media-mirror pointer-events-none h-full w-full object-cover"
+                    className={cn(selfMirror && 'student-media-mirror', 'pointer-events-none h-full w-full object-cover')}
                     autoPlay
                     playsInline
                     muted

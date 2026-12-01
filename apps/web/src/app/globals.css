@@ -1212,3 +1212,22 @@ body {
     transition: transform 140ms ease-out;
   }
 }
+
+@layer components {
+  /* "Which camera?" sheet (Dec 1). */
+  .camera-picker-backdrop {
+    @apply fixed inset-0 z-[210] flex items-end justify-center bg-black/50 p-3 sm:items-center;
+  }
+  .camera-picker {
+    @apply flex w-full max-w-xs flex-col gap-1.5 rounded-2xl border border-white/10 bg-surface-1 p-3 shadow-lift;
+  }
+  .camera-picker-title {
+    @apply px-1 pb-1 text-sm font-semibold text-slate-100;
+  }
+  .camera-picker-option {
+    @apply flex min-h-12 items-center gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-3 text-left text-sm font-semibold text-slate-100 hover:bg-white/10;
+  }
+  .camera-picker-cancel {
+    @apply mt-1 min-h-10 rounded-xl text-sm font-semibold text-slate-400 hover:text-slate-200;
+  }
+}

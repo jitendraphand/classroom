@@ -176,6 +176,8 @@ import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { TeacherRoster } from './TeacherRoster';
 import { TrackBackdrop } from './FitVideo';
+import { CameraPicker, listCameraOptions } from './CameraPicker';
+import { setCameraChoice, type CameraChoice } from '@/lib/cameraChoice';
 import { MicBadge } from './MicBadge';
 import type { MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
@@ -2503,6 +2505,29 @@ function RoomInner({
   // bar has "Let … speak" (unmutes and lowers it).
   // Shown with or without a mic limit (Nov 22).
   const askByHand = !isTeacher && effectiveMuted;
+  // Dec 1: turning the camera on asks which one when the device has two or
+  // more (Front / Back on phones and tablets, names on computers); the next
+  // click turns it off. Asked every time.
+  const [camPick, setCamPick] = useState<CameraChoice[] | null>(null);
+  const turnCameraOn = useCallback(() => {
+    setCamIssue(null);
+    setCamRetryTick((t) => t + 1);
+    setCamOn(true);
+  }, []);
+  const toggleCameraWithChoice = useCallback(() => {
+    if (camOn) {
+      setCamIssue(null);
+      setCamOn(false);
+      return;
+    }
+    void listCameraOptions().then((opts) => {
+      if (opts.length >= 2) setCamPick(opts);
+      else {
+        setCameraChoice(null);
+        turnCameraOn();
+      }
+    });
+  }, [camOn, turnCameraOn]);
   const controlsProps = {
     micOn: micOn && !effectiveMuted,
     camOn,
@@ -2527,15 +2552,7 @@ function RoomInner({
         }).then(() => refresh());
       }
     },
-    onToggleCam: () => {
-      if (!camOn) {
-        setCamIssue(null);
-        setCamRetryTick((t) => t + 1);
-      } else {
-        setCamIssue(null);
-      }
-      setCamOn((v) => !v);
-    },
+    onToggleCam: () => toggleCameraWithChoice(),
     onToggleScreen: () => {
       // Screen share and whiteboard are exclusive: starting a share closes the board.
       if (!screenOn && wbOpen) closeWhiteboard({ keepParkedShare: true });
@@ -2651,7 +2668,18 @@ function RoomInner({
           allowTeacherCam={state?.me?.camForTeacher ?? true}
           spotlightCamWanted={spotlightVideoOn}
         />
-        <RoomAudioRenderer />
+        {camPick && (
+        <CameraPicker
+          options={camPick}
+          onCancel={() => setCamPick(null)}
+          onPick={(c) => {
+            setCamPick(null);
+            setCameraChoice(c);
+            turnCameraOn();
+          }}
+        />
+      )}
+      <RoomAudioRenderer />
         <ClassAudioUnlock />
 
         {/* Status and class details: one row in the lower-left corner (Nov 22).
@@ -2994,6 +3022,17 @@ function RoomInner({
         camRetryTick={camRetryTick}
         micRetryTick={micRetryTick}
       />
+      {camPick && (
+        <CameraPicker
+          options={camPick}
+          onCancel={() => setCamPick(null)}
+          onPick={(c) => {
+            setCamPick(null);
+            setCameraChoice(c);
+            turnCameraOn();
+          }}
+        />
+      )}
       <RoomAudioRenderer />
       <ClassAudioUnlock />
       {state?.spotlight && (
@@ -3400,15 +3439,7 @@ function RoomInner({
             setMicOn((v) => !v);
           }}
           camOn={camOn}
-          onToggleCam={() => {
-            if (!camOn) {
-              setCamIssue(null);
-              setCamRetryTick((t) => t + 1);
-            } else {
-              setCamIssue(null);
-            }
-            setCamOn((v) => !v);
-          }}
+          onToggleCam={() => toggleCameraWithChoice()}
           chatUnread={chatUnread}
           chatOpen={chatOpen}
           onToggleChat={() => setChatOpen((v) => !v)}

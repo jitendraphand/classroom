@@ -40,6 +40,8 @@ import { naturalCompare } from '@/lib/naturalSort';
 import { FILL_GRID_HEADER, fillGridLayout } from '@/lib/videoGrid';
 import { VideoBackdrop } from './FitVideo';
 import { MicBadge } from './MicBadge';
+import { useCameraChoice } from './CameraPicker';
+import { mirrorSelfView } from '@/lib/cameraChoice';
 import { cn } from '@/lib/cn';
 import { SideWindowPortal } from './shareSideWindows';
 import {
@@ -656,6 +658,8 @@ export function TeacherPeersFloat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, shownKey, teacherIdentities.join(','), droppedStudents, liveRoster, spotlightIdentity, keepKey]);
 
+  // Back camera: not mirrored (Dec 1).
+  const selfMirror = mirrorSelfView(useCameraChoice());
   const cells: Array<string | null> = ['__self__'];
   for (let i = 0; i < activeSlots - 1; i++) cells.push(peerIds[i] ?? null);
 
@@ -933,7 +937,7 @@ export function TeacherPeersFloat({
                   mediaTrack={selfTrack}
                   speaking={false}
                   pinned={false}
-                  mirror
+                  mirror={selfMirror}
                   tileW={L.tileW}
                   tileH={L.tileH}
                 />
