@@ -112,6 +112,12 @@ await step('teacher: start an extra class from the dashboard', async () => {
 });
 code = teacher.url().match(/classroom\/([A-Z0-9]+)/)?.[1];
 await step('teacher: classroom page open', async () => !!code && code);
+await step('teacher: asked about full screen on entering (Dec 1); "Not now"', async () => {
+  const ask = teacher.getByTestId('fullscreen-ask');
+  await ask.waitFor({ timeout: 8000 });
+  await teacher.getByTestId('fullscreen-ask-no').click();
+  return 'asked';
+});
 await teacher.waitForTimeout(4000);
 await shot(teacher, '04-teacher-classroom');
 await step('teacher: dock shows (no waiting-room or Admit controls)', async () => {

@@ -73,7 +73,7 @@ import { WhiteboardHost, WhiteboardViewer, hasSavedBoard } from './Whiteboard';
 import { useChatThread } from './chatThread';
 // Chat UI loads on first open (the thread hook above keeps unread counts live).
 const ChatView = dynamic(() => import('./Chat').then((m) => m.ChatView), { ssr: false });
-import { exitFullscreenIfActive, useStudentFocus } from './useStudentFocus';
+import { enterFullscreen, exitFullscreenIfActive, fullscreenSupported, isFullscreenNow, useStudentFocus } from './useStudentFocus';
 
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { PermissionBanner } from './PermissionBanner';
@@ -903,6 +903,11 @@ function RoomInner({
   const focus = useStudentFocus(code, !isTeacher);
   const [fsHintOff, setFsHintOff] = useState(false);
   const [endAsk, setEndAsk] = useState(false);
+  // Dec 1: ask the teacher every time the class opens (start or re-enter).
+  const [fullAsk, setFullAsk] = useState(false);
+  useEffect(() => {
+    if (isTeacher && fullscreenSupported() && !isFullscreenNow()) setFullAsk(true);
+  }, [isTeacher]);
   const [endingClass, setEndingClass] = useState(false);
   // No element fullscreen (iPhone Safari): same look, as a scroll-locked fixed page.
   usePseudoFullscreen(!isTeacher && focus.focusMode);
@@ -3434,6 +3439,39 @@ function RoomInner({
         />
         </div>
       </footer>
+      )}
+      {fullAsk && (
+        // Dec 1: every time the teacher starts or enters a class (browsers
+        // need this click to go full screen).
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="full-ask-title"
+            data-testid="fullscreen-ask"
+            className="w-full max-w-sm rounded-2xl border border-white/10 bg-surface-1 p-6 text-center shadow-lift"
+          >
+            <p id="full-ask-title" className="font-display text-lg font-semibold">
+              Start the class in full screen?
+            </p>
+            <p className="mt-1 text-sm text-slate-400">More room for videos and the whiteboard. Press Esc to leave full screen.</p>
+            <div className="mt-5 flex justify-center gap-3">
+              <Button
+                variant="primary"
+                data-testid="fullscreen-ask-yes"
+                onClick={() => {
+                  setFullAsk(false);
+                  void enterFullscreen();
+                }}
+              >
+                Full screen
+              </Button>
+              <Button variant="secondary" data-testid="fullscreen-ask-no" onClick={() => setFullAsk(false)}>
+                Not now
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
       {endAsk && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4">
