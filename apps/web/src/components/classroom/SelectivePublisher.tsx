@@ -17,6 +17,7 @@ import {
 } from 'livekit-client';
 import { useEffect, useRef, useState } from 'react';
 import { createVoiceTrack, onVoiceSettings, voiceDelayMs, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
+import { keepMicWarmOnMute } from '@/lib/micWarm';
 import { isMobileOs } from '@/lib/audio/voiceSettings';
 import { delayedVideoTrack } from '@/lib/videoDelay';
 
@@ -474,6 +475,24 @@ export function SelectivePublisher({
       }
       if (!want) {
         onMicIssueRef.current?.(null);
+        // Self-mute on a computer: keep the published mic, just muted, so the
+        // next unmute is instant (lib/micWarm). Nothing is sent while muted.
+        const warm = micTrackRef.current;
+        if (
+          warm &&
+          keepMicWarmOnMute({
+            mutedByTeacher,
+            ua: typeof navigator !== 'undefined' ? navigator.userAgent || '' : '',
+            maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0,
+          })
+        ) {
+          try {
+            if (!warm.isMuted) await warm.mute();
+            return;
+          } catch (e) {
+            console.warn('mic mute', e);
+          }
+        }
         const track = micTrackRef.current;
         micTrackRef.current = null;
         if (track) {
