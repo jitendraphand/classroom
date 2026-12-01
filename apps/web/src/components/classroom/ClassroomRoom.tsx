@@ -2822,6 +2822,12 @@ function RoomInner({
           storageKey="student_chat_v3"
           open={chatOpen}
           onClose={() => setChatOpen(false)}
+          // Dec 1: students resize their chat too, and it may cover the
+          // control bar (its close button gives the bar back).
+          resizable
+          minWidth={240}
+          minHeight={200}
+          coverBars
           width={studentChatBox(viewport.w, viewport.h).width}
           height={studentChatBox(viewport.w, viewport.h).height}
           defaultPos={() => {
@@ -3233,6 +3239,7 @@ function RoomInner({
           title="Roster"
           storageKey="teacher_roster"
           open={rosterOpen && !screenOn}
+          coverBars
           onClose={() => setRosterOpen(false)}
           // Wide enough for a name plus every row icon (mic, pin, hand, pen,
           // spotlight, remove) without wrapping (Nov 29); the teacher can resize.
@@ -3251,6 +3258,7 @@ function RoomInner({
           title="Chat"
           storageKey="teacher_chat"
           open={chatOpen && !screenOn}
+          coverBars
           onClose={() => setChatOpen(false)}
           width={320}
           height={420}

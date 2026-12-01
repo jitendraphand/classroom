@@ -706,6 +706,10 @@ input[type='time'].input {
     @apply fixed z-[45] flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-surface-1/95 shadow-lift backdrop-blur-xl;
     max-width: calc(100vw - 16px);
   }
+  /* Chat / roster may cover the control bars (Dec 1); their close button gives them back. */
+  .float-panel[data-cover-bars='1'] {
+    z-index: 115;
+  }
   /* Corner handle of a resizable panel (roster, chat). */
   .float-panel-resize {
     @apply absolute bottom-0 right-0 h-5 w-5 cursor-nwse-resize;

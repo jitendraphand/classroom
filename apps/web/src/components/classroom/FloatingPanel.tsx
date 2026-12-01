@@ -68,6 +68,8 @@ export function notifyFloatBounds() {
  * chat. z-index 46… stays below the whiteboard meeting bar (110) and toasts.
  */
 const FLOAT_Z_BASE = 46;
+/** Panels that may cover the control bars (z 80, whiteboard bar 110) stack above them; modals stay on top (200). */
+const FLOAT_Z_COVER = 115;
 const floatStack: HTMLElement[] = [];
 function raiseFloat(el: HTMLElement) {
   const i = floatStack.indexOf(el);
@@ -77,7 +79,7 @@ function raiseFloat(el: HTMLElement) {
     if (!floatStack[k]!.isConnected) floatStack.splice(k, 1);
   }
   floatStack.forEach((f, k) => {
-    f.style.zIndex = String(FLOAT_Z_BASE + k);
+    f.style.zIndex = String((f.dataset.coverBars === '1' ? FLOAT_Z_COVER : FLOAT_Z_BASE) + k);
   });
 }
 
@@ -154,6 +156,11 @@ export function useFloatDrag(opts: {
    * grid filling the stage behind everything, Nov 29).
    */
   stack?: boolean;
+  /**
+   * May cover the bottom control bar / right rail (Dec 1: chat and roster).
+   * The panel's own close button gives the bar back.
+   */
+  coverBars?: boolean;
 }) {
   const { id, paneRef } = opts;
   const defaultRef = useRef(opts.defaultPos);
@@ -164,6 +171,12 @@ export function useFloatDrag(opts: {
   extraRef.current = opts.extraInsets;
   const insetKey = opts.insetKey ?? '';
   const stack = opts.stack !== false;
+  const coverRef = useRef(!!opts.coverBars);
+  coverRef.current = !!opts.coverBars;
+  const bounds = useCallback((): FloatInsets => {
+    const b = floatInsets();
+    return coverRef.current ? { ...b, bottom: 0, right: 0 } : b;
+  }, []);
 
   const desired = useRef<FloatPos | null>(null);
   const [pos, setPos] = useState<FloatPos | null>(null);
@@ -176,7 +189,7 @@ export function useFloatDrag(opts: {
       const el = paneRef.current;
       const r = el?.getBoundingClientRect();
       const size = { w: r?.width || 0, h: r?.height || 0 };
-      const base = floatInsets();
+      const base = bounds();
       const extra = extraRef.current?.() ?? {};
       return clampFloat(p, size, viewportSize(), {
         top: Math.max(base.top, extra.top ?? 0),
@@ -190,7 +203,7 @@ export function useFloatDrag(opts: {
 
   const apply = useCallback(() => {
     const want = desired.current;
-    const insets = floatInsets();
+    const insets = bounds();
     const avail = Math.max(120, window.innerHeight - insets.top - insets.bottom - 8);
     setMaxH((prev) => (prev === avail ? prev : avail));
     // Never wider than the room left of the right-hand toolbar (Nov 25).
@@ -226,7 +239,7 @@ export function useFloatDrag(opts: {
     if (el && inMain) {
       const r = el.getBoundingClientRect();
       const size = { w: r.width, h: r.height };
-      const base = floatInsets();
+      const base = bounds();
       const extra = extraRef.current?.() ?? {};
       const insets = {
         top: Math.max(base.top, extra.top ?? 0),
@@ -380,6 +393,8 @@ type FloatingPanelProps = {
   resizable?: boolean;
   minWidth?: number;
   minHeight?: number;
+  /** May cover the control bar (its close button gives the bar back). */
+  coverBars?: boolean;
 };
 
 /**
@@ -402,6 +417,7 @@ export function FloatingPanel({
   resizable,
   minWidth,
   minHeight,
+  coverBars,
 }: FloatingPanelProps) {
   if (!open) return null;
   return (
@@ -420,6 +436,7 @@ export function FloatingPanel({
       resizable={resizable}
       minWidth={minWidth}
       minHeight={minHeight}
+      coverBars={coverBars}
     >
       {children}
     </FloatingPanelInner>
@@ -442,6 +459,7 @@ function FloatingPanelInner({
   resizable = false,
   minWidth = 260,
   minHeight = 200,
+  coverBars = false,
 }: Omit<FloatingPanelProps, 'open'>) {
   const paneRef = useRef<HTMLDivElement | null>(null);
   // The teacher's chosen size (resizable panels), else the panel's default.
@@ -458,7 +476,7 @@ function FloatingPanelInner({
     return defaultMinimized;
   });
 
-  const { pos, maxH, maxW, handleProps, reclamp, moveTo } = useFloatDrag({ id: storageKey, paneRef, defaultPos, extraInsets, insetKey: extraInsets ? 'extra' : '' });
+  const { pos, maxH, maxW, handleProps, reclamp, moveTo } = useFloatDrag({ id: storageKey, paneRef, defaultPos, extraInsets, insetKey: extraInsets ? 'extra' : '', coverBars });
 
   useEffect(() => {
     writeFloatPref(`${storageKey}.min`, minimized ? '1' : '0');
@@ -479,6 +497,7 @@ function FloatingPanelInner({
         height: minimized ? undefined : maxH ? Math.min(size.h, maxH) : size.h,
       }}
       data-resizable={resizable ? '1' : undefined}
+      data-cover-bars={coverBars ? '1' : undefined}
     >
       <div className="float-panel-header" {...handleProps} title="Drag to move">
         <span className="truncate text-2xs font-semibold text-slate-100">
