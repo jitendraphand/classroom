@@ -27,7 +27,7 @@ test('the rule is stored per class session: a new class is back on the default',
 });
 
 test('LiveKit: the rule grants the microphone, but not camera publishing', () => {
-  const base = { teacherPresent: true, spotlightIdentity: null, observerActive: false };
+  const base = { teacherPresent: true, spotlightIdentities: new Set<string>(), observerActive: false };
   const req = { identity: 'student_a', allowMic: false, allowCamera: false };
   assert.equal(effectiveStudentSources(req, { ...base, micRule: 'teacher' }).allowMic, false);
   const any = effectiveStudentSources(req, { ...base, micRule: 'anytime' });

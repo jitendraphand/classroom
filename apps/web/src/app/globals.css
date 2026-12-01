@@ -1231,3 +1231,11 @@ body {
     @apply mt-1 min-h-10 rounded-xl text-sm font-semibold text-slate-400 hover:text-slate-200;
   }
 }
+
+@layer components {
+  /* Spotlight with 3–4 students (Dec 1): two rows of two. */
+  .student-media-row.spotlight-grid {
+    display: grid;
+    grid-template-columns: repeat(2, auto);
+  }
+}

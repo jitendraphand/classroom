@@ -82,8 +82,9 @@ test('teacher video surfaces use the same drop as the roster', () => {
   // (The speaker-pin path that also skipped dropped students was removed with pages.)
   const spots = [...room.matchAll(/<SpotlightFloat\b[\s\S]*?\/>/g)].map((m) => m[0]);
   assert.equal(spots.length, 2, 'student classmate view and the teacher spotlight');
-  assert.equal(spots.filter((s) => s.includes('hidden={')).length, 1);
-  assert.match(spots.find((s) => s.includes('hidden={')) ?? '', /videoHidden\(/);
+  // Dec 1: one float with up to 4 tiles; the teacher's copy follows the roster drop per tile.
+  assert.equal(spots.filter((s) => s.includes('isHidden={')).length, 1);
+  assert.match(spots.find((s) => s.includes('isHidden={')) ?? '', /videoHidden\(/);
 
   const spotlight = src('components/classroom/SpotlightFloat.tsx');
   assert.match(spotlight, /hidden\?: boolean/);

@@ -29,7 +29,7 @@ test('the spotlighted classmate camera follows data saving like the teacher came
   assert.equal(spotlightCameraWanted({ mode: 'audio-only' }), false);
   assert.equal(spotlightCameraWanted({ mode: 'off', backgroundPaused: true }), false);
   const privacy = src('components/classroom/StudentMediaPrivacy.tsx');
-  assert.match(privacy, /spotlightCamWanted && !!spotlightIdentity && p\.identity === spotlightIdentity/);
+  assert.match(privacy, /spotlightCamWanted && spotSet\.has\(p\.identity\)/);
   const float = src('components/classroom/SpotlightFloat.tsx');
   assert.match(float, /if \(hidden \|\| videoOff\)/);
   assert.match(float, /Video off to save data/);

@@ -126,6 +126,8 @@ export function whiteboardVideoBoard(vw: number, vh: number): FloatRect {
 
 export const EMPTY_DROPPED: ReadonlyMap<string, number> = new Map();
 
+const NO_IDS: readonly string[] = [];
+
 export function TeacherPeersFloat({
   roomCode: _roomCode,
   teacherIdentities,
@@ -153,7 +155,7 @@ export function TeacherPeersFloat({
   videosHidden = false,
   droppedStudents = EMPTY_DROPPED,
   liveRoster = null,
-  spotlightIdentity = null,
+  spotlightIdentities = NO_IDS,
   keepIdentities,
 }: {
   /** Panel visibility to the teacher (drives student cameras on demand). */
@@ -194,7 +196,8 @@ export function TeacherPeersFloat({
   /** Admitted students. Null until the roster has loaded. */
   liveRoster?: ReadonlySet<string> | null;
   /** Keep this camera subscribed even when it is not one of the mosaic tiles. */
-  spotlightIdentity?: string | null;
+  /** Spotlighted students (up to 4): their cameras stay subscribed. */
+  spotlightIdentities?: readonly string[];
   /** Also keep these cameras subscribed (teacher-unmuted students in the speaking pop-up, Nov 25). */
   keepIdentities?: readonly string[];
   /**
@@ -600,13 +603,12 @@ export function TeacherPeersFloat({
   const liveRosterRef = useRef(liveRoster);
   liveRosterRef.current = liveRoster;
   const keepKey = [...(keepIdentities ?? [])].sort().join(',');
-  const spotlightRef = useRef(spotlightIdentity);
-  spotlightRef.current = spotlightIdentity;
+  const spotKey = [...spotlightIdentities].sort().join(',');
   useEffect(() => {
     if (!room) return;
     const want = new Set(shownKey ? shownKey.split(',') : []);
-    if (spotlightRef.current && !videoHidden(spotlightRef.current, { dropped: droppedRef.current, now: Date.now(), liveRoster: liveRosterRef.current })) {
-      want.add(spotlightRef.current);
+    for (const id of spotKey ? spotKey.split(',') : []) {
+      if (!videoHidden(id, { dropped: droppedRef.current, now: Date.now(), liveRoster: liveRosterRef.current })) want.add(id);
     }
     for (const id of keepKey ? keepKey.split(',') : []) {
       if (!videoHidden(id, { dropped: droppedRef.current, now: Date.now(), liveRoster: liveRosterRef.current })) want.add(id);
@@ -656,7 +658,7 @@ export function TeacherPeersFloat({
       room.off(RoomEvent.ParticipantConnected, apply);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, shownKey, teacherIdentities.join(','), droppedStudents, liveRoster, spotlightIdentity, keepKey]);
+  }, [room, shownKey, teacherIdentities.join(','), droppedStudents, liveRoster, spotKey, keepKey]);
 
   // Back camera: not mirrored (Dec 1).
   const selfMirror = mirrorSelfView(useCameraChoice());

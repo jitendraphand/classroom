@@ -31,6 +31,7 @@ import { handOrder, ordinal } from '@/lib/handOrder';
 import { filterPeople } from '@/lib/peopleSearch';
 import { ROSTER_PAGE, rosterWindow } from '@/lib/rosterWindow';
 import { rosterMicState, type RosterMicState } from '@/lib/speakingRules';
+import { MAX_SPOTLIGHTS } from '@/lib/spotlights';
 import { DEFAULT_MIC_RULE, MIC_RULES, MIC_RULE_LABEL, type MicRule } from '@/lib/micRules';
 
 export type TeacherRosterPerson = {
@@ -58,7 +59,8 @@ export type TeacherRosterProps = {
   reconnectingIds: ReadonlySet<string>;
   micLimit: number;
   micQueue: Array<{ id: string; name: string }>;
-  spotlight: { participantId: string; name: string } | null;
+  /** Spotlighted students, up to MAX_SPOTLIGHTS (Dec 1). */
+  spotlights: Array<{ participantId: string; name: string }>;
   /** The whiteboard is open (students may be allowed to annotate it). */
   wbOpen: boolean;
   onMuteAll: () => void;
@@ -67,7 +69,7 @@ export type TeacherRosterProps = {
   onLowerHand: (participantId: string) => unknown;
   onAllowDrawing: (participantId: string) => unknown;
   onRevokeDrawing: (participantId: string) => unknown;
-  onSpotlight: (participantId: string | null) => unknown;
+  onSpotlight: (participantId: string, on: boolean) => unknown;
   onRemove: (participantId: string) => unknown;
   /** Class mic rule (Dec 1) and how to change it (settings button beside Mute all). */
   micRule?: MicRule;
@@ -84,7 +86,7 @@ export function TeacherRoster({
   reconnectingIds,
   micLimit,
   micQueue,
-  spotlight,
+  spotlights,
   wbOpen,
   onMuteAll,
   onMute,
@@ -108,6 +110,7 @@ export function TeacherRoster({
     const t = window.setTimeout(() => setPendingRule(null), 8000);
     return () => window.clearTimeout(t);
   }, [pendingRule]);
+  const spotIds = new Set(spotlights.map((s) => s.participantId));
   const shownRule = pendingRule ?? micRule;
   const [rosterQuery, setRosterQuery] = useState('');
   // Large classes: a page of rows at a time (lib/rosterWindow).
@@ -194,9 +197,9 @@ export function TeacherRoster({
             </ul>
           </div>
         )}
-        {spotlight && (
+        {spotlights.length > 0 && (
           <p className="shrink-0 px-1 text-2xs text-amber-200" data-no-drag>
-            Spotlight: {spotlight.name}
+            Spotlight ({spotlights.length}/{MAX_SPOTLIGHTS}): {spotlights.map((s) => s.name).join(', ')}
           </p>
         )}
         <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" data-no-drag>
@@ -324,10 +327,17 @@ export function TeacherRoster({
                     <IconPen size={ROSTER_ICON_SM} />
                   </RosterIconButton>
                   <RosterIconButton
-                    label={spotlight?.participantId === p.id ? `Stop spotlight on ${p.displayName}` : `Spotlight ${p.displayName} (shown large to the class)`}
-                    tone={spotlight?.participantId === p.id ? 'on' : 'plain'}
-                    pressed={spotlight?.participantId === p.id}
-                    onClick={() => void onSpotlight(spotlight?.participantId === p.id ? null : p.id)}
+                    label={
+                      spotIds.has(p.id)
+                        ? `Stop spotlight on ${p.displayName}`
+                        : spotlights.length >= MAX_SPOTLIGHTS
+                          ? `Up to ${MAX_SPOTLIGHTS} students can be in the spotlight`
+                          : `Spotlight ${p.displayName} (shown large to the class)`
+                    }
+                    tone={spotIds.has(p.id) ? 'on' : 'plain'}
+                    pressed={spotIds.has(p.id)}
+                    disabled={!spotIds.has(p.id) && spotlights.length >= MAX_SPOTLIGHTS}
+                    onClick={() => void onSpotlight(p.id, !spotIds.has(p.id))}
                   >
                     <IconStar size={ROSTER_ICON_SM} />
                   </RosterIconButton>

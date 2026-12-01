@@ -7,8 +7,8 @@ import { MicBadge } from './MicBadge';
 import { RoomEvent, Track } from 'livekit-client';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
 
-/** One classmate camera, shown only while the teacher spotlights them. */
-export function SpotlightFloat({
+/** One spotlighted student's camera tile (Dec 1: up to 4 in one float). */
+function SpotlightTile({
   identity,
   name,
   hidden = false,
@@ -25,11 +25,8 @@ export function SpotlightFloat({
   videoOff?: boolean;
 }) {
   const room = useRoomContext();
-  const paneRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [tick, setTick] = useState(0);
-  const defaultPos = (): FloatPos => ({ x: 16, y: 88 });
-  const { pos, handleProps } = useFloatDrag({ id: 'spotlight_student', paneRef, defaultPos });
 
   useEffect(() => {
     if (!room) return;
@@ -102,38 +99,61 @@ export function SpotlightFloat({
 
   if (hidden) return null;
 
-  const style = pos ? { left: pos.x, top: pos.y, zIndex: 45 } : { left: 16, top: 88, zIndex: 45 };
-
   return (
-    <div
-      ref={paneRef}
-      className="student-media-float"
-      style={style}
-      data-testid="spotlight-float"
-      aria-label={`Spotlight ${label}`}
-    >
+    <div className="student-media-tile" aria-label={`${label} camera`} data-testid="spotlight-tile">
+      {media ? (
+        <>
+          <VideoBackdrop mediaTrack={media} />
+          <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
+        </>
+      ) : (
+        <div className="flex h-full items-start justify-center px-2 pt-2 text-center text-[10px] text-slate-300">
+          {videoOff ? 'Video off to save data' : 'Camera off'}
+        </div>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-2 pb-1 pt-4">
+        <span className="block truncate text-2xs font-semibold text-white" title={label}>{label}</span>
+      </div>
+      <MicBadge identity={identity} />
+    </div>
+  );
+}
+
+/**
+ * Spotlighted students (Dec 1: up to 4), shown to the whole class in one
+ * draggable float. Each tile follows the roster drop and data saving.
+ */
+export function SpotlightFloat({
+  people,
+  videoOff = false,
+  isHidden = () => false,
+}: {
+  people: Array<{ identity: string; name: string }>;
+  videoOff?: boolean;
+  /** Same drop as the roster: that tile shows nothing until they return. */
+  isHidden?: (identity: string) => boolean;
+}) {
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const defaultPos = (): FloatPos => ({ x: 16, y: 88 });
+  const { pos, handleProps } = useFloatDrag({ id: 'spotlight_student', paneRef, defaultPos });
+  const shown = people.filter((p) => !isHidden(p.identity));
+  if (shown.length === 0) return null;
+  const style = pos ? { left: pos.x, top: pos.y, zIndex: 45 } : { left: 16, top: 88, zIndex: 45 };
+  const title = shown.length === 1 ? shown[0]!.name : `Spotlight (${shown.length})`;
+  return (
+    <div ref={paneRef} className="student-media-float" style={style} data-testid="spotlight-float" aria-label={`Spotlight: ${shown.map((p) => p.name).join(', ')}`}>
       <div className="student-media-head" {...handleProps} title="Drag to move">
         <span className="student-media-title">
           <span aria-hidden className="mr-1 text-white/40">
             ⠿
           </span>
-          {label}
+          {title}
         </span>
       </div>
-      <div className="student-media-row">
-        <div className="student-media-tile" aria-label={`${label} camera`}>
-          {media ? (
-            <>
-              <VideoBackdrop mediaTrack={media} />
-              <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
-              <MicBadge identity={identity} />
-            </>
-          ) : (
-            <div className="flex h-full items-center justify-center px-2 text-center text-[10px] text-slate-300">
-              {videoOff ? 'Video off to save data' : 'Camera off'}
-            </div>
-          )}
-        </div>
+      <div className={shown.length > 2 ? 'student-media-row spotlight-grid' : 'student-media-row'}>
+        {people.map((p) => (
+          <SpotlightTile key={p.identity} identity={p.identity} name={p.name} hidden={isHidden(p.identity)} videoOff={videoOff} />
+        ))}
       </div>
     </div>
   );

@@ -1115,9 +1115,9 @@ function RoomInner({
     };
     for (const id of droppedStudents.keys()) consider(id);
     for (const id of visibles) consider(id);
-    if (state?.spotlight?.identity) consider(state.spotlight.identity);
+    for (const sp of state?.spotlights ?? []) consider(sp.identity);
     return ids;
-  }, [droppedStudents, liveRoster, visibles, state?.spotlight?.identity]);
+  }, [droppedStudents, liveRoster, visibles, state?.spotlights]);
 
   useEffect(() => {
     if (effectiveMuted) setMicOn(false);
@@ -2377,12 +2377,13 @@ function RoomInner({
   };
 
   /** One spotlighted student at a time. Null clears it. */
-  async function setSpotlight(participantId: string | null) {
+  /** Add / remove one student from the spotlight (up to 4, Dec 1). */
+  async function setSpotlight(participantId: string, on: boolean) {
     try {
       const res = await roomFetch(code, '/spotlight', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ participantId }),
+        body: JSON.stringify({ participantId, on }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -2663,7 +2664,7 @@ function RoomInner({
         <StudentMediaPrivacy
           teacherIdentities={teacherIdentities}
           studentIdentities={studentIdentities}
-          spotlightIdentity={state?.spotlight?.identity ?? null}
+          spotlightIdentities={(state?.spotlights ?? []).map((s) => s.identity)}
           observerIdentities={state?.observerIdentities}
           allowTeacherCam={state?.me?.camForTeacher ?? true}
           spotlightCamWanted={spotlightVideoOn}
@@ -2824,8 +2825,11 @@ function RoomInner({
             teacherOnStage={teacherOnStage}
           />
         )}
-        {!covered && state?.spotlight && state.spotlight.identity !== state.me?.livekitIdentity && (
-          <SpotlightFloat identity={state.spotlight.identity} name={state.spotlight.name} videoOff={!spotlightVideoOn} />
+        {!covered && (state?.spotlights ?? []).some((s) => s.identity !== state?.me?.livekitIdentity) && (
+          <SpotlightFloat
+            people={(state?.spotlights ?? []).filter((s) => s.identity !== state?.me?.livekitIdentity)}
+            videoOff={!spotlightVideoOn}
+          />
         )}
 
         {/* Student controls: a vertical panel on the right edge, on every device. */}
@@ -2920,7 +2924,7 @@ function RoomInner({
       reconnectingIds={reconnectingIds}
       micLimit={state?.micLimit ?? 0}
       micQueue={state?.micQueue ?? []}
-      spotlight={state?.spotlight ?? null}
+      spotlights={state?.spotlights ?? []}
       wbOpen={wbOpen}
       onMuteAll={() => void muteAllStudents()}
       onMute={(id, muted) => muteStudent(id, muted)}
@@ -2928,7 +2932,7 @@ function RoomInner({
       onLowerHand={(id) => lowerHand(id)}
       onAllowDrawing={(id) => allowDrawing(id)}
       onRevokeDrawing={(id) => revokeDrawing(id)}
-      onSpotlight={(id) => setSpotlight(id)}
+      onSpotlight={(id, on) => setSpotlight(id, on)}
       onRemove={(id) => removeStudent(id)}
       micRule={state?.micRule}
       onMicRule={(rule) => void setMicRule(rule)}
@@ -3035,15 +3039,10 @@ function RoomInner({
       )}
       <RoomAudioRenderer />
       <ClassAudioUnlock />
-      {state?.spotlight && (
+      {(state?.spotlights ?? []).length > 0 && (
         <SpotlightFloat
-          identity={state.spotlight.identity}
-          name={state.spotlight.name}
-          hidden={videoHidden(state.spotlight.identity, {
-            dropped: droppedStudents,
-            now: Date.now(),
-            liveRoster,
-          })}
+          people={state?.spotlights ?? []}
+          isHidden={(identity) => videoHidden(identity, { dropped: droppedStudents, now: Date.now(), liveRoster })}
         />
       )}
       {wbOpen && (
@@ -3353,12 +3352,9 @@ function RoomInner({
         droppedStudents={droppedStudents}
         liveRoster={liveRoster}
         keepIdentities={speakers.map((s) => s.identity)}
-        spotlightIdentity={
-          state?.spotlight &&
-          !videoHidden(state.spotlight.identity, { dropped: droppedStudents, now: Date.now(), liveRoster })
-            ? state.spotlight.identity
-            : null
-        }
+        spotlightIdentities={(state?.spotlights ?? [])
+          .map((s) => s.identity)
+          .filter((id) => !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster }))}
         selfName={displayName}
         selfStream={localCamStream}
         fill={!videoOverlay}

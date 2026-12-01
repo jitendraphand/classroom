@@ -69,18 +69,20 @@ export function buildStudentTrackPermissions(opts: {
  * Classmates may subscribe to the microphone track only, plus this camera
  * while this student is spotlighted.
  */
+const NO_SPOTLIGHTS: readonly string[] = [];
+
 export function StudentMediaPrivacy({
   teacherIdentities,
   studentIdentities,
-  spotlightIdentity = null,
+  spotlightIdentities = NO_SPOTLIGHTS,
   observerIdentities = [],
   allowTeacherCam = true,
   spotlightCamWanted = true,
 }: {
   teacherIdentities: string[];
   studentIdentities: string[];
-  /** LiveKit identity of the spotlighted student, if any. */
-  spotlightIdentity?: string | null;
+  /** LiveKit identities of the spotlighted students (up to 4, Dec 1). */
+  spotlightIdentities?: readonly string[];
   /** Active hidden admin observer identities (from /state; never displayed). */
   observerIdentities?: string[];
   /** False when camera is published solely because an admin observer is active. */
@@ -94,6 +96,7 @@ export function StudentMediaPrivacy({
   const room = useRoomContext();
   const teacherKey = teacherIdentities.join(',');
   const studentKey = studentIdentities.join(',');
+  const spotKey = [...spotlightIdentities].sort().join(',');
   const observerKey = observerIdentities.join(',');
   const lastPermKey = useRef('');
 
@@ -103,6 +106,7 @@ export function StudentMediaPrivacy({
     const rosterStudents = studentKey ? studentKey.split(',') : [];
     const observers = observerKey ? observerKey.split(',') : [];
 
+    const spotSet = new Set(spotKey ? spotKey.split(',') : []);
     const sync = () => {
       if (room.state !== ConnectionState.Connected) return;
       const teachers = new Set<string>(teacherSet);
@@ -129,7 +133,7 @@ export function StudentMediaPrivacy({
         }
         for (const pub of Array.from(p.trackPublications.values())) {
           const spotlightCam =
-            spotlightCamWanted && !!spotlightIdentity && p.identity === spotlightIdentity && pub.source === Track.Source.Camera;
+            spotlightCamWanted && spotSet.has(p.identity) && pub.source === Track.Source.Camera;
           const want = isTeacherP || pub.source === Track.Source.Microphone || spotlightCam;
           if (pub.isSubscribed !== want) {
             try {
@@ -146,7 +150,7 @@ export function StudentMediaPrivacy({
       for (const t of Array.from(teachers)) classmates.delete(t);
       const micSid = me.getTrackPublication(Track.Source.Microphone)?.trackSid;
       const camSid = me.getTrackPublication(Track.Source.Camera)?.trackSid;
-      const spotlighted = !!spotlightIdentity && me.identity === spotlightIdentity;
+      const spotlighted = spotSet.has(me.identity);
       const perms = buildStudentTrackPermissions({
         teachers,
         classmates,
@@ -195,7 +199,7 @@ export function StudentMediaPrivacy({
       room.off(RoomEvent.LocalTrackUnpublished, sync);
       window.clearInterval(iv);
     };
-  }, [room, teacherKey, studentKey, observerKey, spotlightIdentity, allowTeacherCam, spotlightCamWanted]);
+  }, [room, teacherKey, studentKey, observerKey, spotKey, allowTeacherCam, spotlightCamWanted]);
 
   return null;
 }

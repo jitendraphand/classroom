@@ -116,8 +116,8 @@ export type RoomState = {
     classSessionId: string | null;
     academicYear?: string;
   } | null;
-  /** The one student whose camera classmates may see. Null when off. */
-  spotlight?: { participantId: string; identity: string; name: string } | null;
+  /** Students whose cameras the whole class sees (up to 4, in the teacher's order; Dec 1). */
+  spotlights?: { participantId: string; identity: string; name: string }[];
   /** Simultaneous student mics. Missing or 0: no queue, mute works as before. */
   micLimit?: number;
   /** Class mic rule (Dec 1, lib/micRules). */

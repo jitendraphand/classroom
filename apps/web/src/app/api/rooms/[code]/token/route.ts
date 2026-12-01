@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db';
 import { isStudentCamOn } from '@/lib/studentCamera';
 import { DEFAULT_MIC_RULE, ruleAllowsMic } from '@/lib/micRules';
 import { getMicRule } from '@/lib/micRuleStore';
+import { parseSpotlights } from '@/lib/spotlights';
 import { endedSessionReason, resolveRoomAccess } from '@/lib/auth';
 import { createParticipantToken, livekitRoomName, mediaUrlForRoom } from '@/lib/livekit';
 import { noteRoomLoad } from '@/lib/mediaServers';
@@ -65,7 +66,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // Students joining while the teacher is not connected to the SFU get a token
   // without microphone publish; the LiveKit webhook grants it when the teacher
   // connects (and revokes it again when the teacher leaves).
-  const [sample, mutedFlag, teacherPresent, spotlightId, observerActive, micRule, camOn] = await Promise.all([
+  const [sample, mutedFlag, teacherPresent, spotlightRaw, observerActive, micRule, camOn] = await Promise.all([
     ensureSampleFresh(code),
     isTeacher ? Promise.resolve(0) : redis.sismember(keys.muted(code), participant.id),
     isTeacher ? Promise.resolve(true) : isTeacherPresent(code, room),
@@ -78,7 +79,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const ruleMicAllowed = !isTeacher && ruleAllowsMic(micRule, camOn);
   const inSample = isTeacher || sample.visible.includes(participant.livekitIdentity);
   const canPublishVideo = inSample || (!isTeacher && observerActive);
-  const allowCamera = inSample || (!isTeacher && (spotlightId === participant.id || observerActive));
+  const allowCamera = inSample || (!isTeacher && (parseSpotlights(spotlightRaw).includes(participant.id) || observerActive));
   const mutedByTeacher = !isTeacher && (participant.mutedByTeacher || mutedFlag === 1);
 
   if (isTeacher) {

@@ -1,5 +1,6 @@
 import { studentCameraAllowed } from './speakingRules';
 import { ruleAllowsMic, type MicRule } from './micRules';
+import { parseSpotlights } from './spotlights';
 import { getMicRule } from './micRuleStore';
 import { studentCamMap } from './studentCamera';
 import {
@@ -343,8 +344,8 @@ export type PermissionContext = {
   roomName: string;
   svc: RoomServiceClient;
   teacherPresent: boolean;
-  /** LiveKit identity of the spotlighted student (keeps their camera grant), or null. */
-  spotlightIdentity: string | null;
+  /** LiveKit identities of the spotlighted students (keep their camera grant). */
+  spotlightIdentities: ReadonlySet<string>;
   /** True while an admin observer is actively watching the student grid. */
   observerActive?: boolean;
   /** Class mic rule (lib/micRules): may let students unmute themselves. */
@@ -353,17 +354,14 @@ export type PermissionContext = {
   camOn?: Map<string, boolean>;
 };
 
-async function spotlightIdentityFor(code: string): Promise<string | null> {
+async function spotlightIdentitiesFor(code: string): Promise<Set<string>> {
   try {
-    const id = await (await ensureRedis()).get(keys.spotlight(code));
-    if (!id) return null;
-    const part = await prisma.participant.findFirst({
-      where: { id, role: 'STUDENT' },
-      select: { livekitIdentity: true },
-    });
-    return part?.livekitIdentity ?? null;
+    const ids = parseSpotlights(await (await ensureRedis()).get(keys.spotlight(code)));
+    if (!ids.length) return new Set();
+    const rows = await prisma.participant.findMany({ where: { id: { in: ids } }, select: { livekitIdentity: true } });
+    return new Set(rows.map((r) => r.livekitIdentity));
   } catch {
-    return null;
+    return new Set();
   }
 }
 
@@ -375,16 +373,16 @@ export async function permissionContext(
     opts.room ?? (await prisma.room.findUnique({ where: { code }, select: { code: true, sessionId: true } }));
   if (!room) return null;
   const roomName = livekitRoomName(room.code, room.sessionId);
-  const [svc, teacherPresent, spotlightIdentity, observerActive, micRule] = await Promise.all([
+  const [svc, teacherPresent, spotlightIdentities, observerActive, micRule] = await Promise.all([
     roomServiceFor(roomName),
     opts.teacherPresent ?? isTeacherPresent(code, room),
-    spotlightIdentityFor(code),
+    spotlightIdentitiesFor(code),
     opts.observerActive !== undefined ? Promise.resolve(opts.observerActive) : hasActiveObserver(code),
     getMicRule(code, room.sessionId),
   ]);
   // Camera flags are only needed for the `camera` rule (one HGETALL).
   const camOn = micRule === 'camera' ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : undefined;
-  return { code, roomName, svc, teacherPresent, spotlightIdentity, observerActive, micRule, camOn };
+  return { code, roomName, svc, teacherPresent, spotlightIdentities, observerActive, micRule, camOn };
 }
 
 export type StudentPublishRequest = { identity: string } & PublishPermissions;
@@ -396,7 +394,7 @@ export type StudentPublishRequest = { identity: string } & PublishPermissions;
  */
 export function effectiveStudentSources(
   req: StudentPublishRequest,
-  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentity' | 'observerActive' | 'micRule' | 'camOn'>
+  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentities' | 'observerActive' | 'micRule' | 'camOn'>
 ): { allowCamera: boolean; allowMic: boolean; sources: TrackSource[] } {
   const ruleMic = ctx.micRule ? ruleAllowsMic(ctx.micRule, !!ctx.camOn?.get(req.identity)) : false;
   const allowMic = studentMicAllowed({ mutedByTeacher: !(req.allowMic || ruleMic), teacherPresent: ctx.teacherPresent });
@@ -405,7 +403,7 @@ export function effectiveStudentSources(
   // every student publish video.
   const allowCamera = studentCameraAllowed({
     inSample: req.allowCamera,
-    spotlighted: !!ctx.spotlightIdentity && ctx.spotlightIdentity === req.identity,
+    spotlighted: ctx.spotlightIdentities.has(req.identity),
     unmuted: req.allowMic && ctx.teacherPresent,
     observerActive: !!ctx.observerActive,
   });

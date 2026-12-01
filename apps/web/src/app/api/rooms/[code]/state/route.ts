@@ -2,6 +2,7 @@ import { whiteboardOn } from '@/lib/whiteboardServer';
 import { camWanted } from '@/lib/camOnDemand';
 import { isStudentCamOn, studentCamMap } from '@/lib/studentCamera';
 import { getMicRule } from '@/lib/micRuleStore';
+import { parseSpotlights } from '@/lib/spotlights';
 import { studentMayUnmute } from '@/lib/micRules';
 import { studentCameraAllowed } from '@/lib/speakingRules';
 import { prisma } from '@/lib/db';
@@ -310,10 +311,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // tile back without waiting for the next rotation.
   const visibleForView = isTeacher ? selectTeacherVideos(visible, { dropped: gone, now: Date.now() }) : visible;
 
-  const spotlightParticipant = spotlightId ? room.participants.find((p) => p.id === spotlightId && p.status === 'ADMITTED') : undefined;
-  const spotlight = spotlightParticipant
-    ? { participantId: spotlightParticipant.id, identity: spotlightParticipant.livekitIdentity, name: spotlightParticipant.displayName }
-    : null;
+  // Up to MAX_SPOTLIGHTS students, in the order the teacher picked them (Dec 1).
+  const spotlights = parseSpotlights(spotlightId)
+    .map((id) => room.participants.find((p) => p.id === id && p.status === 'ADMITTED'))
+    .filter((p): p is NonNullable<typeof p> => !!p)
+    .map((p) => ({ participantId: p.id, identity: p.livekitIdentity, name: p.displayName }));
+  const spotlightIds = new Set(spotlights.map((s) => s.participantId));
   const names = new Map(room.participants.map((p) => [p.id, p.displayName]));
   const micQueue = isTeacher ? micQueueView(micBook, names) : [];
   const micOpen = new Set(micBook.open);
@@ -329,7 +332,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // publish low-layer video without flooding the teacher.
   const observerActive = activeObservers.length > 0;
   const meUnmuted = !!me && me.role === 'STUDENT' && !me.mutedByTeacher && !mutedIds.includes(me.id);
-  const meSpotlighted = !!me && !!spotlight && spotlight.participantId === me.id;
+  const meSpotlighted = !!me && spotlightIds.has(me.id);
   const camForTeacher =
     isTeacher || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted }) : false);
   const canPublishVideo =
@@ -358,7 +361,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         handRaised: raisedHands.includes(me.id),
         drawRequested: drawReqAt.has(me.id),
         canDraw: drawingIds.has(me.id),
-        spotlighted: !!spotlight && spotlight.participantId === me.id,
+        spotlighted: meSpotlighted,
         micGranted: settings.maxOpenStudentMics <= 0 ? !me.mutedByTeacher : micOpen.has(me.id),
         /** May switch the microphone on now: the teacher allowed it, or the class mic rule does. */
         micAllowed:
@@ -414,7 +417,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
           (p) =>
             p.role === 'TEACHER' ||
             visibleSet.has(p.livekitIdentity) ||
-            p.id === spotlight?.participantId ||
+            spotlightIds.has(p.id) ||
             drawingIds.has(p.id)
         )
       )
@@ -468,7 +471,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     videoPage: isTeacher ? await getVideoPageInfo(code) : undefined,
     sampleNote:
       'Only a rotating sample of students publish video to the teacher. Everyone keeps a local preview and may appear visible.',
-    spotlight,
+    spotlights,
     micLimit: settings.maxOpenStudentMics,
     micRule,
     micQueue: isTeacher ? micQueue : undefined,
