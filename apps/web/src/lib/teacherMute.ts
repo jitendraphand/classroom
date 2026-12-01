@@ -12,7 +12,7 @@ import { setParticipantMicAllowed } from './livekit';
 import { getVisibleSample, rotateVisibleSample } from './sample';
 import { nudgeRoomState, pushMuteState } from './roomNudge';
 import { isStudentCamOn, setStudentCam } from './studentCamera';
-import { muteOnCameraOff } from './speakingRules';
+import { getMicRule } from './micRuleStore';
 
 export type MuteRoom = { id: string; code: string; sessionId: string };
 export type MuteTarget = { id: string; livekitIdentity: string };
@@ -80,17 +80,19 @@ export async function applyCameraReport(
   on: boolean
 ): Promise<{ autoMuted: boolean }> {
   const was = await setStudentCam(room.code, me.livekitIdentity, on);
-  let autoMuted = false;
-  // Only on an on→off change: a camera-off student cannot have been unmuted
-  // (unmute needs the camera), so the heartbeat costs no DB read.
-  if (me.status === 'ADMITTED' && was && !on) {
-    const row = await prisma.participant.findUnique({ where: { id: me.id }, select: { mutedByTeacher: true, role: true } });
-    if (row && muteOnCameraOff({ camOn: false, mutedByTeacher: row.mutedByTeacher, role: row.role })) {
-      await setStudentMuted(room, { id: me.id, livekitIdentity: me.livekitIdentity }, true);
-      autoMuted = true;
-    }
+  // Dec 1: a teacher-allowed student keeps the mic when the camera goes off
+  // (lib/micRules). Under the `camera` rule the student's own permission
+  // follows the camera: re-push it on a change (the push reads the rule).
+  const autoMuted = false;
+  if (me.status === 'ADMITTED' && was !== on && (await getMicRule(room.code, room.sessionId)) === 'camera') {
+    const row = await prisma.participant.findUnique({ where: { id: me.id }, select: { mutedByTeacher: true } });
+    const redis = await ensureRedis();
+    const teacherAllowed = !!row && !row.mutedByTeacher && (await redis.sismember(keys.muted(room.code), me.id)) !== 1;
+    const { visible } = await getVisibleSample(room.code);
+    await setParticipantMicAllowed(room.code, me.livekitIdentity, teacherAllowed, teacherAllowed || visible.includes(me.livekitIdentity));
+    nudgeRoomState(room.code, { participantIds: [me.id] });
   }
-  if (was !== on && !autoMuted) nudgeRoomState(room.code, 'teacher');
+  if (was !== on) nudgeRoomState(room.code, 'teacher');
   // Video pages list only camera-on students: refresh the current page.
   if (was !== on && me.status === 'ADMITTED') void schedulePageRefresh(room.code);
   return { autoMuted };

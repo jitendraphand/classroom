@@ -124,6 +124,17 @@ export function IconVideo(p: P) {
   );
 }
 
+/** Settings (sliders): the roster's mic rules. */
+export function IconSliders(p: P) {
+  return (
+    <svg {...base(p)}>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      <circle cx="15" cy="7" r="2.2" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="9" cy="17" r="2.2" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
 /** Videos panel (teacher and student tiles): four tiles, distinct from the camera. */
 export function IconGallery(p: P) {
   return (

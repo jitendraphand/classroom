@@ -1,6 +1,8 @@
 import { whiteboardOn } from '@/lib/whiteboardServer';
 import { camWanted } from '@/lib/camOnDemand';
-import { studentCamMap } from '@/lib/studentCamera';
+import { isStudentCamOn, studentCamMap } from '@/lib/studentCamera';
+import { getMicRule } from '@/lib/micRuleStore';
+import { studentMayUnmute } from '@/lib/micRules';
 import { studentCameraAllowed } from '@/lib/speakingRules';
 import { prisma } from '@/lib/db';
 import { endedSessionReason, getStudentSessionToken, resolveRoomAccess } from '@/lib/auth';
@@ -294,6 +296,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // listed as reconnecting (lib/studentPresence) so the count matches who is
   // still in the room.
   const camMap = isTeacher ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : new Map<string, boolean>();
+  // Class mic rule (Dec 1, lib/micRules): who may switch a student mic on.
+  const micRule = await getMicRule(code, room.sessionId);
   const presence = isTeacher
     ? await studentRosterPresence(code)
     : { gone: new Set<string>(), reconnecting: new Set<string>() };
@@ -356,6 +360,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         canDraw: drawingIds.has(me.id),
         spotlighted: !!spotlight && spotlight.participantId === me.id,
         micGranted: settings.maxOpenStudentMics <= 0 ? !me.mutedByTeacher : micOpen.has(me.id),
+        /** May switch the microphone on now: the teacher allowed it, or the class mic rule does. */
+        micAllowed:
+          me.role !== 'STUDENT' ||
+          studentMayUnmute({
+            rule: micRule,
+            teacherAllowed: !(me.mutedByTeacher || mutedIds.includes(me.id)),
+            camOn: micRule === 'camera' ? await isStudentCamOn(code, me.livekitIdentity).catch(() => false) : false,
+          }),
         micWaiting: settings.maxOpenStudentMics > 0 && micBook.queue.some((w) => w.id === me.id),
         micPosition: settings.maxOpenStudentMics > 0 ? (micQueueView(micBook, names).find((w) => w.id === me.id)?.position ?? null) : null,
       }
@@ -458,6 +470,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       'Only a rotating sample of students publish video to the teacher. Everyone keeps a local preview and may appear visible.',
     spotlight,
     micLimit: settings.maxOpenStudentMics,
+    micRule,
     micQueue: isTeacher ? micQueue : undefined,
     observerIdentities: !isTeacher && activeObservers.length ? activeObservers : undefined,
   });

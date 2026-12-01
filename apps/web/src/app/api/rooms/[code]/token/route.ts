@@ -1,4 +1,7 @@
 import { prisma } from '@/lib/db';
+import { isStudentCamOn } from '@/lib/studentCamera';
+import { DEFAULT_MIC_RULE, ruleAllowsMic } from '@/lib/micRules';
+import { getMicRule } from '@/lib/micRuleStore';
 import { endedSessionReason, resolveRoomAccess } from '@/lib/auth';
 import { createParticipantToken, livekitRoomName, mediaUrlForRoom } from '@/lib/livekit';
 import { noteRoomLoad } from '@/lib/mediaServers';
@@ -62,13 +65,17 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // Students joining while the teacher is not connected to the SFU get a token
   // without microphone publish; the LiveKit webhook grants it when the teacher
   // connects (and revokes it again when the teacher leaves).
-  const [sample, mutedFlag, teacherPresent, spotlightId, observerActive] = await Promise.all([
+  const [sample, mutedFlag, teacherPresent, spotlightId, observerActive, micRule, camOn] = await Promise.all([
     ensureSampleFresh(code),
     isTeacher ? Promise.resolve(0) : redis.sismember(keys.muted(code), participant.id),
     isTeacher ? Promise.resolve(true) : isTeacherPresent(code, room),
     isTeacher ? Promise.resolve(null) : redis.get(keys.spotlight(code)),
     isTeacher ? Promise.resolve(false) : hasActiveObserver(code),
+    isTeacher ? Promise.resolve(DEFAULT_MIC_RULE) : getMicRule(code, room.sessionId),
+    isTeacher ? Promise.resolve(false) : isStudentCamOn(code, participant.livekitIdentity),
   ]);
+  // Class mic rule (Dec 1): may let the student unmute themselves.
+  const ruleMicAllowed = !isTeacher && ruleAllowsMic(micRule, camOn);
   const inSample = isTeacher || sample.visible.includes(participant.livekitIdentity);
   const canPublishVideo = inSample || (!isTeacher && observerActive);
   const allowCamera = inSample || (!isTeacher && (spotlightId === participant.id || observerActive));
@@ -94,6 +101,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     name: participant.displayName,
     mutedByTeacher,
     micLocked,
+    ruleMicAllowed,
     // Server-side enforcement of selective video: a student outside the visible
     // sample is granted every source EXCEPT camera, so their video cannot reach
     // the SFU regardless of what the client does.

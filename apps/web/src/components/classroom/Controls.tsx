@@ -56,6 +56,8 @@ type Props = {
    * teacher is not connected). Disables unmute and shows this short reason.
    */
   micLockReason?: string | null;
+  /** Student: why the mic is locked, instead of "Muted by teacher" (e.g. the camera rule, Dec 1). */
+  mutedNote?: string | null;
   /** When false, hide the screen-share button (students). Default true. */
   showScreenShare?: boolean;
   /** Dock sits in the bottom bar; float is a denser floating panel. */
@@ -112,6 +114,7 @@ export function Controls({
   canPublishVideo: _canPublishVideo,
   mutedByTeacher,
   micLockReason,
+  mutedNote,
   showScreenShare = true,
   variant = 'dock',
   layout,
@@ -167,7 +170,7 @@ export function Controls({
           data-no-auto-fullscreen
           label={
             teacherMuted
-              ? 'Muted by teacher'
+              ? mutedNote || 'Muted by teacher'
               : lockReason
                 ? lockReason
               : micOn
@@ -366,7 +369,7 @@ export function Controls({
           className={cn('w-full text-center text-2xs text-amber-200/90', layout === 'phone' ? 'mt-1' : 'mt-2')}
           role="status"
         >
-          {teacherMuted ? 'Muted by teacher — wait to be unmuted' : lockReason}
+          {teacherMuted ? mutedNote || 'Muted by teacher — wait to be unmuted' : lockReason}
         </p>
       )}
       {micWaitNote && !rail && (
@@ -378,7 +381,7 @@ export function Controls({
     {micLocked && rail && (
       // Outside the rail (its backdrop-filter would trap position: fixed).
       <p className="control-status-pill" role="status">
-        {teacherMuted ? 'Muted by teacher' : lockReason}
+        {teacherMuted ? mutedNote || 'Muted by teacher' : lockReason}
       </p>
     )}
     {micWaitNote && rail && (

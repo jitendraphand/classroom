@@ -1,4 +1,7 @@
 import { studentCameraAllowed } from './speakingRules';
+import { ruleAllowsMic, type MicRule } from './micRules';
+import { getMicRule } from './micRuleStore';
+import { studentCamMap } from './studentCamera';
 import {
   AccessToken,
   DataPacket_Kind,
@@ -131,6 +134,8 @@ export type ParticipantGrantInput = {
    * (force-muted until the teacher is back). Ignored for teachers.
    */
   micLocked?: boolean;
+  /** The class mic rule lets this student unmute themselves (lib/micRules). */
+  ruleMicAllowed?: boolean;
 };
 
 /**
@@ -150,7 +155,7 @@ export function classroomGrant(input: ParticipantGrantInput) {
     : publishSourcesFor({
         allowCamera: studentCameraAllowed({ inSample: input.allowCamera ?? false, unmuted: input.mutedByTeacher === false && !input.micLocked }),
         allowMic: studentMicAllowed({
-          mutedByTeacher: !!input.mutedByTeacher,
+          mutedByTeacher: !!input.mutedByTeacher && !input.ruleMicAllowed,
           teacherPresent: !input.micLocked,
         }),
       });
@@ -342,6 +347,10 @@ export type PermissionContext = {
   spotlightIdentity: string | null;
   /** True while an admin observer is actively watching the student grid. */
   observerActive?: boolean;
+  /** Class mic rule (lib/micRules): may let students unmute themselves. */
+  micRule?: MicRule;
+  /** Student camera flags (identity → on), for the `camera` mic rule. */
+  camOn?: Map<string, boolean>;
 };
 
 async function spotlightIdentityFor(code: string): Promise<string | null> {
@@ -366,28 +375,38 @@ export async function permissionContext(
     opts.room ?? (await prisma.room.findUnique({ where: { code }, select: { code: true, sessionId: true } }));
   if (!room) return null;
   const roomName = livekitRoomName(room.code, room.sessionId);
-  const [svc, teacherPresent, spotlightIdentity, observerActive] = await Promise.all([
+  const [svc, teacherPresent, spotlightIdentity, observerActive, micRule] = await Promise.all([
     roomServiceFor(roomName),
     opts.teacherPresent ?? isTeacherPresent(code, room),
     spotlightIdentityFor(code),
     opts.observerActive !== undefined ? Promise.resolve(opts.observerActive) : hasActiveObserver(code),
+    getMicRule(code, room.sessionId),
   ]);
-  return { code, roomName, svc, teacherPresent, spotlightIdentity, observerActive };
+  // Camera flags are only needed for the `camera` rule (one HGETALL).
+  const camOn = micRule === 'camera' ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : undefined;
+  return { code, roomName, svc, teacherPresent, spotlightIdentity, observerActive, micRule, camOn };
 }
 
 export type StudentPublishRequest = { identity: string } & PublishPermissions;
 
-/** Effective sources for one student: teacher absence locks the mic, spotlight keeps the camera. */
+/**
+ * Effective sources for one student: teacher absence locks the mic, spotlight
+ * keeps the camera. `req.allowMic` is the teacher's own permission; the class
+ * mic rule may also let the student unmute themselves (lib/micRules).
+ */
 export function effectiveStudentSources(
   req: StudentPublishRequest,
-  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentity' | 'observerActive'>
+  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentity' | 'observerActive' | 'micRule' | 'camOn'>
 ): { allowCamera: boolean; allowMic: boolean; sources: TrackSource[] } {
-  const allowMic = studentMicAllowed({ mutedByTeacher: !req.allowMic, teacherPresent: ctx.teacherPresent });
-  // Camera: in the sample, spotlighted, unmuted by the teacher, or observed by an admin.
+  const ruleMic = ctx.micRule ? ruleAllowsMic(ctx.micRule, !!ctx.camOn?.get(req.identity)) : false;
+  const allowMic = studentMicAllowed({ mutedByTeacher: !(req.allowMic || ruleMic), teacherPresent: ctx.teacherPresent });
+  // Camera: in the sample, spotlighted, unmuted by the teacher (speaking
+  // pop-up), or observed by an admin. A self-unmute rule alone does not let
+  // every student publish video.
   const allowCamera = studentCameraAllowed({
     inSample: req.allowCamera,
     spotlighted: !!ctx.spotlightIdentity && ctx.spotlightIdentity === req.identity,
-    unmuted: allowMic,
+    unmuted: req.allowMic && ctx.teacherPresent,
     observerActive: !!ctx.observerActive,
   });
   return { allowCamera, allowMic, sources: publishSourcesFor({ allowCamera, allowMic }) };
@@ -465,6 +484,41 @@ async function pushOne(ctx: PermissionContext, req: StudentPublishRequest): Prom
     }
   }
   return ok;
+}
+
+/**
+ * Switch off the published microphone of these students (server mute), without
+ * changing permissions: under a self-unmute mic rule "Mute" / "Mute all" turn
+ * microphones off and the student may switch theirs on again (lib/micRules).
+ */
+export async function muteStudentMicTracks(code: string, identities: string[]): Promise<void> {
+  const ids = identities.filter((i) => i.startsWith('student_'));
+  if (!ids.length) return;
+  const ctx = await permissionContext(code);
+  if (!ctx) return;
+  let infos: Awaited<ReturnType<RoomServiceClient['listParticipants']>> = [];
+  try {
+    infos = await ctx.svc.listParticipants(ctx.roomName);
+  } catch {
+    return;
+  }
+  const want = new Set(ids);
+  await runBounded(
+    infos.filter((p) => want.has(p.identity)),
+    permissionPushConcurrency(),
+    async (p) => {
+      for (const t of p.tracks ?? []) {
+        if (!t.sid || t.muted) continue;
+        const isMic = t.source === TrackSource.MICROPHONE || (t.type === TrackType.AUDIO && t.source !== TrackSource.SCREEN_SHARE_AUDIO);
+        if (!isMic) continue;
+        try {
+          await withPermissionRetry(() => ctx.svc.mutePublishedTrack(ctx.roomName, p.identity, t.sid!, true));
+        } catch (e) {
+          console.warn('LiveKit mute mic failed', p.identity, e instanceof Error ? e.message : e);
+        }
+      }
+    }
+  );
 }
 
 /** Parallel LiveKit API calls per batch (PERMISSION_PUSH_CONCURRENCY, default 8). */

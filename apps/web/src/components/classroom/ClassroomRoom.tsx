@@ -36,6 +36,7 @@ import {
   LocalVideoTrack,
   LocalAudioTrack,
   RoomEvent,
+  ParticipantEvent,
   ConnectionQuality,
   ConnectionState,
   DisconnectReason,
@@ -43,6 +44,7 @@ import {
   VideoPreset,
   type LocalTrackPublication,
   type Participant,
+  type TrackPublication,
   type RemoteParticipant,
 } from 'livekit-client';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -174,10 +176,11 @@ import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { TeacherRoster } from './TeacherRoster';
 import { TrackBackdrop } from './FitVideo';
+import type { MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
 import { SpeakingStudentsFloat } from './SpeakingStudentsFloat';
-import { speakingStudents, teacherUnmuteBlock } from '@/lib/speakingRules';
+import { speakingStudents } from '@/lib/speakingRules';
 import { useMicLive } from './useMicLive';
 import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './participantRoles';
 
@@ -869,7 +872,8 @@ function RoomInner({
       room.off(RoomEvent.Reconnected, onUp);
     };
   }, [isTeacher, room, code]);
-  const [micOn, setMicOn] = useState(true);
+  // Students always join with the microphone off (Dec 1); the teacher's starts on.
+  const [micOn, setMicOn] = useState(isTeacher);
   // Teacher camera starts OFF (turned on from the dock). Students keep their
   // previous default. Nothing is captured or published until camOn is true.
   const [camOn, setCamOn] = useState(() => !isTeacher);
@@ -1073,7 +1077,8 @@ function RoomInner({
     };
   }, [camLive, isTeacher, room, code]);
   const effectiveCanPublish = state?.me?.canPublishVideo ?? canPublishVideo;
-  const effectiveMuted = state?.me?.mutedByTeacher ?? mutedByTeacher;
+  // Locked unless the teacher allowed it or the class mic rule does (Dec 1).
+  const effectiveMuted = state?.me ? !(state.me.micAllowed ?? !state.me.mutedByTeacher) : mutedByTeacher;
   // Students are force-muted while the teacher is not connected (enforced by
   // the SFU grant via the LiveKit webhook; this mirrors it in the UI).
   const teacherLive = useTeacherLive(teacherIdentities);
@@ -1109,6 +1114,19 @@ function RoomInner({
   useEffect(() => {
     if (effectiveMuted) setMicOn(false);
   }, [effectiveMuted]);
+
+  // Student: the server switched the microphone off ("Mute" / "Mute all"
+  // under a self-unmute mic rule, Dec 1): show it off so the next tap unmutes.
+  useEffect(() => {
+    if (isTeacher || !localParticipant) return;
+    const onMuted = (pub: TrackPublication) => {
+      if (pub.source === Track.Source.Microphone) setMicOn(false);
+    };
+    localParticipant.on(ParticipantEvent.TrackMuted, onMuted);
+    return () => {
+      localParticipant.off(ParticipantEvent.TrackMuted, onMuted);
+    };
+  }, [isTeacher, localParticipant]);
 
   // First tap/key press (and returning to the tab on iOS Safari) starts/resumes
   // the voice audio context cleanly without dropping the LiveKit room.
@@ -2049,19 +2067,12 @@ function RoomInner({
   }
 
   /**
-   * Mute / unmute one student. Unmute is one student at a time and only while
-   * their camera is on (server answers 409 "Camera must be on"); several
-   * students can be unmuted together, one click each (Nov 25).
+   * Mute / unmute one student, one click each (several can be unmuted
+   * together). Dec 1: camera on or off; the class mic rule may also let
+   * students unmute themselves (lib/micRules).
    */
   async function muteStudent(participantId: string, muted: boolean): Promise<boolean> {
     const who = (state?.admitted ?? []).find((p) => p.id === participantId);
-    if (!muted && who) {
-      const block = teacherUnmuteBlock({ camOn: who.camOn });
-      if (block) {
-        setHudNotice(`${who.displayName}: ${block}`);
-        return false;
-      }
-    }
     setMuteOverrides((cur) => ({ ...cur, [participantId]: muted }));
     const res = await roomFetch(code, '/mute', {
       method: 'POST',
@@ -2080,6 +2091,17 @@ function RoomInner({
     }
     refresh();
     return ok;
+  }
+
+  /** Class mic rule (Dec 1, lib/micRules): who may switch student mics on. */
+  async function setMicRule(rule: MicRule) {
+    const res = await roomFetch(code, '/mic-rule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rule }),
+    }).catch(() => null);
+    if (!res?.ok) setHudNotice('Could not change the microphone setting. Please retry.');
+    refresh();
   }
 
   /** Mute every student. There is no "unmute all" (Nov 25). */
@@ -2563,6 +2585,7 @@ function RoomInner({
     isTeacher,
     canPublishVideo: effectiveCanPublish,
     mutedByTeacher: effectiveMuted,
+    mutedNote: !isTeacher && effectiveMuted && state?.micRule === 'camera' && !camOn ? 'Turn your camera on to unmute' : null,
     micLockReason: micLockedNoTeacher ? MIC_LOCKED_NO_TEACHER : null,
     showScreenShare: isTeacher,
     handRaised,
@@ -2867,6 +2890,8 @@ function RoomInner({
       onRevokeDrawing={(id) => revokeDrawing(id)}
       onSpotlight={(id) => setSpotlight(id)}
       onRemove={(id) => removeStudent(id)}
+      micRule={state?.micRule}
+      onMicRule={(rule) => void setMicRule(rule)}
     />
   );
 

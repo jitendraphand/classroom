@@ -4,25 +4,19 @@
  *
  * - The teacher unmutes students one by one, by hand. There is no "allow all
  *   to unmute"; several students may be unmuted at the same time.
- * - Only a student whose camera is on can be unmuted (button disabled with
- *   CAMERA_REQUIRED, and the server refuses with 409).
- * - A student who turns the camera off while unmuted is muted again by the
- *   server. The teacher unmutes them again once the camera is back.
+ * - Dec 1: the teacher may unmute a student with the camera on or off, and
+ *   the class mic rule may let students unmute themselves (lib/micRules).
  * - While unmuted, the student may publish camera video even outside the
  *   rotating sample, so the teacher's speaking pop-up can show them. Who can
  *   SUBSCRIBE is unchanged: classmates still never receive another student's
  *   camera (StudentMediaPrivacy), except the spotlighted student.
  */
 
-export const CAMERA_REQUIRED = 'Camera must be on';
+import { DEFAULT_MIC_RULE, ruleAllowsMic, type MicRule } from './micRules';
 
 /** Error for POST /mute {all:true, muted:false}, which no longer exists. */
 export const NO_UNMUTE_ALL = 'Unmute students one at a time.';
 
-/** Why the teacher may not unmute this student now, or null when allowed. */
-export function teacherUnmuteBlock(student: { camOn: boolean | null | undefined }): string | null {
-  return student.camOn ? null : CAMERA_REQUIRED;
-}
 
 /** Camera publish permission for a student. */
 export function studentCameraAllowed(opts: {
@@ -34,10 +28,6 @@ export function studentCameraAllowed(opts: {
   return !!(opts.inSample || opts.spotlighted || opts.unmuted || opts.observerActive);
 }
 
-/** Should the server mute this student because their camera went off? */
-export function muteOnCameraOff(opts: { camOn: boolean; mutedByTeacher: boolean; role: string }): boolean {
-  return opts.role === 'STUDENT' && !opts.camOn && !opts.mutedByTeacher;
-}
 
 /** Redis hash value → camera flag (missing = unknown = off). */
 export function parseCamFlag(raw: string | null | undefined): boolean {
@@ -101,19 +91,17 @@ export function rosterMicState(p: {
   micLive: boolean;
   camOn?: boolean | null;
   allowed?: boolean;
+  /** Class mic rule (Dec 1, lib/micRules); default: only the teacher unmutes. */
+  rule?: MicRule;
 }): RosterMicView {
-  const permitted = !p.mutedByTeacher && p.allowed !== false;
-  if (!permitted) {
-    const block = teacherUnmuteBlock({ camOn: p.camOn });
-    return {
-      state: 'locked',
-      label: block ? `${p.name}: muted, not allowed to unmute. ${block}` : `${p.name}: muted, not allowed to unmute. Click to allow`,
-      action: 'allow',
-      disabled: !!block,
-    };
-  }
-  if (!p.micLive) {
+  if (p.micLive) return { state: 'live', label: `${p.name}: unmuted (mic on). Click to mute`, action: 'mute', disabled: false };
+  const teacherAllowed = !p.mutedByTeacher && p.allowed !== false;
+  if (teacherAllowed) {
     return { state: 'allowed', label: `${p.name}: allowed to unmute (mic off). Click to mute`, action: 'mute', disabled: false };
   }
-  return { state: 'live', label: `${p.name}: unmuted (mic on). Click to mute`, action: 'mute', disabled: false };
+  if (ruleAllowsMic(p.rule ?? DEFAULT_MIC_RULE, !!p.camOn)) {
+    // The class rule already lets them switch the mic on; nothing to allow.
+    return { state: 'allowed', label: `${p.name}: can unmute themselves (mic off)`, action: 'allow', disabled: true };
+  }
+  return { state: 'locked', label: `${p.name}: muted. Click to let them speak`, action: 'allow', disabled: false };
 }

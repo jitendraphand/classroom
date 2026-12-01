@@ -7,8 +7,6 @@ import { getSchoolSettings } from '@/lib/schoolSettings';
 import { updateMicBook } from '@/lib/micBook';
 import { studentSetMic } from '@/lib/micSlots';
 import { setParticipantMicAllowed } from '@/lib/livekit';
-import { isStudentCamOn } from '@/lib/studentCamera';
-import { CAMERA_REQUIRED, teacherUnmuteBlock } from '@/lib/speakingRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,9 +34,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     return jsonOk({ granted: false, waiting: false, position: null, limited: false });
   }
 
-  if (body.want && teacherUnmuteBlock({ camOn: await isStudentCamOn(code, me.livekitIdentity) })) {
-    return jsonError(CAMERA_REQUIRED, 409, { reason: 'camera_off' });
-  }
   const { next } = await updateMicBook(code, (book) => ({ next: studentSetMic(book, me.id, body.want as boolean, limit) }));
 
   const redis = await ensureRedis();

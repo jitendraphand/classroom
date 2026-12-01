@@ -20,6 +20,7 @@ import {
   IconPen,
   IconPin,
   IconSearch,
+  IconSliders,
   IconStar,
   IconUserMinus,
   IconUsers,
@@ -30,6 +31,7 @@ import { handOrder, ordinal } from '@/lib/handOrder';
 import { filterPeople } from '@/lib/peopleSearch';
 import { ROSTER_PAGE, rosterWindow } from '@/lib/rosterWindow';
 import { rosterMicState, type RosterMicState } from '@/lib/speakingRules';
+import { DEFAULT_MIC_RULE, MIC_RULES, MIC_RULE_LABEL, type MicRule } from '@/lib/micRules';
 
 export type TeacherRosterPerson = {
   id: string;
@@ -67,8 +69,9 @@ export type TeacherRosterProps = {
   onRevokeDrawing: (participantId: string) => unknown;
   onSpotlight: (participantId: string | null) => unknown;
   onRemove: (participantId: string) => unknown;
-  /** Extra control beside Mute all (the mic rules button). */
-  headerExtra?: ReactNode;
+  /** Class mic rule (Dec 1) and how to change it (settings button beside Mute all). */
+  micRule?: MicRule;
+  onMicRule?: (rule: MicRule) => unknown;
 };
 
 function rosterLabel(p: { displayName: string }): string {
@@ -91,7 +94,21 @@ export function TeacherRoster({
   onRevokeDrawing,
   onSpotlight,
   onRemove,
+  micRule = DEFAULT_MIC_RULE,
+  onMicRule,
 }: TeacherRosterProps) {
+  const [rulesOpen, setRulesOpen] = useState(false);
+  // Shown at once; the class state confirms it a moment later.
+  const [pendingRule, setPendingRule] = useState<MicRule | null>(null);
+  useEffect(() => {
+    if (pendingRule && pendingRule === micRule) setPendingRule(null);
+  }, [pendingRule, micRule]);
+  useEffect(() => {
+    if (!pendingRule) return;
+    const t = window.setTimeout(() => setPendingRule(null), 8000);
+    return () => window.clearTimeout(t);
+  }, [pendingRule]);
+  const shownRule = pendingRule ?? micRule;
   const [rosterQuery, setRosterQuery] = useState('');
   // Large classes: a page of rows at a time (lib/rosterWindow).
   const [rosterLimit, setRosterLimit] = useState(ROSTER_PAGE);
@@ -107,7 +124,44 @@ export function TeacherRoster({
           <Button size="sm" variant="warning" onClick={() => onMuteAll()}>
             Mute all
           </Button>
+          {onMicRule && (
+            <button
+              type="button"
+              className={cn('roster-rules-btn', rulesOpen && 'is-open')}
+              data-testid="roster-mic-rules"
+              aria-expanded={rulesOpen}
+              onClick={() => setRulesOpen((v) => !v)}
+              title="Who can unmute students"
+            >
+              <IconSliders size={16} />
+              Mic settings
+            </button>
+          )}
         </div>
+        {onMicRule && rulesOpen && (
+          <fieldset className="roster-rules shrink-0" data-no-drag data-testid="roster-mic-rules-panel">
+            <legend className="sr-only">Who can unmute students</legend>
+            {MIC_RULES.map((r) => (
+              <label key={r} className={cn('roster-rule', shownRule === r && 'is-on')}>
+                <input
+                  type="radio"
+                  name="mic-rule"
+                  value={r}
+                  checked={shownRule === r}
+                  onChange={() => {
+                    setPendingRule(r);
+                    void onMicRule(r);
+                  }}
+                />
+                <span>
+                  {MIC_RULE_LABEL[r]}
+                  {r === DEFAULT_MIC_RULE && <span className="roster-rule-default"> (default)</span>}
+                </span>
+              </label>
+            ))}
+            <p className="roster-rule-note">Students always join muted. Every new class starts on the default.</p>
+          </fieldset>
+        )}
         <label className="roster-search shrink-0" data-no-drag>
           <IconSearch size={13} aria-hidden />
           <input
@@ -214,6 +268,7 @@ export function TeacherRoster({
                       mutedByTeacher: !!p.mutedByTeacher,
                       micLive: micLiveIds.has(p.livekitIdentity),
                       camOn: p.camOn,
+                      rule: shownRule,
                     });
                     return (
                       <RosterIconButton

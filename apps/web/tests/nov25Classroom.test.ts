@@ -4,13 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DRAW_GROUP_TOOLS, DRAW_GROUP_LABEL } from '../src/lib/whiteboard/toolGroups';
 import {
-  CAMERA_REQUIRED,
-  muteOnCameraOff,
   rosterMicState,
   speakingFloatState,
   speakingStudents,
   studentCameraAllowed,
-  teacherUnmuteBlock,
 } from '../src/lib/speakingRules';
 import { audienceIncludes, audiencesOverlap, canTeachAudience, formatAudienceOf, parseCampusList, type Assignment } from '../src/lib/grades';
 import { adhocCampuses, adhocDivisions, adhocGrades, adhocProblem, type AdhocGradeChoice } from '../src/lib/adhocForm';
@@ -32,25 +29,12 @@ test('laser pointer is in the pen / text writing group, not its own button', () 
   assert.match(board, /DRAW_GROUP_TOOLS\.map/);
 });
 
-// Item 3
-test('unmute needs the camera on', () => {
-  assert.equal(teacherUnmuteBlock({ camOn: false }), CAMERA_REQUIRED);
-  assert.equal(teacherUnmuteBlock({ camOn: undefined }), CAMERA_REQUIRED);
-  assert.equal(teacherUnmuteBlock({ camOn: true }), null);
-});
-
-test('camera off while unmuted mutes the student; never the teacher or a muted student', () => {
-  assert.equal(muteOnCameraOff({ camOn: false, mutedByTeacher: false, role: 'STUDENT' }), true);
-  assert.equal(muteOnCameraOff({ camOn: true, mutedByTeacher: false, role: 'STUDENT' }), false);
-  assert.equal(muteOnCameraOff({ camOn: false, mutedByTeacher: true, role: 'STUDENT' }), false);
-  assert.equal(muteOnCameraOff({ camOn: false, mutedByTeacher: false, role: 'TEACHER' }), false);
-});
-
-test('mute route: no unmute-all, single unmute checks the camera (409)', () => {
+// Item 3 (superseded Dec 1 by the class mic rules, tests/micRules.test.ts):
+// the teacher may unmute a student with the camera on or off.
+test('mute route: no unmute-all; a single unmute no longer checks the camera', () => {
   const r = src('app/api/rooms/[code]/mute/route.ts');
   assert.match(r, /NO_UNMUTE_ALL/);
-  assert.match(r, /409/);
-  assert.match(r, /isStudentCamOn/);
+  assert.doesNotMatch(r, /isStudentCamOn|camera_off/);
   for (const f of ['components/classroom/Controls.tsx', 'components/classroom/ClassroomRoom.tsx', 'components/classroom/TeacherShareHud.tsx', 'components/classroom/MeetingBar.tsx']) {
     assert.doesNotMatch(src(f), /Allow all to unmute/, f);
   }
@@ -78,10 +62,11 @@ test('roster mic: locked / allowed / live, and what a click does', () => {
   assert.equal(locked.state, 'locked');
   assert.equal(locked.action, 'allow');
   assert.equal(locked.disabled, false);
-  assert.match(locked.label, /not allowed to unmute/);
+  assert.match(locked.label, /Click to let them speak/);
+  // Dec 1: camera off no longer blocks the teacher.
   const noCam = rosterMicState({ name: 'Asha', mutedByTeacher: true, micLive: false, camOn: false });
-  assert.equal(noCam.disabled, true);
-  assert.match(noCam.label, /Camera must be on/);
+  assert.equal(noCam.disabled, false);
+  assert.equal(noCam.state, 'locked');
   const allowed = rosterMicState({ name: 'Asha', mutedByTeacher: false, micLive: false, camOn: true });
   assert.equal(allowed.state, 'allowed');
   assert.equal(allowed.action, 'mute');

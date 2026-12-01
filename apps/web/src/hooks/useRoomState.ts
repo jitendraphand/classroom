@@ -67,6 +67,8 @@ export type RoomState = {
     spotlighted?: boolean;
     /** Holding a speaking slot while a mic limit is on. */
     micGranted?: boolean;
+    /** May switch the microphone on now: teacher allowed, or the class mic rule allows (Dec 1). */
+    micAllowed?: boolean;
     /** In the speaking queue (not granted yet). */
     micWaiting?: boolean;
     /** 1-based queue position while waiting to speak. */
@@ -118,6 +120,8 @@ export type RoomState = {
   spotlight?: { participantId: string; identity: string; name: string } | null;
   /** Simultaneous student mics. Missing or 0: no queue, mute works as before. */
   micLimit?: number;
+  /** Class mic rule (Dec 1, lib/micRules). */
+  micRule?: import('@/lib/micRules').MicRule;
   /** Teacher: students waiting for a speaking slot. */
   micQueue?: { id: string; name: string; source: 'teacher' | 'student'; position: number }[];
   visibleIdentities: string[];

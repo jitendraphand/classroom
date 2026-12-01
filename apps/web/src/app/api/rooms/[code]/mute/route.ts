@@ -4,12 +4,12 @@ import { prisma } from '@/lib/db';
 import { getTeacherSession } from '@/lib/auth';
 import { jsonError, jsonOk } from '@/lib/response';
 import { ensureRedis, keys } from '@/lib/redis';
-import { setManyParticipantMics } from '@/lib/livekit';
+import { muteStudentMicTracks, setManyParticipantMics } from '@/lib/livekit';
+import { getMicRule } from '@/lib/micRuleStore';
 import { getVisibleSample } from '@/lib/sample';
 import { getSchoolSettings } from '@/lib/schoolSettings';
 import { updateMicBook } from '@/lib/micBook';
-import { isStudentCamOn } from '@/lib/studentCamera';
-import { NO_UNMUTE_ALL, teacherUnmuteBlock } from '@/lib/speakingRules';
+import { NO_UNMUTE_ALL } from '@/lib/speakingRules';
 import { setStudentMuted } from '@/lib/teacherMute';
 
 /**
@@ -69,6 +69,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
       const { visible } = await getVisibleSample(code);
       const inSample = new Set(visible);
       await setManyParticipantMics(code, identities, false, (identity) => inSample.has(identity));
+      // Self-unmute rules keep the permission: switch the live mics off too.
+      if ((await getMicRule(code, room.sessionId)) !== 'teacher') await muteStudentMicTracks(code, identities);
       pushMuteState(room.code, room.sessionId, identities, true);
       nudgeRoomState(room.code, 'all');
       return jsonOk({ ok: true, all: true, muted: true, count: ids.length, waiting: 0 });
@@ -80,12 +82,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     });
     if (!participant) return jsonError('Participant not found', 404);
 
-    if (!body.muted) {
-      const block = teacherUnmuteBlock({ camOn: await isStudentCamOn(code, participant.livekitIdentity) });
-      if (block) return jsonError(block, 409, { reason: 'camera_off' });
-    }
-
+    // Dec 1: the teacher may allow a student's mic with the camera on or off
+    // (lib/micRules). Under a self-unmute rule, Mute also switches the live
+    // mic off (the student may switch it on again).
     const res = await setStudentMuted(room, participant, body.muted);
+    if (body.muted && (await getMicRule(code, room.sessionId)) !== 'teacher') {
+      await muteStudentMicTracks(code, [participant.livekitIdentity]);
+    }
     return jsonOk({ ok: true, muted: res.muted, waiting: res.waiting });
   } catch (e) {
     if (e instanceof z.ZodError) return jsonError(e.errors[0]?.message || 'Invalid input');

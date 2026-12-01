@@ -73,6 +73,8 @@ export const keys = {
   studentHb: (code: string) => `room:${code}:student-hb`,
   /** Student camera as reported by their client: hash identity -> '1' on / '0' off (lib/studentCamera). */
   studentCam: (code: string) => `room:${code}:student-cam`,
+  /** Class mic rule (Dec 1), "<sessionId>|<rule>": a new class session reads as the default. */
+  micRule: (code: string) => `room:${code}:mic-rule`,
   /** JSON {s: sessionId, p: boolean}: is the teacher connected to the LiveKit room (webhook / probe) */
   teacherPresent: (code: string) => `room:${code}:teacher-present`,
   /** '1': this student session token was taken over by another device (lib/deviceTakeover). */
