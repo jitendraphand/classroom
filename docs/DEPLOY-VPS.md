@@ -200,6 +200,50 @@ docker compose down -v
 - [ ] Join links show the public IP, not localhost
 
 
+## Upgrading an existing server (2026-12-02)
+
+This release brings mic rules, up to 4 spotlights, file sharing in chat, the
+share-window panels and sharper teacher video. There is no database
+migration and no LiveKit config change. Only the web app and, on HTTPS
+servers, the Caddy config change.
+
+```bash
+cd classroom
+# HTTPS servers only: configure-domain-tls.sh edited infra/Caddyfile, so
+# git pull may refuse to overwrite it. Drop the local copy first; the
+# script below writes it again.
+git checkout infra/Caddyfile
+git pull
+```
+
+HTTPS servers (domain or sslip.io): write the Caddyfile again, so chat
+uploads up to 20 MB are accepted (21 MB cap on the chat-file route, 8 MB
+everywhere else). Use the same values as the first setup (add `ACME_EMAIL=…`
+if you set it then).
+`configure-sslip-tls.sh` runs this same script.
+
+```bash
+DOMAIN=class.example.com PUBLIC_IP=203.0.113.10 ./scripts/configure-domain-tls.sh
+docker compose --profile tls up --build -d
+```
+
+Bare-IP servers (no Caddy):
+
+```bash
+docker compose up --build -d
+```
+
+Notes:
+- Chat files are kept in the web container's temporary folder
+  (`CHAT_FILES_DIR`, default `<tmp>/classroom-chat-files`) and deleted when the
+  class ends. A web restart during a class also removes them.
+- Rebuild during a quiet time. Audio and video keep flowing through LiveKit,
+  but chat, the roster and the whiteboard pause while the web container restarts.
+- Check: open a class, send a PDF in chat, and open the admin's
+  *Ongoing classes* view to confirm the teacher's video shows.
+- Android and Windows apps keep working, but they don't show the new
+  features (several spotlights, mic rules, chat files) until they are rebuilt.
+
 ## Upgrading an existing server: lip sync (2026-11-29)
 
 Camera and microphone now reach viewers as one stream, so browsers keep them
