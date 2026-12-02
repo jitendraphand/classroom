@@ -29,7 +29,11 @@ const step = async (name, fn) => { try { const r = await fn(); ok(name, r !== fa
 const shot = (p, n) => p.screenshot({ path: `${OUT}/${n}.png` }).catch(() => {});
 const NEWPW = 'Local-test-pass-2026!';
 
-const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'] });
+// WebRtcHideLocalIpsWithMdns off: a page without camera permission (the admin
+// observer) offers only mDNS host candidates, which a LiveKit server on the same
+// test machine cannot resolve, so its peer connection times out (reason 14).
+// Local-test artefact only; real deployments reach browsers via STUN/public IPs.
+const browser = await chromium.launch({ args: ['--disable-features=WebRtcHideLocalIpsWithMdns', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'] });
 const { RoomServiceClient } = await import('/home/user/classroom/apps/web/node_modules/livekit-server-sdk/dist/index.js');
 const env = Object.fromEntries(fs.readFileSync('/home/user/classroom/apps/web/.env.local', 'utf8').split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 const lk = new RoomServiceClient('http://127.0.0.1:7880', env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
