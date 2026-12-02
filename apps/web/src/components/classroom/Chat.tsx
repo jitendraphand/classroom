@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { IconChat, IconHand, IconHandDown, IconReply, IconSearch, IconSend } from '@/components/ui/Icons';
+import { IconChat, IconHand, IconHandDown, IconPaperclip, IconReply, IconSearch, IconSend } from '@/components/ui/Icons';
 import { filterMessages, filterPeople, normalizeQuery } from '@/lib/peopleSearch';
 import { cn } from '@/lib/cn';
 import { pendingPrivateQuestion, replyTargetFor, resolveChatRecipient } from '@/lib/chatReply';
@@ -43,6 +43,18 @@ export type RaisedHand = { id: string; displayName: string };
 /** Raised-hand chips above the chat (earliest first); the roster lists every hand. */
 const CHAT_HAND_CHIPS = 40;
 
+/** A chat file message (Dec 1): "[file:<24 hex id>] <name>". */
+const FILE_MSG = /^\[file:([a-f0-9]{24})\] (.+)$/;
+
+function fileBadge(name: string): string {
+  const e = (name.split('.').pop() || '').toLowerCase();
+  if (e === 'pdf') return 'PDF';
+  if (e === 'doc' || e === 'docx') return 'DOC';
+  if (e === 'xls' || e === 'xlsx') return 'XLS';
+  if (e === 'ppt' || e === 'pptx') return 'PPT';
+  return 'FILE';
+}
+
 export function ChatView({
   thread,
   isTeacher,
@@ -71,7 +83,8 @@ export function ChatView({
   /** Phone sheet: tighter rows so more of the stage stays visible. */
   compact?: boolean;
 }) {
-  const { messages, ended, sending, error, send } = thread;
+  const { messages, ended, sending, error, send, sendFile, fileUrl } = thread;
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const [text, setText] = useState('');
   const [toLocal, setToLocal] = useState<'all' | string>('all');
   const toRaw = toProp ?? toLocal;
@@ -282,7 +295,27 @@ export function ChatView({
                                       </button>
                 )}
               </div>
-              <p className="whitespace-pre-wrap break-words text-slate-100">{m.body}</p>
+              {(() => {
+                // Dec 1: "[file:<id>] <name>" is a shared file (lib/chatFiles).
+                const f = FILE_MSG.exec(m.body);
+                if (!f) return <p className="whitespace-pre-wrap break-words text-slate-100">{m.body}</p>;
+                const [, id, name] = f;
+                const isImage = /\.(png|jpe?g|gif|webp)$/i.test(name!);
+                return (
+                  <a className="chat-file" href={fileUrl(id!)} download={name} target="_blank" rel="noopener" data-testid="chat-file" data-no-drag>
+                    {isImage ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={fileUrl(id!, true)} alt="" className="chat-file-thumb" loading="lazy" />
+                    ) : (
+                      <span className="chat-file-icon" aria-hidden>
+                        {fileBadge(name!)}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{name}</span>
+                    <span className="chat-file-dl">Download</span>
+                  </a>
+                );
+              })()}
             </div>
           );
         })}
@@ -363,6 +396,31 @@ export function ChatView({
               aria-busy={sending}
               aria-label="Chat message"
             />
+            <input
+              ref={fileRef}
+              type="file"
+              className="hidden"
+              accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+              data-testid="chat-file-input"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                const destination = isTeacher ? (to === 'all' ? 'all' : to) : 'teacher';
+                void sendFile(file, destination);
+              }}
+            />
+            <button
+              type="button"
+              className="chat-attach-btn"
+              onClick={() => fileRef.current?.click()}
+              disabled={sending}
+              aria-label="Share a file"
+              title="Share a file: PDF, picture, Word, Excel or PowerPoint (up to 20 MB)"
+              data-no-drag
+            >
+              <IconPaperclip size={16} />
+            </button>
             <Button
               type="submit"
               size="sm"

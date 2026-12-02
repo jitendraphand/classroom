@@ -27,7 +27,7 @@ test('chat shows at most 40 raised-hand chips and counts the rest', async () => 
   const hands = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, displayName: `Student ${i}` }));
   const html = renderToStaticMarkup(
     createElement(ChatView, {
-      thread: { messages: [], ended: false, sending: false, error: '', send: async () => true },
+      thread: { messages: [], ended: false, sending: false, error: '', send: async () => true, sendFile: async () => true, fileUrl: (id: string) => id },
       isTeacher: true,
       myParticipantId: 't1',
       students: hands,

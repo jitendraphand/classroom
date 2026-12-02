@@ -69,6 +69,18 @@ export function allowsFormPost(pathname: string): boolean {
  */
 export const IMAGE_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/whiteboard\/asset$/];
 
+/**
+ * Chat file uploads (Dec 1, lib/chatFiles): raw bytes as
+ * application/octet-stream, which is not CORS-safelisted either (a preflight
+ * is needed), so the same Origin rule as images applies.
+ */
+export const FILE_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/chat-file$/];
+
+export function allowsFilePost(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '');
+  return FILE_POST_PATHS.some((re) => re.test(p));
+}
+
 export function allowsImagePost(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '');
   return IMAGE_POST_PATHS.some((re) => re.test(p));
@@ -91,6 +103,8 @@ export type CsrfInput = {
   allowCrossSiteGet?: boolean;
   /** Accept a same-origin raw image body (see IMAGE_POST_PATHS). */
   allowImage?: boolean;
+  /** application/octet-stream body allowed (chat file upload). */
+  allowFile?: boolean;
   method: string;
   headers: { get(name: string): string | null };
   /** Extra origins allowed besides the request host (APP_URL etc.). */
@@ -167,6 +181,10 @@ export function checkCsrf(input: CsrfInput): CsrfResult {
     return { ok: true };
   }
   if (input.allowImage && isImageContentType(ct)) {
+    if (origin == null) return { ok: false, status: 403, reason: 'Cross-site request blocked' };
+    return { ok: true };
+  }
+  if (input.allowFile && (ct || '').split(';')[0]!.trim().toLowerCase() === 'application/octet-stream') {
     if (origin == null) return { ok: false, status: 403, reason: 'Cross-site request blocked' };
     return { ok: true };
   }

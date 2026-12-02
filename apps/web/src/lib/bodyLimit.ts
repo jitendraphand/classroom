@@ -17,7 +17,12 @@ const LARGE_BODY_PATHS: RegExp[] = [
   /^\/api\/admin\/students\/import\/?$/, // csv ≤ 2,000,000 chars
 ];
 
+/** Chat files (Dec 1): up to 20 MB each, also capped while reading (lib/chatFiles). */
+export const FILE_BODY_LIMIT = 21 * 1024 * 1024;
+const FILE_BODY_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/chat-file\/?$/];
+
 export function bodyLimitFor(pathname: string): number {
+  if (FILE_BODY_PATHS.some((re) => re.test(pathname))) return FILE_BODY_LIMIT;
   return LARGE_BODY_PATHS.some((re) => re.test(pathname)) ? LARGE_BODY_LIMIT : DEFAULT_BODY_LIMIT;
 }
 

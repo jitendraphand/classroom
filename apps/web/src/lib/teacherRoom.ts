@@ -1,4 +1,5 @@
 import { clearAssets } from './whiteboardAssets';
+import { clearChatFiles } from './chatFiles';
 import { releaseRoom } from './mediaServers';
 import { roomServiceFor } from './livekit';
 import { prisma } from '@/lib/db';
@@ -94,6 +95,8 @@ export async function clearRoomRedis(code: string) {
   );
   // Whiteboard images of the class (lib/whiteboardAssets).
   await clearAssets(code).catch(() => undefined);
+  // Chat files of the class (Dec 1, lib/chatFiles).
+  await clearChatFiles(code).catch(() => undefined);
 }
 
 /**

@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { roomRowCached } from '@/lib/roomStateCache';
-import { resolveRoomAccess } from '@/lib/auth';
 import { jsonError, jsonOk } from '@/lib/response';
 import { livekitRoomName, sendRoomData } from '@/lib/livekit';
 import { chatAudience } from '@/lib/chatAudience';
 import { publishChat } from '@/lib/chatBus';
 import { CHAT_TOPIC } from '@/lib/realtimePackets';
 import { overRateLimit } from '@/lib/rateLimit';
+import { resolveChatAccess as resolveAccess, type AccessCtx } from '@/lib/chatAccess';
+import { chatFileMeta, parseFileMessage, setChatFileAudience } from '@/lib/chatFiles';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,60 +18,6 @@ const SINCE_OVERLAP_MS = 5_000;
 /** Chat send limits per 10 s window (students / teacher). */
 const STUDENT_MESSAGES_PER_10S = 5;
 const TEACHER_MESSAGES_PER_10S = 30;
-
-type AccessCtx = {
-  room: { id: string; code: string; status: string; teacherId: string; sessionId: string };
-  isTeacher: boolean;
-  participantId: string | null;
-  myRole: 'TEACHER' | 'STUDENT' | null;
-  admitted: boolean;
-};
-
-async function resolveAccess(
-  req: Request,
-  code: string,
-  preloaded?: Awaited<ReturnType<typeof prisma.room.findUnique>>,
-): Promise<AccessCtx | null> {
-  const room = preloaded ?? (await roomRowCached(code));
-  if (!room) return null;
-
-  const url = new URL(req.url);
-  const forceStudent =
-    url.searchParams.get('as') === 'student' ||
-    req.headers.get('x-classroom-as') === 'student';
-  const access = await resolveRoomAccess(room, { forceStudent });
-
-  if (access.isTeacher) {
-    const teacherParticipant = await prisma.participant.findFirst({
-      where: { roomId: room.id, role: 'TEACHER', status: 'ADMITTED' },
-      select: { id: true },
-    });
-    return {
-      room,
-      isTeacher: true,
-      participantId: teacherParticipant?.id ?? null,
-      myRole: 'TEACHER',
-      admitted: true,
-    };
-  }
-
-  if (
-    access.mode === 'student' &&
-    access.student &&
-    access.student.roomId === room.id &&
-    access.student.status !== 'LEFT'
-  ) {
-    return {
-      room,
-      isTeacher: false,
-      participantId: access.student.id,
-      myRole: 'STUDENT',
-      admitted: access.student.status === 'ADMITTED',
-    };
-  }
-
-  return null;
-}
 
 function serializeMessage(m: {
   id: string;
@@ -232,6 +178,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   }
 
   const text = body.text.slice(0, MAX_BODY);
+  // A chat file (Dec 1): "[file:<id>] <name>". Only the uploader may send it,
+  // once; the message then decides who may download it (lib/chatFiles).
+  const fileRef = parseFileMessage(text);
+  if (fileRef) {
+    const meta = await chatFileMeta(code, fileRef.id);
+    if (!meta || meta.by !== ctx.participantId || meta.audience) return jsonError('File not found', 404);
+  }
+  const linkFile = async (audience: 'all' | string[]) => {
+    if (fileRef) await setChatFileAudience(code, fileRef.id, audience);
+  };
 
   try {
     if (ctx.isTeacher) {
@@ -251,6 +207,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
           },
           include: messageInclude,
         });
+        await linkFile('all');
         void pushMessage(ctx.room, msg).catch((e) => console.warn('chat push', e));
         return jsonOk({ message: serializeMessage(msg) });
       }
@@ -280,6 +237,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
         },
         include: messageInclude,
       });
+      await linkFile([ctx.participantId, recipient.id]);
       void pushMessage(ctx.room, msg).catch((e) => console.warn('chat push', e));
       return jsonOk({ message: serializeMessage(msg) });
     }
@@ -299,6 +257,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
       },
       include: messageInclude,
     });
+    await linkFile([ctx.participantId]);
     void pushMessage(ctx.room, msg).catch((e) => console.warn('chat push', e));
     return jsonOk({ message: serializeMessage(msg) });
   } catch (e) {

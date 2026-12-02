@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
 import { RoomEvent, DataPacket_Kind } from 'livekit-client';
 import { replyTargetFor, resolveChatRecipient } from '@/lib/chatReply';
-import { getClassroomRole, roomFetch } from '@/lib/classroomClient';
+import { getClassroomRole, roomApiUrl, roomFetch } from '@/lib/classroomClient';
 import { chatPollMs, jitterMs } from '@/lib/pollPolicy';
 import { CHAT_TOPIC, chatPacketTrusted } from '@/lib/realtimePackets';
 import { canPublishRoomData } from '@/lib/dataPublish';
@@ -46,6 +46,10 @@ export type ChatThread = {
   sending: boolean;
   error: string;
   send: (text: string, destination: string) => Promise<boolean>;
+  /** Upload a file and send it as a chat message (Dec 1, lib/chatFiles). */
+  sendFile: (file: File, destination: string) => Promise<boolean>;
+  /** Download (or inline picture) URL of a chat file. */
+  fileUrl: (id: string, inline?: boolean) => string;
 };
 
 const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
@@ -307,6 +311,41 @@ export function useChatThread({
     [code, ended, mergeMessages, room]
   );
 
-  return { messages, ended, sending, error, send };
+  const [uploading, setUploading] = useState(false);
+  const sendFile = useCallback(
+    async (file: File, destination: string) => {
+      if (ended || uploading) return false;
+      if (file.size > 20 * 1024 * 1024) {
+        setError('The file is larger than 20 MB');
+        return false;
+      }
+      setUploading(true);
+      setError('');
+      try {
+        const res = await roomFetch(code, `/chat-file?name=${encodeURIComponent(file.name)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+        });
+        const data = (await res.json().catch(() => ({}))) as { id?: string; name?: string; error?: string };
+        if (!res.ok || !data.id) {
+          setError(data.error || 'Could not send the file');
+          return false;
+        }
+        return await send(`[file:${data.id}] ${data.name || file.name}`, destination);
+      } catch {
+        setError('Network error');
+        return false;
+      } finally {
+        setUploading(false);
+      }
+    },
+    [code, ended, uploading, send]
+  );
+  const fileUrl = useCallback(
+    (id: string, inline = false) => roomApiUrl(code, `/chat-file/${id}${inline ? '?inline=1' : ''}`),
+    [code]
+  );
+  return { messages, ended, sending: sending || uploading, error, send, sendFile, fileUrl };
 }
 
