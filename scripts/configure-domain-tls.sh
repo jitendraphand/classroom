@@ -111,9 +111,15 @@ ${DOMAIN} {
 	# HTTPS only from now on (this host is always served over TLS by Caddy).
 	header Strict-Transport-Security "max-age=31536000"
 	header -Server
-	# Largest legitimate request is a whiteboard snapshot (~6 MB of base64);
-	# the app caps other routes at 1 MiB itself (apps/web/src/lib/bodyLimit.ts).
-	request_body {
+	# Largest legitimate request is a whiteboard snapshot (~6 MB of base64),
+	# except chat files (up to 20 MB, Dec 1); the app caps other routes at
+	# 1 MiB itself (apps/web/src/lib/bodyLimit.ts).
+	@chatfile path_regexp chatfile ^/api/rooms/[^/]+/chat-file/?$
+	request_body @chatfile {
+		max_size 21MB
+	}
+	@notchatfile not path_regexp notchatfile ^/api/rooms/[^/]+/chat-file/?$
+	request_body @notchatfile {
 		max_size 8MB
 	}
 	# Never compress SSE: the encoder buffers it and Caddy logs an

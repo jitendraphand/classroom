@@ -152,12 +152,16 @@ test('request bodies are capped per route before parsing', () => {
   assert.equal(bodyTooLarge('/api/join-class', null), false);
   assert.equal(bodyTooLarge('/api/join-class', ''), false);
   assert.equal(bodyTooLarge('/api/join-class', 'abc'), false);
+  assert.equal(bodyTooLarge('/api/rooms/A/chat-file', String(20 * 1024 * 1024)), false);
+  assert.equal(bodyTooLarge('/api/rooms/A/chat-file', String(22 * 1024 * 1024)), true);
 
   const mw = src('middleware.ts');
   assert.match(mw, /bodyTooLarge\(pathname, req\.headers\.get\('content-length'\)\)/);
   assert.match(mw, /status: 413/);
   for (const f of ['infra/Caddyfile', 'scripts/configure-domain-tls.sh']) {
-    assert.match(repo(f), /request_body \{\s*max_size 8MB\s*\}/, f);
+    // Dec 1: 21 MB for chat files only, 8 MB for everything else.
+    assert.match(repo(f), /request_body @notchatfile \{\s*max_size 8MB\s*\}/, f);
+    assert.match(repo(f), /request_body @chatfile \{\s*max_size 21MB\s*\}/, f);
   }
 });
 
