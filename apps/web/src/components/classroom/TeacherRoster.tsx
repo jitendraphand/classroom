@@ -395,6 +395,22 @@ export const ROSTER_ICON = 17;
 export const ROSTER_ICON_SM = 16;
 
 /** Small square icon button for roster rows, with tooltip and aria-label. */
+/**
+ * Tone classes written out in full: Tailwind keeps only class names it can see
+ * in the source, so a built-up `roster-icon-btn-${tone}` lost every colour in
+ * production (spotlight star, mic states, Remove), Dec 2.
+ */
+export const ROSTER_TONE_CLASS: Record<Exclude<RosterTone, 'plain'>, string> = {
+  warn: 'roster-icon-btn-warn',
+  on: 'roster-icon-btn-on',
+  danger: 'roster-icon-btn-danger',
+  armed: 'roster-icon-btn-armed',
+  locked: 'roster-icon-btn-locked',
+  allowed: 'roster-icon-btn-allowed',
+  live: 'roster-icon-btn-live',
+};
+type RosterTone = 'plain' | 'warn' | 'on' | 'danger' | 'armed' | RosterMicState;
+
 function RosterIconButton({
   label,
   onClick,
@@ -407,7 +423,7 @@ function RosterIconButton({
   label: string;
   onClick: () => void;
   children: ReactNode;
-  tone?: 'plain' | 'warn' | 'on' | 'danger' | 'armed' | RosterMicState;
+  tone?: RosterTone;
   pressed?: boolean;
   /** Greyed out; the label is the tooltip that says why (e.g. "Camera must be on"). */
   disabled?: boolean;
@@ -416,7 +432,7 @@ function RosterIconButton({
   return (
     <button
       type="button"
-      className={cn('roster-icon-btn', tone !== 'plain' && `roster-icon-btn-${tone}`, disabled && 'cursor-not-allowed opacity-40')}
+      className={cn('roster-icon-btn', tone !== 'plain' && ROSTER_TONE_CLASS[tone], disabled && 'cursor-not-allowed opacity-40')}
       onClick={disabled ? undefined : onClick}
       aria-label={label}
       title={label}
