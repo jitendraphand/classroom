@@ -18,6 +18,8 @@ import {
   voiceStatus,
 } from '@/lib/audio/voiceProcessor';
 import { cn } from '@/lib/cn';
+import { audioPick, canPickSpeaker, listAudioDevices, onAudioPick, setAudioPick, type AudioDevice } from '@/lib/audio/audioDevices';
+import { describeMicHealth, micHealthSnapshot, onMicHealth, type MicHealth } from '@/lib/audio/micHealth';
 import { placePopover } from '@/lib/popoverPlacement';
 
 export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: boolean }) {
@@ -35,6 +37,24 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
   const status = useSyncExternalStore(onVoiceStatus, voiceStatus, () => null);
   const s = settings ? (JSON.parse(settings) as ReturnType<typeof voiceSettings>) : null;
   const supported = typeof window !== 'undefined' && detectVoiceEnv().worklet;
+  // Devices (#109 C) and own-mic health (#109 D).
+  const [devices, setDevices] = useState<{ inputs: AudioDevice[]; outputs: AudioDevice[] }>({ inputs: [], outputs: [] });
+  const pickKey = useSyncExternalStore(
+    onAudioPick,
+    () => `${audioPick('audioinput')?.id ?? ''}|${audioPick('audiooutput')?.id ?? ''}`,
+    () => '|'
+  );
+  const [micPick, speakerPick] = pickKey.split('|');
+  const healthJson = useSyncExternalStore(onMicHealth, micHealthSnapshot, () => '');
+  const healthLine = healthJson ? describeMicHealth(JSON.parse(healthJson) as MicHealth) : null;
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void listAudioDevices().then((d) => live && setDevices(d));
+    return () => {
+      live = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -164,6 +184,54 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
                 </span>
               </span>
             </label>
+          )}
+          {(devices.inputs.length > 1 || (canPickSpeaker() && devices.outputs.length > 1)) && (
+            <div className="mt-2 space-y-1.5 border-t border-white/10 pt-2">
+              {devices.inputs.length > 1 && (
+                <label className="block">
+                  <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Microphone</span>
+                  <select
+                    className="w-full rounded-md border border-white/15 bg-surface-2 px-1.5 py-1 text-xs"
+                    data-testid="mic-device"
+                    value={micPick}
+                    onChange={(e) => {
+                      setAudioPick('audioinput', e.target.value, !!e.target.value);
+                      primeVoiceAudio(isTeacher);
+                    }}
+                  >
+                    <option value="">System default{micPick ? '' : ' (follows headsets)'}</option>
+                    {devices.inputs.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {canPickSpeaker() && devices.outputs.length > 1 && (
+                <label className="block">
+                  <span className="mb-0.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">Speaker</span>
+                  <select
+                    className="w-full rounded-md border border-white/15 bg-surface-2 px-1.5 py-1 text-xs"
+                    data-testid="speaker-device"
+                    value={speakerPick}
+                    onChange={(e) => setAudioPick('audiooutput', e.target.value, !!e.target.value)}
+                  >
+                    <option value="">System default{speakerPick ? '' : ' (follows headsets)'}</option>
+                    {devices.outputs.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
+          {healthLine && (
+            <p className="mt-2 text-[11px] leading-snug text-slate-300" data-testid="mic-health">
+              {healthLine}
+            </p>
           )}
           <p className="mt-2 border-t border-white/10 pt-2 text-[11px] leading-snug text-slate-300" data-testid="mic-options-status">
             {!supported

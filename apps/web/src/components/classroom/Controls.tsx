@@ -19,6 +19,8 @@ import {
 import { cn } from '@/lib/cn';
 import { LeaveEndMenu } from './LeaveEndMenu';
 import { MicOptions } from './MicOptions';
+import { useSyncExternalStore } from 'react';
+import { micHealth, onMicHealth } from '@/lib/audio/micHealth';
 import type { ReactNode } from 'react';
 
 /** A toolbar button with a short visible caption under it (dock and phone bar; not the narrow rail). */
@@ -149,6 +151,8 @@ export function Controls({
   const btn = rail ? ('sm' as const) : undefined;
   // Visible words under the icons wherever there is room (not the landscape rail).
   const captions = !rail;
+  const micSend = useSyncExternalStore(onMicHealth, () => micHealth().state, () => 'off' as const);
+  const micConnecting = micOn && !micLocked && micSend === 'connecting';
   const wide = !isFloat;
 
   return (
@@ -169,8 +173,12 @@ export function Controls({
           !rail && (isFloat ? 'gap-1' : 'gap-2')
         )}
       >
-        <Tool caption={micLocked ? 'Muted' : 'Mic'} show={captions} wide={wide || !micLocked}>
-        <span className="relative inline-flex items-center gap-1">
+        <Tool caption={micLocked ? 'Muted' : micConnecting ? 'Connecting' : 'Mic'} show={captions} wide={wide || !micLocked}>
+        <span className="relative inline-flex items-center gap-1" data-mic-send={micOn && !micLocked ? micSend : 'off'}>
+        {micConnecting && (
+          // #109: the mic is on but no audio has left yet: wait for the ring to stop.
+          <span className="pointer-events-none absolute left-0 top-0 z-[1] h-full aspect-square animate-ping rounded-full border-2 border-amber-300/80" aria-hidden />
+        )}
         <IconButton
           size={btn}
           data-no-auto-fullscreen

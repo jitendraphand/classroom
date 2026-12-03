@@ -18,6 +18,7 @@
  *   silence while the mic hears sound, or the audio context stops running,
  *   it falls back the same way mid-class.
  */
+import { micDeviceKey, onAudioPick } from './audioDevices';
 import { createLocalAudioTrack, type AudioProcessorOptions, type LocalAudioTrack, type Track, type TrackProcessor } from 'livekit-client';
 import { MIC_CAPTURE } from '../audioPolicy';
 import {
@@ -90,7 +91,12 @@ export function onVoiceSettings(fn: () => void): () => void {
     });
   }
   settingsListeners.add(fn);
-  return () => settingsListeners.delete(fn);
+  // A new mic choice (picked, or a headset plugged in) republishes too.
+  const offPick = onAudioPick(fn);
+  return () => {
+    settingsListeners.delete(fn);
+    offPick();
+  };
 }
 
 let env: VoiceEnv | null = null;
@@ -186,7 +192,7 @@ let upgradePending = false;
 let generation = 0;
 /** Changes when the mic should be republished (settings changed, or clean-up became possible). */
 export function voiceKey(isTeacher: boolean): string {
-  return `${JSON.stringify(voiceSettings(isTeacher))}#${generation}`;
+  return `${JSON.stringify(voiceSettings(isTeacher))}#${generation}#${micDeviceKey()}`;
 }
 
 /**
@@ -428,7 +434,9 @@ export class VoiceProcessor implements TrackProcessor<Track.Kind.Audio, AudioPro
  */
 export async function createVoiceTrack(isTeacher: boolean, device?: { deviceId?: ConstrainDOMString }): Promise<LocalAudioTrack> {
   const plan = currentVoicePlan(isTeacher);
-  const pick = device?.deviceId ? { deviceId: device.deviceId } : {};
+  // The chosen (or followed headset) mic, else the system default.
+  const chosen = device?.deviceId ?? (micDeviceKey() ? { ideal: micDeviceKey() } : undefined);
+  const pick = chosen ? { deviceId: chosen } : {};
   const plain = (note?: string) => {
     activeVoiceDelayMs = 0;
     setStatus({ label: 'Browser noise suppression', active: false, note });

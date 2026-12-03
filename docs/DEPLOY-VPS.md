@@ -200,6 +200,42 @@ docker compose down -v
 - [ ] Join links show the public IP, not localhost
 
 
+## Upgrading an existing server (2026-12-04)
+
+This release brings ask-to-unmute from the roster, live text typing on the
+whiteboard, the share toolbar fixes, server-side PDF import (for iPads),
+"Change code" for campuses, grades and divisions, and the audio upgrade
+(teacher voice at 48 kbps, mic and speaker choice, headsets followed,
+"connecting" until the mic really sends).
+
+- One database migration, `20261204100000_code_aliases` (new columns and a
+  new log table only; nothing changed or deleted). The web container applies
+  it by itself when it starts.
+- The web image now includes `poppler-utils` (PDF pages are rendered on the
+  server when a browser cannot open the PDF), so the image **must be
+  rebuilt** (`--build` below). No LiveKit or Caddy change.
+
+```bash
+cd classroom
+git pull
+docker compose --profile tls up --build -d   # HTTPS servers
+# or, bare-IP servers:
+docker compose up --build -d
+```
+
+Checks after the upgrade:
+- `docker compose exec web pdftoppm -v` prints a version (PDF fallback ready).
+- Admin → Campuses, grades & divisions shows **Change code** on each campus
+  and grade and ⇄ on each division. Preview first: it shows exactly what will
+  move; nothing changes until you confirm. Old codes keep working in
+  school-app links ("was …" shows them).
+- In a class, open the small arrow next to the mic: Microphone / Speaker
+  choices and a "Sending well: unmute … ms" line appear once the mic is on.
+
+Notes:
+- Rebuild during a quiet time, as before.
+- The Windows and Android apps keep working unchanged with this server.
+
 ## Upgrading an existing server (2026-12-03)
 
 This release brings the e-Gurukul name and logo, Pause for the whiteboard,

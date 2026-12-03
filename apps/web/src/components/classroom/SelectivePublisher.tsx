@@ -11,13 +11,15 @@ import {
   LocalVideoTrack,
   LocalAudioTrack,
   RoomEvent,
-  AudioPresets,
   VideoPreset,
   type Participant,
 } from 'livekit-client';
 import { useEffect, useRef, useState } from 'react';
 import { createVoiceTrack, onVoiceSettings, voiceDelayMs, voiceKey as currentVoiceKey } from '@/lib/audio/voiceProcessor';
 import { keepMicWarmOnMute } from '@/lib/micWarm';
+import { audioSessionForMic } from '@/lib/audio/audioSession';
+import { micSendOff, watchMicSend } from '@/lib/audio/micHealth';
+import { micAudioPreset } from '@/lib/audio/audioQuality';
 import { cameraConstraints, choiceKey, getCameraChoice } from '@/lib/cameraChoice';
 import { useCameraChoice } from './CameraPicker';
 import { isMobileOs } from '@/lib/audio/voiceSettings';
@@ -128,6 +130,11 @@ export function SelectivePublisher({
   camNeededRef.current = camDeviceNeeded;
   const micDesiredRef = useRef(micDesired);
   micDesiredRef.current = micDesired;
+  // When the user asked to unmute (for the unmute → first packet measure).
+  const unmuteAtRef = useRef(0);
+  const prevDesiredRef = useRef(false);
+  if (micDesired && !prevDesiredRef.current && typeof performance !== 'undefined') unmuteAtRef.current = performance.now();
+  prevDesiredRef.current = micDesired;
   const mutedRef = useRef(mutedByTeacher);
   mutedRef.current = mutedByTeacher;
   const localCamRef = useRef(localCamStream);
@@ -491,6 +498,7 @@ export function SelectivePublisher({
       }
       if (!want) {
         onMicIssueRef.current?.(null);
+        micSendOff();
         // Self-mute on a computer: keep the published mic, just muted, so the
         // next unmute is instant (lib/micWarm). Nothing is sent while muted.
         const warm = micTrackRef.current;
@@ -513,6 +521,8 @@ export function SelectivePublisher({
         micTrackRef.current = null;
         if (track) {
           await unpublishThenStop(participant, track);
+          // Mic closed: iPhone/iPad back to loudspeaker media playback.
+          audioSessionForMic(false);
         }
         if (cancelled) return;
         // Muted = nothing published and the mic device released. A muted
@@ -549,6 +559,8 @@ export function SelectivePublisher({
         try {
           // Cleaned up (noise removal, teacher voice focus) where the device
           // can; otherwise the browser-processed mic. Never fails for that.
+          // iPhone/iPad: a call session while the mic is open.
+          audioSessionForMic(true);
           const track = await withPermissionPrompt(() => createVoiceTrack(isTeacher));
           if (cancelled || mutedByTeacher) {
             safeStop(track);
@@ -561,7 +573,9 @@ export function SelectivePublisher({
                 participant.publishTrack(track, {
                   source: Track.Source.Microphone,
                   stream: AV_STREAM,
-                  audioPreset: AudioPresets.speech,
+                  // Teacher 48 kbps Opus, students speech quality; both high
+                  // priority so audio wins over video when the link is tight.
+                  audioPreset: micAudioPreset(isTeacher),
                   dtx: true,
                   // RED re-sends every Opus frame (~2x audio bitrate). Worth it for
                   // the one teacher voice; students hear each other, so N student
@@ -620,6 +634,8 @@ export function SelectivePublisher({
         // mute (teacher muted, then allowed again) is undone here.
         const mine = micTrackRef.current;
         if (mine?.isMuted) await mine.unmute();
+        // "Connecting…" on the mic until packets really leave.
+        if (mine && !cancelled) watchMicSend(mine, unmuteAtRef.current || performance.now());
       } catch (e) {
         console.warn('mic unmute', e);
       }

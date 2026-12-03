@@ -183,6 +183,7 @@ import { MicBadge } from './MicBadge';
 import type { MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
+import { AudioRouting } from './AudioRouting';
 
 import { useMicLive } from './useMicLive';
 import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './participantRoles';
@@ -2947,6 +2948,7 @@ function RoomInner({
         />
       )}
       <RoomAudioRenderer />
+      <AudioRouting isTeacher={isTeacher} />
         <ClassAudioUnlock />
 
         {/* Status and class details: one row in the lower-left corner (Nov 22).
@@ -3310,6 +3312,7 @@ function RoomInner({
         />
       )}
       <RoomAudioRenderer />
+      <AudioRouting isTeacher={isTeacher} />
       <ClassAudioUnlock />
       {(state?.spotlights ?? []).length > 0 && (
         <SpotlightFloat

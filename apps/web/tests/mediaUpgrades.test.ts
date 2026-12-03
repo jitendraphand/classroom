@@ -61,7 +61,8 @@ test('targeted nudges merge; all wins', () => {
 
 test('audio: student mic speech + DTX without RED; share audio music without DTX', () => {
   const room = classroomViewSource();
-  assert.match(room, /audioPreset: AudioPresets\.speech,\s*dtx: true,[\s\S]{0,300}red: isTeacher/);
+  // Dec 4 (#109 B): students speech quality, teacher 48 kbps (micAudioPreset).
+  assert.match(room, /audioPreset: micAudioPreset\(isTeacher\),\s*dtx: true,[\s\S]{0,300}red: isTeacher/);
   assert.match(room, /audioPreset: AudioPresets\.music,\s*dtx: false/);
 });
 
