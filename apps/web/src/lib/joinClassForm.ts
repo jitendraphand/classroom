@@ -122,7 +122,11 @@ function matchGrade(grades: MasterGrade[], raw: string, activeOnly = true): Mast
   const gk = gradeKey(raw);
   if (!gk) return undefined;
   return [...grades]
-    .filter((x) => (!activeOnly || x.active) && (gradeKey(x.name) === gk || gradeKey(x.label) === gk))
+    .filter(
+      (x) =>
+        (!activeOnly || x.active) &&
+        (gradeKey(x.name) === gk || gradeKey(x.label) === gk || (x.aliases ?? []).some((a) => gradeKey(a) === gk)),
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder)[0];
 }
 
@@ -130,12 +134,16 @@ function matchCampus(campuses: MasterCampus[], raw: string, activeOnly = true): 
   const ck = campusKey(raw);
   if (!ck) return undefined;
   return [...campuses]
-    .filter((x) => (!activeOnly || x.active) && (campusKey(x.name) === ck || campusKey(x.label) === ck))
+    .filter(
+      (x) =>
+        (!activeOnly || x.active) &&
+        (campusKey(x.name) === ck || campusKey(x.label) === ck || (x.aliases ?? []).some((a) => campusKey(a) === ck)),
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder)[0];
 }
 
 function matchDivision(
-  divisions: { name: string; label: string; active: boolean }[],
+  divisions: { name: string; label: string; active: boolean; aliases?: string[] }[],
   raw: string,
   activeOnly = true,
 ): { name: string; label: string; active: boolean } | undefined {
@@ -145,7 +153,10 @@ function matchDivision(
   return divisions.find(
     (x) =>
       (!activeOnly || x.active) &&
-      (collapse(x.label).toLowerCase() === want || x.name.toLowerCase() === want || x.name === wantName),
+      (collapse(x.label).toLowerCase() === want ||
+        x.name.toLowerCase() === want ||
+        x.name === wantName ||
+        (x.aliases ?? []).includes(wantName)),
   );
 }
 

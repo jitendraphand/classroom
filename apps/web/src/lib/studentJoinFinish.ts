@@ -11,6 +11,8 @@ import { loadCampuses } from './campusMaster';
 import { ensureRedis } from './redis';
 import { joinSidRateLimited, joinSidRateLimitFromEnv } from './schoolJoin';
 import { JoinTokenError, type JoinClaims } from './schoolJwt';
+import { applyJoinAliases } from './codeChangeLogic';
+import { loadAliasSets } from './codeChange';
 import { assertKnownStudent, unsignedUpdatesFromEnv, upsertStudentFromClaims } from './studentService';
 
 export async function finishStudentJoin(claims: JoinClaims, signed: boolean): Promise<void> {
@@ -22,6 +24,11 @@ export async function finishStudentJoin(claims: JoinClaims, signed: boolean): Pr
     if (e instanceof JoinTokenError) throw e;
     /* Redis down: fail open */
   }
+  // Codes the admin has since changed ("Change code"): old links still land
+  // in the right class. A lookup failure just leaves the codes as sent.
+  claims = await loadAliasSets()
+    .then((a) => applyJoinAliases(claims, a.campuses, a.grades))
+    .catch(() => claims);
   // No campus given: the school's only campus (several → refused).
   const campus = resolveJoinCampus(claims.campus, await loadCampuses());
   if (!campus) throw new JoinTokenError('campus_required', 'campus');

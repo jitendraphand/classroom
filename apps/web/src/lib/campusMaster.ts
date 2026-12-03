@@ -10,7 +10,7 @@ import type { Usage } from './gradeMasterLogic';
 
 export async function loadCampuses(): Promise<MasterCampus[]> {
   const rows = await prisma.campus.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
-  return rows.map((c) => ({ id: c.id, name: c.name, label: c.label, sortOrder: c.sortOrder, active: c.active }));
+  return rows.map((c) => ({ id: c.id, name: c.name, label: c.label, sortOrder: c.sortOrder, active: c.active, aliases: c.aliases ?? [] }));
 }
 
 /** The only active campus ('' when there are none or several). */

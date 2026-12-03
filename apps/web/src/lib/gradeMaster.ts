@@ -22,7 +22,15 @@ export async function loadMaster(): Promise<MasterGrade[]> {
     label: g.label,
     sortOrder: g.sortOrder,
     active: g.active,
-    divisions: g.divisions.map((d) => ({ id: d.id, name: d.name, label: d.label, active: d.active, campuses: d.campuses ?? [] })),
+    aliases: g.aliases ?? [],
+    divisions: g.divisions.map((d) => ({
+      id: d.id,
+      name: d.name,
+      label: d.label,
+      active: d.active,
+      campuses: d.campuses ?? [],
+      aliases: d.aliases ?? [],
+    })),
   }));
 }
 

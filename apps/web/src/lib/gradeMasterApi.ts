@@ -130,7 +130,8 @@ export async function handleUpdateGrade(id: string, body: unknown, deps: Deps) {
       if (inUse(usage)) {
         return err(
           `Grade ${cur.name} is in use (${describeUsage(usage)}), so only its display label can change, not the grade itself ` +
-            `(students and timetable keep "${cur.name}"). Add a new grade and deactivate this one instead.`,
+            `(students and timetable keep "${cur.name}"). To move everything to a new code, use Change code ` +
+            `(old school-app links keep working).`,
           409,
           { usage }
         );
@@ -207,7 +208,8 @@ export async function handleUpdateDivision(id: string, body: unknown, deps: Deps
       if (inUse(usage)) {
         return err(
           `Division ${cur.gradeName}-${cur.label} is in use (${describeUsage(usage)}), so only its display form can change ` +
-            `(e.g. "MAHAVEER" → "Mahaveer"), not the name itself. Add a new division and deactivate this one instead.`,
+            `(e.g. "MAHAVEER" → "Mahaveer"), not the name itself. To move everything to a new code, use Change code ` +
+            `(old school-app links keep working).`,
           409,
           { usage }
         );

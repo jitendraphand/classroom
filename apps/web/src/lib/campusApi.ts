@@ -65,7 +65,8 @@ export async function handleUpdateCampus(id: string, body: unknown, deps: Deps) 
       if (inUse(usage)) {
         return err(
           `Campus ${cur.name} is in use (${describeUsage(usage)}), so only its display label can change, not the campus code ` +
-            `(students and timetable keep "${cur.name}"). Add a new campus and deactivate this one instead.`,
+            `(students and timetable keep "${cur.name}"). To move everything to a new code, use Change code ` +
+            `(old school-app links keep working).`,
           409,
           { usage }
         );

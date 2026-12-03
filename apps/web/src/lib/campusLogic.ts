@@ -8,7 +8,7 @@
  */
 import { normalizeCampus } from './grades';
 
-export type MasterCampus = { id: string; name: string; label: string; sortOrder: number; active: boolean };
+export type MasterCampus = { id: string; name: string; label: string; sortOrder: number; active: boolean; aliases?: string[] };
 export type CampusOption = { name: string; label: string };
 
 /** Clean an admin-typed campus into canonical name + display label. */

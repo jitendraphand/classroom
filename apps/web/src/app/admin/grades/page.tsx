@@ -11,11 +11,13 @@ import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
 import { displayDivision } from '@/lib/grades';
 
-type Division = { id: string; name: string; label: string; active: boolean; usageCount: number; campuses?: string[] };
-type Grade = { id: string; name: string; label: string; sortOrder: number; active: boolean; usageCount: number; divisions: Division[] };
+type Division = { id: string; name: string; label: string; active: boolean; usageCount: number; campuses?: string[]; aliases?: string[] };
+type Grade = { id: string; name: string; label: string; sortOrder: number; active: boolean; usageCount: number; divisions: Division[]; aliases?: string[] };
 type Unrecognised = { grade: string; division: string; count: number; gradeKnown: boolean };
 type Data = { grades: Grade[]; unrecognised: Unrecognised[] };
-type Campus = { id: string; name: string; label: string; active: boolean; usageCount: number };
+type Campus = { id: string; name: string; label: string; active: boolean; usageCount: number; aliases?: string[] };
+/** What "Change code" is open for. */
+type CodeTarget = { kind: 'campus' | 'grade' | 'division'; id: string; name: string; label: string; title: string };
 type CampusData = { campuses: Campus[]; unrecognised: { campus: string; count: number }[] };
 
 export default function AdminGradesPage() {
@@ -35,6 +37,7 @@ function GradesPanel() {
   const [campusData, setCampusData] = useState<CampusData | null>(null);
   const [newCampus, setNewCampus] = useState('');
   const [confirm, confirmDialog] = useConfirm();
+  const [codeTarget, setCodeTarget] = useState<CodeTarget | null>(null);
 
   const load = useCallback(async () => {
     const [g, c] = await Promise.all([api<Data>('/api/admin/grades'), api<CampusData>('/api/admin/campuses')]);
@@ -108,6 +111,19 @@ function GradesPanel() {
   return (
     <div className="space-y-6">
       {confirmDialog}
+      {codeTarget && (
+        <ChangeCodeDialog
+          target={codeTarget}
+          onClose={() => setCodeTarget(null)}
+          onDone={(msg) => {
+            setCodeTarget(null);
+            setError('');
+            setNotice(msg);
+            invalidateGradeOptions();
+            void load();
+          }}
+        />
+      )}
       {error && (
         <p className="whitespace-pre-line rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-danger-fg" role="alert">
           {error}
@@ -184,6 +200,7 @@ function GradesPanel() {
                 c={c}
                 busy={busy}
                 onRename={(label) => patchCampus(c, { label }, 'Campus renamed.')}
+                onChangeCode={() => setCodeTarget({ kind: 'campus', id: c.id, name: c.name, label: c.label, title: `campus ${c.label}` })}
                 onToggle={() => void patchCampus(c, { active: !c.active }, c.active ? `Campus ${c.name} deactivated.` : `Campus ${c.name} activated.`)}
                 onDelete={async () => {
                   if (!(await confirm({ title: `Delete campus ${c.label}?`, confirmLabel: 'Delete campus' }))) return;
@@ -234,7 +251,9 @@ function GradesPanel() {
           )}
           <p className="mt-1 text-xs text-slate-400">
             Deactivated entries disappear from dropdowns; existing classes, students and reports keep them. Entries in use cannot be deleted
-            (deactivate them instead), but their display label can always change.
+            (deactivate them instead), but their display label can always change. To change the code itself, use Change code (⇄ on a
+            division): it moves students, teachers, the timetable and history to the new code, and links that still send the old code
+            keep working.
           </p>
         </div>
         {!data ? (
@@ -252,6 +271,10 @@ function GradesPanel() {
                 busy={busy}
                 onMove={(dir) => void move(i, dir)}
                 onRename={(label) => patchGrade(g, { label }, 'Grade renamed.')}
+                onChangeCode={() => setCodeTarget({ kind: 'grade', id: g.id, name: g.name, label: g.label, title: `grade ${g.label}` })}
+                onChangeDivisionCode={(d) =>
+                  setCodeTarget({ kind: 'division', id: d.id, name: d.name, label: d.label, title: `division ${g.name}-${d.label}` })
+                }
                 onToggle={() => void patchGrade(g, { active: !g.active }, g.active ? `Grade ${g.name} deactivated.` : `Grade ${g.name} activated.`)}
                 onDelete={async () => {
                   const title = `Delete grade ${g.label}${g.divisions.length ? ` and its ${g.divisions.length} division(s)` : ''}?`;
@@ -287,6 +310,8 @@ function GradeRow(props: {
   busy: boolean;
   onMove: (dir: -1 | 1) => void;
   onRename: (label: string) => Promise<boolean>;
+  onChangeCode: () => void;
+  onChangeDivisionCode: (d: Division) => void;
   onToggle: () => void;
   onDelete: () => void;
   campuses: Campus[];
@@ -337,6 +362,7 @@ function GradeRow(props: {
             <p className="font-display text-lg font-semibold text-white">
               {g.label}
               {g.label !== g.name && <span className="ml-2 text-xs font-normal text-slate-500">({g.name})</span>}
+              {!!g.aliases?.length && <span className="ml-2 text-xs font-normal text-slate-500">was {g.aliases.join(', ')}</span>}
             </p>
           )}
           {!g.active && <Badge tone="warning">Inactive</Badge>}
@@ -345,6 +371,9 @@ function GradeRow(props: {
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" onClick={() => setRenaming(g.label)}>
             Rename
+          </Button>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={props.onChangeCode} data-testid="grade-change-code">
+            Change code
           </Button>
           <Button size="sm" variant={g.active ? 'warning' : 'secondary'} disabled={busy} onClick={props.onToggle}>
             {g.active ? 'Deactivate' : 'Activate'}
@@ -404,7 +433,9 @@ function GradeRow(props: {
                 'inline-flex items-center gap-0.5 rounded-lg border py-0.5 pl-2 pr-0.5 text-xs',
                 d.active ? 'border-white/15 text-slate-200' : 'border-amber-400/30 text-amber-200/80 line-through decoration-amber-400/40'
               )}
-              title={`${d.name} · ${d.usageCount ? `${d.usageCount} in use` : 'not used'}${d.active ? '' : ' · inactive'}`}
+              title={`${d.name} · ${d.usageCount ? `${d.usageCount} in use` : 'not used'}${d.active ? '' : ' · inactive'}${
+                d.aliases?.length ? ` · was ${d.aliases.join(', ')}` : ''
+              }`}
             >
               {d.label}
               {d.usageCount > 0 && <span className="mr-1 text-slate-400">·{d.usageCount}</span>}
@@ -431,6 +462,16 @@ function GradeRow(props: {
               )}
               <button type="button" className="chip-icon-btn" onClick={() => setDivEdit({ id: d.id, label: d.label })} aria-label={`Rename ${d.label}`}>
                 ✎
+              </button>
+              <button
+                type="button"
+                className="chip-icon-btn"
+                onClick={() => props.onChangeDivisionCode(d)}
+                aria-label={`Change code of ${d.label}`}
+                title="Change code (moves everything; old links keep working)"
+                data-testid="division-change-code"
+              >
+                ⇄
               </button>
               <button type="button" className="chip-icon-btn hover:text-amber-200" onClick={() => props.onToggleDivision(d)} aria-label={`${d.active ? 'Deactivate' : 'Activate'} ${d.label}`} title={d.active ? 'Deactivate' : 'Activate'}>
                 {d.active ? '⏸' : '▶'}
@@ -487,7 +528,14 @@ function CampusChips({ campuses, value, onChange }: { campuses: Campus[]; value:
   );
 }
 
-function CampusRow(props: { c: Campus; busy: boolean; onRename: (label: string) => Promise<boolean>; onToggle: () => void; onDelete: () => void }) {
+function CampusRow(props: {
+  c: Campus;
+  busy: boolean;
+  onRename: (label: string) => Promise<boolean>;
+  onChangeCode: () => void;
+  onToggle: () => void;
+  onDelete: () => void;
+}) {
   const { c, busy } = props;
   const [renaming, setRenaming] = useState<string | null>(null);
   return (
@@ -513,6 +561,7 @@ function CampusRow(props: { c: Campus; busy: boolean; onRename: (label: string) 
           <p className="font-medium text-white">
             {c.label}
             {c.label !== c.name && <span className="ml-2 text-xs font-normal text-slate-500">({c.name})</span>}
+            {!!c.aliases?.length && <span className="ml-2 text-xs font-normal text-slate-500">was {c.aliases.join(', ')}</span>}
           </p>
         )}
         {!c.active && <Badge tone="warning">Inactive</Badge>}
@@ -521,6 +570,9 @@ function CampusRow(props: { c: Campus; busy: boolean; onRename: (label: string) 
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" onClick={() => setRenaming(c.label)}>
           Rename
+        </Button>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={props.onChangeCode} data-testid="campus-change-code">
+          Change code
         </Button>
         <Button size="sm" variant={c.active ? 'warning' : 'secondary'} disabled={busy} onClick={props.onToggle}>
           {c.active ? 'Deactivate' : 'Activate'}
@@ -534,5 +586,94 @@ function CampusRow(props: { c: Campus; busy: boolean; onRename: (label: string) 
         )}
       </div>
     </li>
+  );
+}
+
+type CodePreview = { from: string; to: string; summary: string; applied: boolean };
+
+/**
+ * Change code (Dec 4, #110): type the new code, see exactly what moves
+ * (a dry run on the server), then confirm. Old links keep working.
+ */
+function ChangeCodeDialog({ target, onClose, onDone }: { target: CodeTarget; onClose: () => void; onDone: (msg: string) => void }) {
+  const [code, setCode] = useState('');
+  const [preview, setPreview] = useState<CodePreview | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async (apply: boolean) => {
+    setBusy(true);
+    setError('');
+    const r = await api<CodePreview & { error?: string }>('/api/admin/code-change', {
+      body: { kind: target.kind, id: target.id, code, apply },
+    });
+    setBusy(false);
+    if (!r.ok) {
+      setPreview(null);
+      setError(r.data.error || 'Could not change the code');
+      return;
+    }
+    if (apply) onDone(`Code changed from ${r.data.from} to ${r.data.to}: moved ${r.data.summary}. Links with ${r.data.from} keep working.`);
+    else setPreview(r.data);
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4" role="presentation" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="change-code-title"
+        data-testid="change-code-dialog"
+        className="w-full max-w-md rounded-2xl border border-white/10 bg-ink-900 p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="change-code-title" className="font-display text-lg font-semibold text-white">
+          Change code of {target.title}
+        </h3>
+        <p className="mt-1 text-xs text-slate-400">
+          Current code <b className="text-slate-200">{target.name}</b>. Students, teacher assignments, the timetable and class history move to the
+          new code in one step. School-app links that still send {target.name} keep working.
+        </p>
+        <form
+          className="mt-4 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (code.trim()) void send(false);
+          }}
+        >
+          <input
+            className="input flex-1"
+            value={code}
+            maxLength={32}
+            autoFocus
+            onChange={(e) => {
+              setCode(e.target.value);
+              setPreview(null);
+            }}
+            placeholder="New code"
+            aria-label="New code"
+          />
+          <Button type="submit" variant="secondary" disabled={busy || !code.trim()}>
+            Preview
+          </Button>
+        </form>
+        {error && (
+          <p className="mt-3 text-sm text-danger-fg" role="alert">
+            {error}
+          </p>
+        )}
+        {preview && (
+          <p className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-200" data-testid="change-code-preview">
+            {preview.from} → {preview.to} moves {preview.summary}.
+          </p>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={busy || !preview} onClick={() => void send(true)} data-testid="change-code-apply">
+            Change code
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -11,7 +11,9 @@ export type MasterGrade = {
   label: string;
   sortOrder: number;
   active: boolean;
-  divisions: { id: string; name: string; label: string; active: boolean; campuses?: string[] }[];
+  /** Earlier codes ("Change code"). */
+  aliases?: string[];
+  divisions: { id: string; name: string; label: string; active: boolean; campuses?: string[]; aliases?: string[] }[];
 };
 
 /**

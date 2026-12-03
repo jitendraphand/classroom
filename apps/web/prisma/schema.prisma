@@ -381,6 +381,8 @@ model Campus {
   label     String
   sortOrder Int      @default(0)
   active    Boolean  @default(true)
+  /// Earlier codes ("Change code", Dec 4): joins that still send them land here.
+  aliases   String[] @default([])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -395,6 +397,8 @@ model Grade {
   label     String
   sortOrder Int        @default(0)
   active    Boolean    @default(true)
+  /// Earlier codes ("Change code", Dec 4): joins that still send them land here.
+  aliases   String[]   @default([])
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
   divisions Division[]
@@ -415,10 +419,29 @@ model Division {
   /// Campuses (canonical codes) where this grade has this division (Dec 3).
   /// Empty = not set yet: offered on every campus, flagged for the admin.
   campuses  String[] @default([])
+  /// Earlier codes within this grade ("Change code", Dec 4).
+  aliases   String[] @default([])
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([gradeId, name])
+}
+
+/// Audit trail of admin "Change code" moves (campus, grade, division).
+model CodeChangeLog {
+  id        String   @id @default(cuid())
+  /// "campus" | "grade" | "division"
+  kind      String
+  /// Division changes: the grade they belong to.
+  grade     String?
+  fromCode  String
+  toCode    String
+  /// Rows moved per table, e.g. {"students": 120, "timetableSlots": 8}.
+  moved     Json
+  adminId   String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 /// One student's end-of-class rating. Teachers never receive `comment`.
