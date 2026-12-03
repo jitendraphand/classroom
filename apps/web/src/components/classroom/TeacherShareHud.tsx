@@ -118,6 +118,32 @@ type Panel = 'videos' | 'chat' | 'roster' | null;
 /** First size of the controls window. The fit effect then matches the pill. */
 const OPEN_W = 760;
 const OPEN_H = 52;
+/**
+ * The toolbar's fitted size from the last time it was shown (Dec 3): a
+ * re-opened window starts at that size instead of the wider default, which
+ * Chrome would only correct on the next click inside it.
+ */
+const FIT_KEY = 'egurukul.shareToolbarSize';
+let rememberedFit: { w: number; h: number } | null = null;
+function openSize(): { w: number; h: number } {
+  if (!rememberedFit) {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(FIT_KEY) || 'null');
+      if (v && v.w >= 200 && v.w <= 1200 && v.h >= 32 && v.h <= 120) rememberedFit = { w: v.w, h: v.h };
+    } catch {
+      /* ignore */
+    }
+  }
+  return rememberedFit ?? { w: OPEN_W, h: OPEN_H };
+}
+function rememberFit(size: { w: number; h: number }) {
+  rememberedFit = size;
+  try {
+    window.localStorage.setItem(FIT_KEY, JSON.stringify(size));
+  } catch {
+    /* ignore */
+  }
+}
 /** Videos / Chat / Roster panel below the toolbar (the window grows to this). */
 const PANEL_W = 520;
 const PANEL_H = 560;
@@ -126,7 +152,13 @@ const POPUP_FEATURES =
   'popup=yes,width=860,height=72,menubar=no,toolbar=no,location=no,status=no,resizable=yes';
 
 type PictureInPictureApi = {
-  requestWindow: (opts: { width: number; height: number; preferInitialWindowPlacement?: boolean }) => Promise<Window>;
+  requestWindow: (opts: {
+    width: number;
+    height: number;
+    preferInitialWindowPlacement?: boolean;
+    /** Chrome 128+: hide the "back to tab" button on the window (Dec 3). */
+    disallowReturnToOpener?: boolean;
+  }) => Promise<Window>;
 };
 
 export type ShareControlSurface = {
@@ -244,7 +276,13 @@ export function beginShareControls(): Promise<ShareControlSurface | null> {
     try {
       // Chrome otherwise reopens at the last size used on this site (e.g. with
       // a panel open) and refuses to shrink it without a click (Dec 3).
-      request = pip.requestWindow({ width: OPEN_W, height: OPEN_H, preferInitialWindowPlacement: true });
+      const size = openSize();
+      request = pip.requestWindow({
+        width: size.w,
+        height: size.h,
+        preferInitialWindowPlacement: true,
+        disallowReturnToOpener: true,
+      });
     } catch {
       return openPopupSurface();
     }
@@ -487,6 +525,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
       const size = toolbarInnerSize({ w: barW, h: contentH }, { panel: !!notice });
       if (bar) bar.style.maxWidth = barW > 980 ? '978px' : '';
       lastFit.current = size;
+      if (!notice && barW > 0) rememberFit(size);
       if (Math.abs(win.innerWidth - size.w) <= 1 && Math.abs(win.innerHeight - size.h) <= 1) return;
       const extraW = win.innerWidth > 0 ? Math.max(0, win.outerWidth - win.innerWidth) : 0;
       const extraH = win.innerHeight > 0 ? Math.max(0, win.outerHeight - win.innerHeight) : 0;

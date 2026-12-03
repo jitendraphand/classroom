@@ -68,6 +68,10 @@ type Props = {
   onSend?: (ops: Op[]) => void;
   /** Teacher's laser pointer points (page units), batched; lossy. */
   onLaser?: (pts: number[]) => void;
+  /** Render a PDF on the server when this browser cannot (older iPads). */
+  pdfOnServer?: (file: Blob) => Promise<{ pages: Array<{ src: string; w: number; h: number }>; total: number }>;
+  /** Live contents of this user's open text box (null when it closes), for everyone else's screen (Dec 3). */
+  onTyping?: (t: { p: string; x: number; y: number; c: string; size: number; text: string } | null) => void;
   onClose?: () => void;
   style?: CSSProperties;
   /** Small label shown in view mode while waiting for the first snapshot. */
@@ -147,7 +151,7 @@ const VIEW_SEND_MS = 100;
 /** PDF pages are placed this wide on the 1920-wide page. */
 const PDF_PAGE_W = 1600;
 
-export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onClose, style, waitingLabel, hideStop, disableZoom = false, uploadImage }: Props) {
+export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTyping, pdfOnServer, onClose, style, waitingLabel, hideStop, disableZoom = false, uploadImage }: Props) {
   const version = useSyncExternalStore(
     (fn) => session.subscribe(fn),
     () => session.version,
@@ -155,6 +159,8 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   );
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  /** The text tool needs the tap's own touch (iOS opens the keyboard on it). */
+  const textToolRef = useRef(false);
   // iPad (Apple Pencil / long press): no text selection, no Copy / Translate
   // menu and no magnifier while writing. Only the text tool's box may select.
   useEffect(() => {
@@ -169,20 +175,47 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
       e.preventDefault();
     };
     doc.addEventListener('selectstart', block);
-    // A selection that started elsewhere must not grow across the board.
+    // iPad + Apple Pencil (Dec 3): iPadOS selected text (blue box and handles)
+    // while writing. The selection can anchor outside the board (page behind
+    // it), so while the board is open, clear any selection that is not inside
+    // a real text field.
+    const inTextField = (n: Node | null) => {
+      const el = (n && (n.nodeType === 1 ? (n as Element) : n.parentElement)) as Element | null;
+      return !!el?.closest('textarea, input, [contenteditable="true"]');
+    };
     const clear = () => {
       const sel = doc.getSelection();
-      if (sel && !sel.isCollapsed && sel.anchorNode && root.contains(sel.anchorNode)) sel.removeAllRanges();
+      if (sel && sel.rangeCount && !inTextField(sel.anchorNode) && !inTextField(doc.activeElement)) sel.removeAllRanges();
     };
     doc.addEventListener('selectionchange', clear);
+    // Touch (finger and Pencil) on the canvas: stop iOS's own gestures
+    // (selection, loupe, Scribble) before they start. Pointer events still fire.
+    // Not where the board lets the page scroll (touch-action auto: observer view).
+    const stopTouch = (e: TouchEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || t.tagName !== 'CANVAS' || t.style.touchAction === 'auto' || textToolRef.current) return;
+      if (e.cancelable) e.preventDefault();
+    };
+    root.addEventListener('touchstart', stopTouch, { passive: false });
+    root.addEventListener('touchmove', stopTouch, { passive: false });
+    const html = doc.documentElement;
+    const prevSel = html.style.webkitUserSelect;
+    const prevCallout = (html.style as CSSStyleDeclaration & { webkitTouchCallout?: string }).webkitTouchCallout;
+    html.style.webkitUserSelect = 'none';
+    (html.style as CSSStyleDeclaration & { webkitTouchCallout?: string }).webkitTouchCallout = 'none';
     return () => {
       doc.removeEventListener('selectstart', block);
       doc.removeEventListener('selectionchange', clear);
+      root.removeEventListener('touchstart', stopTouch);
+      root.removeEventListener('touchmove', stopTouch);
+      html.style.webkitUserSelect = prevSel;
+      (html.style as CSSStyleDeclaration & { webkitTouchCallout?: string }).webkitTouchCallout = prevCallout ?? '';
     };
   }, []);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [tool, setToolState] = useState<Tool>('pen');
+  textToolRef.current = tool === 'text';
   const page = currentPage(session.doc);
   const [color, setColor] = useState<string>(() => inkFor(page.bg));
   const [width, setWidth] = useState(4);
@@ -346,6 +379,34 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(x + w - 3, y + h - 3, 14, 14);
       ctx.strokeRect(x + w - 3, y + h - 3, 14, 14);
+      ctx.restore();
+    }
+    // Others' text boxes, live while they type (Dec 3, #101).
+    const live = session.typingOn(currentPage(session.doc).id, now);
+    if (live.length) {
+      ctx.save();
+      ctx.setTransform(dpr * v.scale, 0, 0, dpr * v.scale, dpr * v.tx, dpr * v.ty);
+      for (const t of live) {
+        ctx.font = `${t.size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = t.c;
+        const lines = t.text.split('\n');
+        let wMax = 0;
+        lines.forEach((line, i) => {
+          ctx.fillText(line, t.x, t.y + i * t.size * 1.25);
+          wMax = Math.max(wMax, ctx.measureText(line).width);
+        });
+        // Caret after the last character, so it reads as "being typed".
+        const last = lines[lines.length - 1] ?? '';
+        const cx = t.x + ctx.measureText(last).width + t.size * 0.08;
+        const cy = t.y + (lines.length - 1) * t.size * 1.25;
+        ctx.fillRect(cx, cy, Math.max(1.5, t.size * 0.06), t.size * 1.1);
+        ctx.strokeStyle = 'rgba(37, 99, 235, 0.6)';
+        ctx.lineWidth = 1.5 / v.scale;
+        ctx.setLineDash([6 / v.scale, 4 / v.scale]);
+        ctx.strokeRect(t.x - 6, t.y - 4, Math.max(wMax, t.size * 2) + 16, lines.length * t.size * 1.25 + 8);
+        ctx.setLineDash([]);
+      }
       ctx.restore();
     }
     // Laser trail: keep animating while it fades.
@@ -862,11 +923,41 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
     if ((bg === 'black' && color === '#111111') || (bg !== 'black' && color === '#ffffff')) setColor(inkFor(bg));
   };
 
+  // Live typing to others (Dec 3, #101): at most every 120 ms while typing,
+  // and a final "closed" when the box goes away.
+  const typingTimer = useRef<number | null>(null);
+  const typingText = useRef('');
+  const sendTyping = (text: string) => {
+    if (!onTyping || !textAt) return;
+    typingText.current = text;
+    if (typingTimer.current !== null) return;
+    const at = textAt;
+    const p = currentPage(session.doc).id;
+    const c = color, size = 24 + width * 4;
+    const flush = () => {
+      typingTimer.current = null;
+      onTyping(typingText.current ? { p, x: Math.round(at.x), y: Math.round(at.y), c, size, text: typingText.current } : null);
+    };
+    typingTimer.current = window.setTimeout(flush, 120);
+  };
+  const endTyping = () => {
+    if (typingTimer.current !== null) {
+      window.clearTimeout(typingTimer.current);
+      typingTimer.current = null;
+    }
+    if (typingText.current) onTyping?.(null);
+    typingText.current = '';
+  };
+  useEffect(() => () => endTyping(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const commitText = (text: string) => {
     const at = textAt;
     setTextAt(null);
-    if (!at || !text.trim()) return;
-    act({ k: 'add', p: currentPage(session.doc).id, item: { k: 'text', id: newId('t'), by: identity, c: color, size: 24 + width * 4, x: Math.round(at.x), y: Math.round(at.y), text } });
+    if (at && text.trim()) {
+      act({ k: 'add', p: currentPage(session.doc).id, item: { k: 'text', id: newId('t'), by: identity, c: color, size: 24 + width * 4, x: Math.round(at.x), y: Math.round(at.y), text } });
+    }
+    // After the real text, so viewers never see a gap between preview and text.
+    endTyping();
   };
 
   /** Upload an image (asset) or, without an uploader / on failure, embed a small data URL. */
@@ -935,9 +1026,34 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
       setBusy(total > PDF_MAX_PAGES ? `Added the first ${PDF_MAX_PAGES} of ${total} pages` : null);
       if (total > PDF_MAX_PAGES) window.setTimeout(() => setBusy(null), 5000);
     } catch (e) {
-      const msg = e instanceof Error && e.message === 'upload' ? 'Could not upload a PDF page. Check the connection and try again.' : 'Could not open this PDF.';
-      setBusy(msg);
-      window.setTimeout(() => setBusy(null), 5000);
+      const reason = e instanceof Error ? e.message : String(e);
+      console.warn('PDF import in the browser failed:', e);
+      if (reason === 'upload') {
+        setBusy('Could not upload a PDF page. Check the connection and try again.');
+        window.setTimeout(() => setBusy(null), 5000);
+      } else if (pdfOnServer && !ops.length && !/larger than 40 MB/.test(reason)) {
+        // This browser could not open it (older iPad Safari, memory): let the server do it.
+        try {
+          setBusy('Opening PDF on the server…');
+          const out = await pdfOnServer(file);
+          for (const pic of out.pages) {
+            const w = PDF_PAGE_W, h = Math.round((pic.h * PDF_PAGE_W) / pic.w);
+            const op: Op = { k: 'add', p: pg.id, item: { k: 'img', id: newId('t'), by: identity, src: pic.src, x: Math.round((PAGE_W - w) / 2), y, w, h, bd: 1 } };
+            send([op]);
+            ops.push(op);
+            y += h + 40;
+          }
+          const shown = out.pages.length;
+          setBusy(out.total > shown ? `Added the first ${shown} of ${out.total} pages` : null);
+          if (out.total > shown) window.setTimeout(() => setBusy(null), 5000);
+        } catch (e2) {
+          setBusy(`Could not open this PDF: ${e2 instanceof Error ? e2.message : String(e2)}`);
+          window.setTimeout(() => setBusy(null), 7000);
+        }
+      } else {
+        setBusy(`Could not open this PDF: ${reason}`);
+        window.setTimeout(() => setBusy(null), 7000);
+      }
     }
     if (ops.length) {
       const ids = ops.map((o) => (o as Extract<Op, { k: 'add' }>).item.id);
@@ -1189,8 +1305,12 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 commitText((e.target as HTMLTextAreaElement).value);
-              } else if (e.key === 'Escape') setTextAt(null);
+              } else if (e.key === 'Escape') {
+                endTyping();
+                setTextAt(null);
+              }
             }}
+            onChange={(e) => sendTyping(e.target.value)}
             onBlur={(e) => {
               // A blur in the first moment, with nothing typed, is the opening
               // click itself: keep the box and take focus back.

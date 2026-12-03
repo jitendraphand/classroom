@@ -65,6 +65,10 @@ export type TeacherRosterProps = {
   wbOpen: boolean;
   onMuteAll: () => void;
   onMute: (participantId: string, muted: boolean) => unknown;
+  /** Ask an unlocked student to unmute (Dec 3): they get Unmute / Stay muted. */
+  onAskUnmute?: (participantId: string) => unknown;
+  /** Students with an unanswered unmute request. */
+  askingIds?: ReadonlySet<string>;
   onPin: (participantId: string, pinned: boolean) => unknown;
   onLowerHand: (participantId: string) => unknown;
   onAllowDrawing: (participantId: string) => unknown;
@@ -90,6 +94,8 @@ export function TeacherRoster({
   wbOpen,
   onMuteAll,
   onMute,
+  onAskUnmute,
+  askingIds,
   onPin,
   onLowerHand,
   onAllowDrawing,
@@ -293,6 +299,7 @@ export function TeacherRoster({
                       micLive: micLiveIds.has(p.livekitIdentity),
                       camOn: p.camOn,
                       rule: shownRule,
+                      asking: askingIds?.has(p.id),
                     });
                     return (
                       <RosterIconButton
@@ -301,7 +308,7 @@ export function TeacherRoster({
                         pressed={mic.state !== 'locked'}
                         disabled={mic.disabled}
                         testId={`roster-mic-${mic.state}`}
-                        onClick={() => void onMute(p.id, mic.action === 'mute')}
+                        onClick={() => void (mic.action === 'ask' ? onAskUnmute?.(p.id) : onMute(p.id, mic.action === 'mute'))}
                       >
                         {mic.state === 'locked' ? (
                           <IconMicLock size={ROSTER_ICON} />

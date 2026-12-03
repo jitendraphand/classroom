@@ -59,8 +59,11 @@ export type RosterMicView = {
   state: RosterMicState;
   /** Tooltip / aria-label. */
   label: string;
-  /** What a click does: let the student unmute, or mute them again. */
-  action: 'allow' | 'mute';
+  /**
+   * What a click does: unlock the student's mic, ask them to unmute (Dec 3:
+   * the student decides; never switched on remotely), or mute them again.
+   */
+  action: 'allow' | 'ask' | 'mute';
   /** Allow is blocked (camera off): greyed, tooltip says why. */
   disabled: boolean;
 };
@@ -80,15 +83,20 @@ export function rosterMicState(p: {
   allowed?: boolean;
   /** Class mic rule (Dec 1, lib/micRules); default: only the teacher unmutes. */
   rule?: MicRule;
+  /** An unmute request to this student is waiting for their answer (Dec 3). */
+  asking?: boolean;
 }): RosterMicView {
   if (p.micLive) return { state: 'live', label: `${p.name}: unmuted (mic on). Click to mute`, action: 'mute', disabled: false };
   const teacherAllowed = !p.mutedByTeacher && p.allowed !== false;
+  if (p.asking && teacherAllowed) {
+    return { state: 'allowed', label: `Asked ${p.name} to unmute. Waiting for their answer`, action: 'ask', disabled: true };
+  }
   if (teacherAllowed) {
-    return { state: 'allowed', label: `${p.name}: allowed to unmute (mic off). Click to mute`, action: 'mute', disabled: false };
+    return { state: 'allowed', label: `${p.name}: mic unlocked (off). Click to ask them to unmute`, action: 'ask', disabled: false };
   }
   if (ruleAllowsMic(p.rule ?? DEFAULT_MIC_RULE, !!p.camOn)) {
-    // The class rule already lets them switch the mic on; nothing to allow.
-    return { state: 'allowed', label: `${p.name}: can unmute themselves (mic off)`, action: 'allow', disabled: true };
+    // The class rule lets them unmute; one click unlocks so the next can ask (Dec 3).
+    return { state: 'allowed', label: `${p.name}: can unmute themselves (mic off). Click to unlock, then click again to ask`, action: 'allow', disabled: false };
   }
   return { state: 'locked', label: `${p.name}: muted. Click to let them speak`, action: 'allow', disabled: false };
 }

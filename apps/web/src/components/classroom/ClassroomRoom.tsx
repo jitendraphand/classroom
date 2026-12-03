@@ -186,6 +186,10 @@ import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
 
 import { useMicLive } from './useMicLive';
 import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './participantRoles';
+import { shareLog, shareOrderAfter, watchShareFocus } from '@/lib/shareDebug';
+import { ASK_MS, ASK_TITLE, decodeUnmutePacket, unmuteAnswerNote, type UnmuteAnswer } from '@/lib/unmuteAsk';
+import { SIGNAL_TOPIC, senderKind } from '@/lib/realtimePackets';
+import { TOOLBAR_CLOSED_INPAGE, askNotifyPermissionOnce, showToolbarClosedNotice } from '@/lib/shareToolbarNotice';
 
 function sleepConnectDelay(body: unknown): Promise<void> {
   const ms = clientConnectDelayMs(body);
@@ -636,13 +640,17 @@ function captureScreen(videoMode = false): Promise<MediaStream> {
     controller = undefined;
   }
   const decideFocus = (stream: MediaStream) => {
-    if (!controller?.setFocusBehavior) return stream;
     const track = stream.getVideoTracks()[0];
     const surface = String((track?.getSettings?.() as { displaySurface?: string } | undefined)?.displaySurface ?? '');
+    shareLog('picker done', { surface, controller: !!controller?.setFocusBehavior });
+    // Only a tab or a window can be brought forward (the call throws for a screen).
+    if (!controller?.setFocusBehavior || (surface !== 'browser' && surface !== 'window')) return stream;
     try {
-      controller.setFocusBehavior(surface === 'monitor' ? 'no-focus-change' : 'focus-captured-surface');
-    } catch {
+      controller.setFocusBehavior('focus-captured-surface');
+      shareLog('setFocusBehavior ok', 'focus-captured-surface');
+    } catch (e) {
       /* already decided, or too late: the browser default applies */
+      shareLog('setFocusBehavior failed', String(e));
     }
     return stream;
   };
@@ -665,6 +673,7 @@ function captureScreen(videoMode = false): Promise<MediaStream> {
       withHints as DisplayMediaStreamOptions
     );
     return attempt.then(decideFocus, (err: unknown) => {
+      shareLog('getDisplayMedia with hints failed', String(err));
       if (isSharePermissionError(err)) throw err;
       return bare();
     });
@@ -947,6 +956,10 @@ function RoomInner({
   useScreenWakeLock(true);
   const [hudNotice, setHudNotice] = useState('');
   const [hudOpen, setHudOpen] = useState(false);
+  /** Teacher: students with an unanswered unmute request (Dec 3, #105). */
+  const [askingIds, setAskingIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** Student: the teacher's open unmute request (until = when it lapses). */
+  const [unmuteAsk, setUnmuteAsk] = useState<{ until: number } | null>(null);
   // Share-control notices (pop-up blocked, no computer sound, ...) fade on their own.
   useEffect(() => {
     if (!hudNotice) return;
@@ -973,6 +986,10 @@ function RoomInner({
   const closingShareRef = useRef(false);
   const shareStartRef = useRef(false);
   const [shareMount, setShareMount] = useState<HTMLElement | null>(null);
+  /** The share toolbar is not open although a share is on (failed to open, or closed). */
+  const controlsMissedRef = useRef(false);
+  const toolbarClosedNoticeRef = useRef<(() => void) | null>(null);
+  const retryControlsRef = useRef<() => void>(() => undefined);
   const [shareWindow, setShareWindow] = useState<Window | null>(null);
   /** What the teacher is capturing ('monitor' | 'window' | 'browser' | ''). */
   const [shareSurface, setShareSurface] = useState('');
@@ -1384,6 +1401,20 @@ function RoomInner({
       setShareWindow(null);
       setShareMount(null);
       setHudOpen(false);
+      // Closed during a share (Dec 3, #102/#103): it comes back on the next
+      // click here or when the teacher switches away; a notification and an
+      // in-page note say so.
+      if (shareWantedRef.current) {
+        controlsMissedRef.current = true;
+        toolbarClosedNoticeRef.current?.();
+        toolbarClosedNoticeRef.current = showToolbarClosedNotice(() => {
+          // Reopen now only if Chrome counts the click as a gesture; otherwise
+          // the armed fallback (next click here / switching away) reopens it.
+          const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+          if (ua?.isActive) retryControlsRef.current();
+        });
+        setHudNotice(TOOLBAR_CLOSED_INPAGE);
+      }
     };
     surface.window.addEventListener('pagehide', onHide);
     // Clicks and keys in the pop-out / PiP count as activity for idle logout.
@@ -1533,9 +1564,12 @@ function RoomInner({
   // #97). Open it on the teacher's next click in this tab, or when Chrome
   // offers automatic picture-in-picture as they switch away. Not after the
   // teacher closed it themselves.
-  const controlsMissedRef = useRef(false);
   useEffect(() => {
-    if (shareMount || !screenOn) controlsMissedRef.current = false;
+    if (shareMount || !screenOn) {
+      controlsMissedRef.current = false;
+      toolbarClosedNoticeRef.current?.();
+      toolbarClosedNoticeRef.current = null;
+    }
     if (!isTeacher || !screenOn || shareMount || !controlsMissedRef.current) return;
     if (shareControlsPlacement(shareSurface) === 'inline' && !maskActive) return;
     let done = false;
@@ -1544,6 +1578,7 @@ function RoomInner({
       done = true;
       reopenShareControls();
     };
+    retryControlsRef.current = retry;
     const onPointer = (e: PointerEvent) => {
       const t = e.target as Element | null;
       // Leave the teacher's own clicks on controls alone (Stop, Pop out...).
@@ -1785,8 +1820,20 @@ function RoomInner({
     }
 
     shareStartRef.current = true;
-    const controlsPromise = beginShareControls();
+    watchShareFocus();
+    shareLog('click');
+    // Default: the toolbar window is requested first (both need this click).
+    // ?shareOrder=after tries it once the picker is done instead (#96 test).
+    const after = shareOrderAfter();
+    const firstControls = after ? null : beginShareControls();
     const streamPromise = captureScreen(videoModeRef.current);
+    const controlsPromise =
+      firstControls ??
+      streamPromise.then(() => {
+        shareLog('opening toolbar after the picker');
+        return beginShareControls();
+      });
+    void controlsPromise.then((c) => shareLog(c ? `toolbar opened (${c.kind})` : 'toolbar NOT opened'), () => shareLog('toolbar failed'));
 
     let stream: MediaStream;
     try {
@@ -2059,6 +2106,8 @@ function RoomInner({
       attachShareSurface(controls);
       controlsMissedRef.current = !controls;
     }
+    // First share: ask once whether we may notify (closed-toolbar reminder, #103).
+    askNotifyPermissionOnce();
     // No floating window: the controls render in this tab (InlineShareDock).
     // The monitor case explains itself in the dock; nothing else to say here.
     setScreenOn(true);
@@ -2141,6 +2190,32 @@ function RoomInner({
       setHudNotice('Could not reach the server. Please retry.');
     }
     refresh();
+  }
+
+  /** Ask an unlocked student to unmute (Dec 3, #105). They decide; we wait for the answer. */
+  async function askUnmute(participantId: string) {
+    const who = (state?.admitted ?? []).find((p) => p.id === participantId);
+    if (askingIds.has(participantId)) return;
+    const res = await roomFetch(code, '/unmute-ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ participantId }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      const err = res ? await res.json().then((d: { error?: string }) => d?.error, () => undefined) : undefined;
+      setHudNotice(`${who?.displayName ? `${who.displayName}: ` : ''}${err || 'Could not ask them to unmute'}`);
+      return;
+    }
+    setAskingIds((cur) => new Set(cur).add(participantId));
+    // No answer arrives if the student left: stop waiting a little after their pop-up closes.
+    window.setTimeout(() => {
+      setAskingIds((cur) => {
+        if (!cur.has(participantId)) return cur;
+        const next = new Set(cur);
+        next.delete(participantId);
+        return next;
+      });
+    }, ASK_MS + 5000);
   }
 
   /**
@@ -2613,6 +2688,67 @@ function RoomInner({
       }
     });
   }, [camOn, turnCameraOn]);
+  // Unmute requests (Dec 3, #105): server-originated packets only.
+  const meIdRef = useRef<string | null>(null);
+  meIdRef.current = state?.me?.id ?? null;
+  const namesRef = useRef<Map<string, string>>(new Map());
+  namesRef.current = new Map((state?.admitted ?? []).map((p) => [p.id, p.displayName]));
+  useEffect(() => {
+    if (!room) return;
+    const onData = (payload: Uint8Array, participant?: { identity?: string }, _k?: unknown, topic?: string) => {
+      if (topic !== SIGNAL_TOPIC || senderKind(participant?.identity) !== 'server') return; // server only
+      let raw: unknown;
+      try {
+        raw = JSON.parse(new TextDecoder().decode(payload));
+      } catch {
+        return;
+      }
+      const pkt = decodeUnmutePacket(raw);
+      if (!pkt) return;
+      if (pkt.type === 'unmute-ask' && !isTeacher && pkt.participantId === meIdRef.current) {
+        setUnmuteAsk({ until: Math.min(pkt.until, Date.now() + ASK_MS) });
+      } else if (pkt.type === 'unmute-answer' && isTeacher) {
+        setAskingIds((cur) => {
+          if (!cur.has(pkt.participantId)) return cur;
+          const next = new Set(cur);
+          next.delete(pkt.participantId);
+          return next;
+        });
+        setHudNotice(unmuteAnswerNote(namesRef.current.get(pkt.participantId) || 'The student', pkt.answer));
+      }
+    };
+    room.on(RoomEvent.DataReceived, onData);
+    return () => {
+      room.off(RoomEvent.DataReceived, onData);
+    };
+  }, [room, isTeacher]);
+  const answerUnmute = useCallback(
+    (answer: UnmuteAnswer) => {
+      setUnmuteAsk(null);
+      void roomFetch(code, '/unmute-ask/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer }),
+      }).catch(() => undefined);
+    },
+    [code]
+  );
+  // The pop-up lapses after 30 s: the student stays muted and the teacher is told.
+  useEffect(() => {
+    if (!unmuteAsk) return;
+    const t = window.setTimeout(() => answerUnmute('timeout'), Math.max(0, unmuteAsk.until - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [unmuteAsk, answerUnmute]);
+  // Teacher left / locked the mic again while the pop-up is up: drop it quietly.
+  // Only a *change* to locked counts: the ask can arrive before this client's
+  // state poll has seen the unlock (the server already refused locked mics).
+  const wasMutedRef = useRef(effectiveMuted);
+  useEffect(() => {
+    const lockedNow = effectiveMuted && !wasMutedRef.current;
+    wasMutedRef.current = effectiveMuted;
+    if (unmuteAsk && (lockedNow || micLockedNoTeacher)) setUnmuteAsk(null);
+  }, [unmuteAsk, effectiveMuted, micLockedNoTeacher]);
+
   const controlsProps = {
     micOn: micOn && !effectiveMuted,
     camOn,
@@ -2704,6 +2840,44 @@ function RoomInner({
     onCycleDataSaver: isTeacher ? undefined : () => setDataSaver(nextDataSaver(dataSaver)),
   };
   const withDrawing = (node: ReactNode) => node;
+
+  const unmuteAskEl = !isTeacher && unmuteAsk ? (
+
+        <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 px-4" role="presentation">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="unmute-ask-title"
+            data-testid="unmute-ask"
+            className="w-full max-w-sm rounded-2xl border border-white/15 bg-ink-900 p-5 text-center shadow-2xl"
+          >
+            <p id="unmute-ask-title" className="text-base font-semibold text-white">
+              {ASK_TITLE}
+            </p>
+            <p className="mt-1 text-sm text-slate-300">Your microphone stays off unless you choose Unmute.</p>
+            <div className="mt-4 flex justify-center gap-3">
+              <button
+                type="button"
+                className="btn-primary px-4 py-2"
+                data-testid="unmute-ask-yes"
+                onClick={() => {
+                  // In the tap itself, so the browser can show its permission prompt.
+                  if (!micOn) controlsProps.onToggleMic();
+                  const perms = (navigator as Navigator & { permissions?: Permissions }).permissions;
+                  void (perms?.query({ name: 'microphone' as PermissionName }) ?? Promise.resolve(null))
+                    .catch(() => null)
+                    .then((st) => answerUnmute(st?.state === 'denied' ? 'blocked' : 'unmuted'));
+                }}
+              >
+                Unmute
+              </button>
+              <button type="button" className="btn-secondary px-4 py-2" data-testid="unmute-ask-no" onClick={() => answerUnmute('stayed')}>
+                Stay muted
+              </button>
+            </div>
+          </div>
+        </div>
+  ) : null;
 
   // —— Student path: always fullscreen stage + floating teacher cam + float chrome ——
   if (!isTeacher) {
@@ -2975,6 +3149,7 @@ function RoomInner({
             compact={compactViewport(viewport.w, viewport.h)}
           />
         </FloatingPanel>
+        {unmuteAskEl}
       </div>
     );
   }
@@ -3020,6 +3195,8 @@ function RoomInner({
       wbOpen={wbOpen}
       onMuteAll={() => void muteAllStudents()}
       onMute={(id, muted) => muteStudent(id, muted)}
+      onAskUnmute={(id) => void askUnmute(id)}
+      askingIds={askingIds}
       onPin={(id, on) => togglePin(id, on)}
       onLowerHand={(id) => lowerHand(id)}
       onAllowDrawing={(id) => allowDrawing(id)}

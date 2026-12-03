@@ -196,7 +196,11 @@ export function StudentViewStage({
           )}
         </>
       ) : camera ? (
-        <VideoTrack trackRef={camera} className="h-full w-full bg-black object-contain" />
+        // Whole picture with a blurred fill, like the small camera window (Dec 3).
+        <>
+          <TrackBackdrop trackRef={camera} />
+          <VideoTrack trackRef={camera} className="fit-video-fg" />
+        </>
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-3 text-center text-slate-400">
           <IconScreen size={compact ? 22 : 32} />

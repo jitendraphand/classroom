@@ -47,7 +47,9 @@ FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssl ca-certificates wget && rm -rf /var/lib/apt/lists/*
+# poppler-utils: pdftoppm / pdfinfo render whiteboard PDFs for devices whose
+# browser cannot (older iPads, Dec 3); run as the unprivileged app user with a time limit.
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends openssl ca-certificates wget poppler-utils && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 1001 nodejs && useradd --system --uid 1001 nextjs
 
 COPY --from=builder /app/public ./public

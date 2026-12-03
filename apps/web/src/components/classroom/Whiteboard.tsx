@@ -18,7 +18,7 @@ import { ConnectionState, RoomEvent, type RemoteParticipant } from 'livekit-clie
 import { MEETING_BAR_PX } from '@/lib/shareChrome';
 import { WhiteboardBoard } from '@/lib/whiteboard/WhiteboardBoard';
 import { setAssetUrlResolver } from '@/lib/whiteboard/render';
-import { SNAP_STORE_MS, WhiteboardSession, b64ToPackets, laserPacket, opsPackets, packetsToB64 } from '@/lib/whiteboard/session';
+import { SNAP_STORE_MS, WhiteboardSession, b64ToPackets, laserPacket, opsPackets, packetsToB64, typingPacket } from '@/lib/whiteboard/session';
 import { WB_TOPIC, cleanDoc, encodePacket, isOwnRelayEcho, studentOpAllowed, type Op, type Packet } from '@/lib/whiteboard/model';
 import { canPublishRoomData } from '@/lib/dataPublish';
 import { roomApiUrl, roomFetch } from '@/lib/classroomClient';
@@ -104,6 +104,16 @@ export function WhiteboardHost({
     },
     [code]
   );
+  // PDF the device could not open itself (older iPads): the server renders it (Dec 3, #108).
+  const pdfOnServer = useCallback(
+    async (file: Blob) => {
+      const res = await roomFetch(code, '/whiteboard/pdf', { method: 'POST', headers: { 'Content-Type': 'application/pdf' }, body: file });
+      const j = (await res.json().catch(() => null)) as { pages?: Array<{ id: string; w: number; h: number }>; total?: number; error?: string } | null;
+      if (!res.ok || !j?.pages?.length) throw new Error(j?.error || `Server could not open the PDF (${res.status})`);
+      return { pages: j.pages.map((p) => ({ src: `asset:${p.id}`, w: p.w, h: p.h })), total: j.total ?? j.pages.length };
+    },
+    [code]
+  );
   const session = useMemo(() => {
     // Survive a reload / rejoin of the teacher tab (the board lives here).
     try {
@@ -181,6 +191,18 @@ export function WhiteboardHost({
     [room]
   );
 
+  // Live text while the teacher types (Dec 3, #101): reliable, so the final
+  // "box closed" is never lost; at most ~8 a second.
+  const publishTyping = useCallback(
+    (t: { p: string; x: number; y: number; c: string; size: number; text: string } | null) => {
+      if (room.state !== ConnectionState.Connected) return;
+      void room.localParticipant
+        .publishData(typingPacket(identity, t) as Uint8Array<ArrayBuffer>, { reliable: true, topic: WB_TOPIC })
+        .catch(() => undefined);
+    },
+    [room, identity]
+  );
+
   // Keep the latest snapshot on the server too (Redis): a student whose request the
   // teacher's device cannot answer (teacher reconnecting, other web instance /
   // media node) still gets the board. At most once per SNAP_STORE_MS while it changes.
@@ -253,7 +275,7 @@ export function WhiteboardHost({
   return (
     <div className="fixed bottom-0 left-0 top-0 z-40 flex bg-[#0b0f14]" style={{ right: MEETING_BAR_PX, top: 0 }} data-testid="wb-host">
       <div className="relative min-w-0 flex-1">
-        <WhiteboardBoard session={session} mode="edit" identity={identity} onSend={(ops) => void publish(opsPackets(ops))} onLaser={publishLaser} onClose={stop} hideStop uploadImage={uploadImage} />
+        <WhiteboardBoard session={session} mode="edit" identity={identity} onSend={(ops) => void publish(opsPackets(ops))} onLaser={publishLaser} onTyping={publishTyping} onClose={stop} hideStop uploadImage={uploadImage} pdfOnServer={pdfOnServer} />
       </div>
     </div>
   );

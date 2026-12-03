@@ -61,7 +61,8 @@ test('#85 whiteboard Pause keeps the board for this class; Stop clears it', () =
 
 test('#87 share brings the shared surface forward and locks the class toolbar', () => {
   const room = src('components/classroom/ClassroomRoom.tsx');
-  assert.match(room, /setFocusBehavior\(surface === 'monitor' \? 'no-focus-change' : 'focus-captured-surface'\)/);
+  assert.match(room, /surface !== 'browser' && surface !== 'window'\)\) return stream;/);
+  assert.match(room, /controller\.setFocusBehavior\('focus-captured-surface'\)/);
   assert.match(room, /\.\.\.\(controller \? \{ controller \} : \{\}\)/);
   assert.match(room, /\{screenOn && \([\s\S]{0,700}data-testid="dock-sharing-lock"/);
 });

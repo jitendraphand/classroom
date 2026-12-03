@@ -3,7 +3,7 @@
  * by every side (teacher host, student viewer, admin preview).
  */
 import { decodeSnapshot, encodeSnapshot } from './codec';
-import { applyOp, ChunkAssembler, decodePacket, emptyDoc, encodePacket, LaserTrail, type Doc, type Op, type Packet } from './model';
+import { applyOp, ChunkAssembler, decodePacket, emptyDoc, encodePacket, LaserTrail, TYPING_STALE_MS, typingFromPacket, type Doc, type LiveTyping, type Op, type Packet } from './model';
 
 /** A stroke counts as growing for this long after its last points. */
 export const HOT_MS = 1500;
@@ -26,6 +26,8 @@ export class WhiteboardSession {
   /** Teacher's laser pointer (not part of the document; separate listeners, no board re-render). */
   readonly laser = new LaserTrail();
   private laserListeners = new Set<() => void>();
+  /** Text boxes others are typing in right now (author → preview). Not part of the document. */
+  readonly typing = new Map<string, LiveTyping>();
 
   constructor(doc?: Doc, ready = !!doc) {
     this.doc = doc ?? emptyDoc();
@@ -46,6 +48,23 @@ export class WhiteboardSession {
   addLaser(pts: number[], now = Date.now()) {
     this.laser.add(pts, now);
     this.laserListeners.forEach((fn) => fn());
+  }
+
+  /** Set or clear one author's live text (null = their box closed). Repaints like the laser. */
+  setTyping(by: string, t: LiveTyping | null) {
+    if (t) this.typing.set(by, t);
+    else if (!this.typing.delete(by)) return;
+    this.laserListeners.forEach((fn) => fn());
+  }
+
+  /** Live texts on page `pageId`, dropping stale ones. */
+  typingOn(pageId: string, now = Date.now()): LiveTyping[] {
+    const out: LiveTyping[] = [];
+    for (const [by, t] of this.typing) {
+      if (now - t.at > TYPING_STALE_MS) this.typing.delete(by);
+      else if (t.p === pageId) out.push(t);
+    }
+    return out;
   }
 
   private emit() {
@@ -99,6 +118,12 @@ export class WhiteboardSession {
     }
     if (p.t === 'ops' && Array.isArray(p.ops)) {
       this.apply(p.ops);
+      // The author's text arrived for real: drop their live preview.
+      if (p.by && p.ops.some((o) => o.k === 'add' && o.item?.k === 'text')) this.setTyping(p.by, null);
+      return null;
+    }
+    if (p.t === 'typing') {
+      if (typeof p.by === 'string' && p.by) this.setTyping(p.by, typingFromPacket(p));
       return null;
     }
     if (p.t === 'laser') {
@@ -116,6 +141,14 @@ export class WhiteboardSession {
   async snapshotPackets(): Promise<Uint8Array[]> {
     return encodePacket(await encodeSnapshot(this.doc));
   }
+}
+
+/** Live text-box contents (`text: null` when the box closes). */
+export function typingPacket(by: string, t: { p: string; x: number; y: number; c: string; size: number; text: string } | null): Uint8Array {
+  const body = t
+    ? { v: 1, t: 'typing', by, p: t.p, x: Math.round(t.x), y: Math.round(t.y), c: t.c, size: Math.round(t.size), text: t.text.slice(0, 2000) }
+    : { v: 1, t: 'typing', by, text: null };
+  return new TextEncoder().encode(JSON.stringify(body));
 }
 
 export function laserPacket(pts: number[]): Uint8Array {

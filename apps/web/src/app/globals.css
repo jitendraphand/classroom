@@ -667,6 +667,14 @@ input[type='time'].input {
     height: 100%;
     object-fit: contain;
   }
+  /* LiveKit's own rule (.lk-participant-media-video[data-lk-orientation=landscape]
+     { object-fit: cover }) out-ranks a plain utility class and crops the top and
+     bottom of a landscape camera in a box wider than 16:9 (Dec 3, admin live
+     view). These selectors are more specific, so "whole picture" wins. */
+  video.lk-participant-media-video.fit-video-fg,
+  video.lk-participant-media-video.object-contain {
+    object-fit: contain;
+  }
   .roster-actions {
     @apply ml-auto flex shrink-0 items-center gap-0.5;
   }
@@ -1034,6 +1042,22 @@ input[type='time'].input {
 @media (max-width: 960px) {
   .control-rail {
     --rail-btn: clamp(44px, min(8vh, 12vw), 52px);
+  }
+}
+/* Phone held sideways with the browser bars showing (Dec 3): only ~250px of
+   height. Size the buttons from the height so the whole column fits (mic at
+   the top, Leave at the bottom); scroll the column rather than cut it off. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .control-rail {
+    --rail-btn: clamp(30px, calc((100vh - 24px) / 8), 52px);
+    --rail-btn: clamp(30px, calc((100dvh - 24px) / 8), 52px);
+    gap: 2px;
+    padding: 3px;
+    max-height: calc(100vh - 8px);
+    max-height: calc(100dvh - 8px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
   }
 }
 .control-rail button {

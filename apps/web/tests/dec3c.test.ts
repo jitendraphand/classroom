@@ -12,7 +12,8 @@ test('#95 the class tab hides its floating video panel while sharing', () => {
 });
 
 test('#96 focus goes to the shared tab or window (not for the entire screen)', () => {
-  assert.match(room, /surface === 'monitor' \? 'no-focus-change' : 'focus-captured-surface'/);
+  assert.match(room, /surface !== 'browser' && surface !== 'window'\)\) return stream;/);
+  assert.match(room, /controller\.setFocusBehavior\('focus-captured-surface'\)/);
   assert.match(room, /attempt\.then\(decideFocus/);
   // The toolbar window takes focus when it opens; hand it back to the class tab.
   assert.match(hud, /styleControlDocument\(win, mountIn\(win\), 'pip'\)/);

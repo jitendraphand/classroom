@@ -93,7 +93,13 @@ export type Packet =
   | { v: 1; t: 'req'; to: string }
   | { v: 1; t: 'end' }
   /** Laser pointer: points of a fading trail, never stored in the board (lossy, best effort). */
-  | { v: 1; t: 'laser'; pts: number[] };
+  | { v: 1; t: 'laser'; pts: number[] }
+  /**
+   * Text being typed (Dec 3, #101): what is in the author's open text box,
+   * shown live to everyone; never stored in the board. `text: null` = the box
+   * closed (the real text, if any, arrives as an `add` op).
+   */
+  | { v: 1; t: 'typing'; by: string; p?: string; x?: number; y?: number; c?: string; size?: number; text: string | null };
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
@@ -601,4 +607,20 @@ export function contentBottom(page: Page): number {
     if (Number.isFinite(r.y + r.h)) b = Math.max(b, r.y + r.h);
   }
   return Math.min(BOARD_MAX_H, Math.ceil(b));
+}
+
+/** Live text-box contents from one author (see the `typing` packet). */
+export type LiveTyping = { p: string; x: number; y: number; c: string; size: number; text: string; at: number };
+/** A typing preview with no update for this long is dropped (sender gone). */
+export const TYPING_STALE_MS = 15_000;
+/** Longest previewed text (the real text item has its own limit). */
+export const TYPING_MAX_CHARS = 2000;
+
+/** Validate a received `typing` packet into a preview (or null = remove). */
+export function typingFromPacket(p: Extract<Packet, { t: 'typing' }>, now = Date.now()): LiveTyping | null {
+  if (typeof p.text !== 'string' || !p.text) return null;
+  if (typeof p.p !== 'string' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+  const c = typeof p.c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(p.c) ? p.c : '#111111';
+  const size = Math.min(400, Math.max(8, Number(p.size) || 24));
+  return { p: p.p, x: Number(p.x), y: Number(p.y), c, size, text: p.text.slice(0, TYPING_MAX_CHARS), at: now };
 }

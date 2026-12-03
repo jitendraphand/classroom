@@ -68,8 +68,9 @@ test('roster mic: locked / allowed / live, and what a click does', () => {
   assert.equal(noCam.state, 'locked');
   const allowed = rosterMicState({ name: 'Asha', mutedByTeacher: false, micLive: false, camOn: true });
   assert.equal(allowed.state, 'allowed');
-  assert.equal(allowed.action, 'mute');
-  assert.match(allowed.label, /allowed to unmute/);
+  // Dec 4 (#105): click 2 asks the student to unmute (never switches it on).
+  assert.equal(allowed.action, 'ask');
+  assert.match(allowed.label, /ask them to unmute/);
   const live = rosterMicState({ name: 'Asha', mutedByTeacher: false, micLive: true, camOn: true });
   assert.equal(live.state, 'live');
   assert.equal(live.action, 'mute');

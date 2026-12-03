@@ -45,7 +45,9 @@ test('LiveKit: the rule grants the microphone, but not camera publishing', () =>
 test('roster mic follows the rule', () => {
   const self = rosterMicState({ name: 'A', mutedByTeacher: true, micLive: false, camOn: true, rule: 'camera' });
   assert.equal(self.state, 'allowed');
-  assert.equal(self.disabled, true);
+  // Dec 3: one click unlocks so the next click can ask the student to unmute.
+  assert.equal(self.disabled, false);
+  assert.equal(self.action, 'allow');
   assert.match(self.label, /can unmute themselves/);
   assert.equal(rosterMicState({ name: 'A', mutedByTeacher: true, micLive: false, camOn: false, rule: 'camera' }).state, 'locked');
   assert.equal(rosterMicState({ name: 'A', mutedByTeacher: true, micLive: true, rule: 'anytime' }).action, 'mute');
