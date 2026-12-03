@@ -23,6 +23,8 @@ export const startClassSchema = z.discriminatedUnion('kind', [
     divisions: z.array(z.string().max(MAX_AUDIENCE_INPUT_LENGTH)).max(40).default([]),
     allDivisions: z.boolean().optional(),
     subject: z.string().max(80).optional(),
+    /** Web dashboard: answer 409 + `timetableMatch` when the teacher's timetabled class for this audience is open. */
+    checkTimetable: z.boolean().optional(),
     maxVisibleVideos: z.number().int().min(1).max(6).optional(),
   }),
 ]);

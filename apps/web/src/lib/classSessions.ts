@@ -2,7 +2,7 @@ import { academicYearForDate } from './academicYear';
 import type { ClassSession, Room } from '@prisma/client';
 import { prisma } from './db';
 import { audienceUnknownMessage } from './gradeMaster';
-import { audienceCampuses, canTeachAudience, formatAudienceOf, normalizeGrade, parseCampusList, parseDivisionList } from './grades';
+import { audienceCampuses, audiencesOverlap, canTeachAudience, formatAudienceOf, normalizeGrade, parseCampusList, parseDivisionList } from './grades';
 import { campusUnknownMessage } from './campusMaster';
 import { findOccurrence, occurrencesForDate } from './scheduleService';
 import { dateValue, formatHHMM, localDateOf, phaseOf, type Occurrence } from './schedule';
@@ -16,6 +16,31 @@ export class SessionError extends Error {
   constructor(message: string, public status = 400) {
     super(message);
   }
+}
+
+/** The teacher's own timetabled class is open now for (part of) this audience (Dec 3, #90). */
+export type TimetableMatch = { key: string; subject: string; startLabel: string; endLabel: string; audience: string };
+export class TimetableMatchError extends SessionError {
+  constructor(public match: TimetableMatch) {
+    super(`This is your ${match.startLabel} ${match.subject} class. Open it instead?`, 409);
+  }
+}
+
+/**
+ * The teacher's timetabled class that is open now (same 10-minute early window
+ * as students) and shares a campus-grade-division with this extra class.
+ */
+export async function matchingOpenOccurrence(
+  teacherId: string,
+  audience: { campus: string; campuses: string[]; grade: string; divisions: string[]; allDivisions: boolean },
+  now = new Date()
+): Promise<Occurrence | null> {
+  const tz = appTimeZone();
+  const early = earlyWindowMinutes();
+  const open = (await occurrencesForDate(localDateOf(now, tz), tz)).filter(
+    (o) => o.teacherId === teacherId && phaseOf(o, now, early) === 'open' && audiencesOverlap(o, audience)
+  );
+  return open.sort((a, b) => a.startMinute - b.startMinute)[0] ?? null;
 }
 
 type TeacherRef = { id: string; name: string; permanentCode?: string | null };
@@ -156,7 +181,16 @@ export async function startScheduledClass(teacher: TeacherRef, key: string, opts
 /** Ad-hoc class, only for the teacher's assigned grades/divisions. */
 export async function startAdHocClass(
   teacher: TeacherRef,
-  input: { campus?: string; campuses?: string[]; grade: string; divisions: string[] | string; allDivisions?: boolean; subject?: string },
+  input: {
+    campus?: string;
+    campuses?: string[];
+    grade: string;
+    divisions: string[] | string;
+    allDivisions?: boolean;
+    subject?: string;
+    /** Ask first when the teacher's own timetabled class for this audience is open now (web dashboard). */
+    checkTimetable?: boolean;
+  },
   opts: StartOpts = {}
 ) {
   // Any combination of the campuses the admin assigned (Nov 25).
@@ -202,6 +236,19 @@ export async function startAdHocClass(
       current.subject === subject
     ) {
       return openRoomForSession(teacher, current, opts);
+    }
+  }
+
+  if (input.checkTimetable) {
+    const occ = await matchingOpenOccurrence(teacher.id, { campus, campuses, grade, ...parsed });
+    if (occ) {
+      throw new TimetableMatchError({
+        key: occ.key,
+        subject: occ.subject,
+        startLabel: formatHHMM(occ.startMinute),
+        endLabel: formatHHMM(occ.endMinute),
+        audience: formatAudienceOf(occ),
+      });
     }
   }
 

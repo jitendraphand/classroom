@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getTeacherSession } from '@/lib/auth';
-import { SessionError, startAdHocClass, startScheduledClass } from '@/lib/classSessions';
+import { SessionError, TimetableMatchError, startAdHocClass, startScheduledClass } from '@/lib/classSessions';
 import { jsonError, jsonOk } from '@/lib/response';
 import { clampMaxVisible, sampleConfig } from '@/lib/sample';
 import { startClassSchema } from '@/lib/teacherStartSchema';
@@ -27,6 +27,7 @@ export async function POST(req: Request) {
     });
   } catch (e) {
     if (e instanceof z.ZodError) return jsonError(e.errors[0]?.message || 'Invalid input');
+    if (e instanceof TimetableMatchError) return jsonError(e.message, e.status, { timetableMatch: e.match });
     if (e instanceof SessionError) return jsonError(e.message, e.status);
     console.error(e);
     return jsonError('Could not start the class', 500);

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { SwitchViewButton } from '@/components/layout/SwitchViewButton';
 import { Badge } from '@/components/ui/Badge';
@@ -37,6 +37,64 @@ type ClassItem = {
   canStart: boolean;
   session: { id: string; startedAt: string | null; endedAt: string | null; live: boolean } | null;
 };
+type TimetableMatch = { key: string; subject: string; startLabel: string; endLabel: string; audience: string };
+
+/**
+ * Asked when an extra class would cover the teacher's own timetabled class that
+ * is open now (Dec 3, #90): opening the timetabled one keeps attendance and the
+ * admin's late board right.
+ */
+function TimetableMatchDialog({
+  match,
+  onOpen,
+  onExtra,
+  onClose,
+}: {
+  match: TimetableMatch;
+  onOpen: () => void;
+  onExtra: () => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="confirm-dialog w-[min(92vw,28rem)] rounded-2xl border border-white/10 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-black/60"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      aria-labelledby="tt-match-title"
+      data-testid="timetable-match"
+    >
+      <div className="space-y-4 p-5">
+        <h2 id="tt-match-title" className="font-display text-lg font-semibold text-white">
+          This is your {formatTime(match.startLabel)} {match.subject} class. Open it instead?
+        </h2>
+        <p className="text-sm text-slate-300">
+          {match.subject} · {match.audience} · {formatTime(match.startLabel)}–{formatTime(match.endLabel)}. Opening it keeps
+          attendance with the timetable and you won&apos;t show as late.
+        </p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="secondary" onClick={onExtra} data-testid="timetable-match-extra">
+            Start extra class anyway
+          </Button>
+          <Button onClick={onOpen} data-testid="timetable-match-open" autoFocus>
+            Open my {formatTime(match.startLabel)} class
+          </Button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 type Schedule = {
   timezone: string;
   earlyMinutes: number;
@@ -140,6 +198,7 @@ export default function TeacherDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [adhoc.grade, adhoc.campuses.join(','), gradeDivs.length, wholeGrade]);
   const [adhocError, setAdhocError] = useState('');
+  const [ttMatch, setTtMatch] = useState<{ match: TimetableMatch; body: Record<string, unknown> } | null>(null);
 
   async function go(code: string) {
     await claimTeacherTab(code);
@@ -150,10 +209,15 @@ export default function TeacherDashboard() {
     setLastStart(id);
     setBusy(id);
     setError('');
-    const { ok, data } = await api<{ code: string }>('/api/teacher/sessions/start', {
+    const { ok, data } = await api<{ code: string; timetableMatch?: TimetableMatch }>('/api/teacher/sessions/start', {
       // No camera-count choice at start (Nov 29): the video panel's 2/4/6 button sets it in class.
       body,
     });
+    if (!ok && data.timetableMatch) {
+      setBusy(null);
+      setTtMatch({ match: data.timetableMatch, body });
+      return;
+    }
     if (!ok) {
       void exitFullscreenIfActive();
       setBusy(null);
@@ -183,6 +247,8 @@ export default function TeacherDashboard() {
         divisions,
         allDivisions: adhoc.all,
         subject: adhoc.subject || undefined,
+        // Ask first when this is really the teacher's timetabled class (#90).
+        checkTimetable: true,
       },
       'adhoc'
     );
@@ -246,6 +312,26 @@ export default function TeacherDashboard() {
         <p className="mb-4 rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-danger-fg" role="alert">
           {error}
         </p>
+      )}
+
+      {ttMatch && (
+        <TimetableMatchDialog
+          match={ttMatch.match}
+          onClose={() => {
+            setTtMatch(null);
+            void exitFullscreenIfActive();
+          }}
+          onOpen={() => {
+            const key = ttMatch.match.key;
+            setTtMatch(null);
+            void start({ kind: 'scheduled', key }, key);
+          }}
+          onExtra={() => {
+            const body = { ...ttMatch.body, checkTimetable: false };
+            setTtMatch(null);
+            void start(body, 'adhoc');
+          }}
+        />
       )}
 
       {schedule?.active && (
