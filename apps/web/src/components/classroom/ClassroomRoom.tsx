@@ -622,7 +622,21 @@ function captureScreen(videoMode = false): Promise<MediaStream> {
     navigator.mediaDevices.getDisplayMedia({ video: true, audio: !safari ? SCREEN_SHARE_AUDIO_CAPTURE : false });
   if (safari) return bare();
 
+  // Bring the shared tab / window to the front when the share starts (Dec 3).
+  // Chrome / Edge 109+; an entire screen has nothing to focus.
+  let controller: unknown;
+  try {
+    const CC = (window as unknown as { CaptureController?: new () => { setFocusBehavior?: (b: string) => void } }).CaptureController;
+    if (CC) {
+      const c = new CC();
+      c.setFocusBehavior?.('focus-captured-surface');
+      controller = c;
+    }
+  } catch {
+    controller = undefined;
+  }
   const withHints = {
+    ...(controller ? { controller } : {}),
     video: { ...screenShare().capture, ...shareProfile(videoMode).capture },
     // Tab audio (any Chromium OS) or system audio (entire screen, Windows /
     // ChromeOS). The picker shows a "Share audio" checkbox; unticked = no track.
@@ -3484,6 +3498,20 @@ function RoomInner({
       {/* Bottom dock — hidden while the whiteboard meeting bar owns these actions. */}
       {!wbOpen && (
       <footer data-float-bound="bottom" data-testid="teacher-dock" className="relative z-[80] flex shrink-0 items-center gap-2 border-t border-white/[0.06] bg-surface-1/90 px-3 py-2.5 backdrop-blur-xl sm:px-4">
+        {screenOn && (
+          // While sharing (Dec 3) the class is run from the share toolbar: this
+          // toolbar is covered (the share card above keeps Stop sharing).
+          <div
+            className="absolute inset-0 z-10 flex items-center justify-center gap-3 bg-surface-1/95 px-3 text-sm text-slate-200 backdrop-blur"
+            data-testid="dock-sharing-lock"
+            role="status"
+          >
+            <span className="flex items-center gap-2">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-red-500" aria-hidden />
+              You&apos;re sharing. Use the share toolbar to run the class.
+            </span>
+          </div>
+        )}
         <div className="shrink-0">{teacherInfoEl('up')}</div>
         <div className="min-w-0 flex-1">
         <Controls

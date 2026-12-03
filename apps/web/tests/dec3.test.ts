@@ -58,3 +58,10 @@ test('#85 whiteboard Pause keeps the board for this class; Stop clears it', () =
   assert.match(room, /onPauseWhiteboard=\{\(\) => \{[\s\S]{0,160}setWbPaused\(true\);\s*closeWhiteboard\(\);/);
   assert.match(src('components/classroom/Controls.tsx'), /Resume the paused whiteboard \(same board\)/);
 });
+
+test('#87 share brings the shared surface forward and locks the class toolbar', () => {
+  const room = src('components/classroom/ClassroomRoom.tsx');
+  assert.match(room, /setFocusBehavior\?\.\('focus-captured-surface'\)/);
+  assert.match(room, /\.\.\.\(controller \? \{ controller \} : \{\}\)/);
+  assert.match(room, /\{screenOn && \([\s\S]{0,300}data-testid="dock-sharing-lock"/);
+});
