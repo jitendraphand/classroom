@@ -44,6 +44,8 @@ type Props = {
   /** Teacher: open/close the whiteboard (shared with students over data channels). */
   onToggleWhiteboard?: () => void;
   whiteboardOn?: boolean;
+  /** A paused board this class can reopen as it was (Dec 3). */
+  whiteboardPaused?: boolean;
   onLeave: () => void;
   isTeacher?: boolean;
   onEnd?: () => void;
@@ -109,6 +111,7 @@ export function Controls({
   onToggleScreen,
   onToggleWhiteboard,
   whiteboardOn,
+  whiteboardPaused = false,
   onLeave,
   isTeacher,
   onEnd,
@@ -253,9 +256,30 @@ export function Controls({
         )}
 
         {onToggleWhiteboard && (
-          <Tool caption="Whiteboard" show={captions} wide={wide}>
-          <IconButton label={whiteboardOn ? 'Stop whiteboard sharing' : 'Share a whiteboard (students see it live)'} active={!!whiteboardOn} onClick={onToggleWhiteboard}>
-            <IconBoard />
+          <Tool caption={whiteboardPaused ? 'Resume board' : 'Whiteboard'} show={captions} wide={wide}>
+          <IconButton
+            label={
+              whiteboardOn
+                ? 'Stop whiteboard sharing'
+                : whiteboardPaused
+                  ? 'Resume the paused whiteboard (same board)'
+                  : 'Share a whiteboard (students see it live)'
+            }
+            active={!!whiteboardOn}
+            onClick={onToggleWhiteboard}
+          >
+            <span className="relative inline-flex">
+              <IconBoard />
+              {whiteboardPaused && !whiteboardOn && (
+                <span
+                  className="absolute -right-2 -top-1.5 flex h-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[8px] font-bold text-ink-950"
+                  data-testid="wb-paused-badge"
+                  aria-hidden
+                >
+                  ❚❚
+                </span>
+              )}
+            </span>
           </IconButton>
           </Tool>
         )}

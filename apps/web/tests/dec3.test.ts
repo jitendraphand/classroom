@@ -42,3 +42,19 @@ test('#84 whiteboard text box keeps focus after the opening click', () => {
   assert.match(wb, /ref=\{textRef\}/);
   assert.match(wb, /performance\.now\(\) - textOpenedAt\.current < 400/);
 });
+
+test('#85 whiteboard Pause keeps the board for this class; Stop clears it', () => {
+  const bar = src('components/classroom/MeetingBar.tsx');
+  assert.match(bar, /function StopOrPause/);
+  assert.match(bar, /onPointerEnter=\{show\}/);
+  assert.match(bar, /data-testid="wbm-pause"/);
+  assert.match(bar, /data-testid="wbm-stop-confirm"/);
+  const wb = src('components/classroom/Whiteboard.tsx');
+  assert.match(wb, /export function forgetBoardOfOtherClass/);
+  assert.match(wb, /if \(!stoppedRef\.current\) save\(\);/);
+  assert.match(wb, /stoppedRef\.current = true;\s*clearSavedBoard\(code\);/);
+  const room = src('components/classroom/ClassroomRoom.tsx');
+  assert.match(room, /forgetBoardOfOtherClass\(code, state\.classInfo\?\.classSessionId\)/);
+  assert.match(room, /onPauseWhiteboard=\{\(\) => \{[\s\S]{0,160}setWbPaused\(true\);\s*closeWhiteboard\(\);/);
+  assert.match(src('components/classroom/Controls.tsx'), /Resume the paused whiteboard \(same board\)/);
+});

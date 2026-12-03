@@ -7,7 +7,7 @@
  * has them), and no Mute all or annotate menu (both live in the roster: Mute
  * all at its top, the pen button by each student's name).
  */
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { notifyFloatBounds } from './FloatingPanel';
 import { IconCam, IconCamOff, IconChat, IconMic, IconMicOff, IconScreen, IconUsers, IconVideo } from '@/components/ui/Icons';
 import { FlyoutBar, barBtn, type FlyoutGroup } from '@/lib/whiteboard/FlyoutBar';
@@ -31,6 +31,7 @@ export function WhiteboardMeetingBar({
   videosOn,
   onToggleVideos,
   onStopWhiteboard,
+  onPauseWhiteboard,
 }: {
   micOn: boolean;
   onToggleMic: () => void;
@@ -48,6 +49,8 @@ export function WhiteboardMeetingBar({
   videosOn: boolean;
   onToggleVideos: () => void;
   onStopWhiteboard: () => void;
+  /** Close for now, keep the board for this class (Dec 3). */
+  onPauseWhiteboard?: () => void;
 }) {
   // Floats (roster, chat, videos, spotlight) re-clamp left of this bar when it
   // appears and spread back when it goes (Nov 25).
@@ -112,9 +115,7 @@ export function WhiteboardMeetingBar({
         </div>
       ) : null}
       <span style={{ flex: 1 }} />
-      <button type="button" style={barBtn(false, { background: '#b91c1c', width: 40 })} title="Stop whiteboard sharing" aria-label="Stop whiteboard sharing" data-testid="wbm-stop" onClick={onStopWhiteboard}>
-        <IconScreen size={18} />
-      </button>
+      <StopOrPause onStop={onStopWhiteboard} onPause={onPauseWhiteboard} />
     </>
   );
   return (
@@ -127,6 +128,72 @@ export function WhiteboardMeetingBar({
         tail={tail}
         style={{ height: '100%', width: MEETING_BAR_PX, boxSizing: 'border-box', borderLeft: '1px solid #ffffff1f', borderRadius: 0 }}
       />
+    </div>
+  );
+}
+
+/**
+ * The red Stop button (Dec 3): hovering or clicking it offers Pause (close
+ * for now, the Whiteboard button reopens this same board during the class)
+ * or Stop (close and clear the board).
+ */
+function StopOrPause({ onStop, onPause }: { onStop: () => void; onPause?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const closeT = useRef<number | null>(null);
+  const keep = () => {
+    if (closeT.current !== null) window.clearTimeout(closeT.current);
+    closeT.current = null;
+  };
+  const show = () => {
+    keep();
+    setOpen(true);
+  };
+  const hideSoon = () => {
+    keep();
+    closeT.current = window.setTimeout(() => setOpen(false), 350);
+  };
+  useEffect(() => () => keep(), []);
+  if (!onPause) {
+    return (
+      <button type="button" style={barBtn(false, { background: '#b91c1c', width: 40 })} title="Stop whiteboard sharing" aria-label="Stop whiteboard sharing" data-testid="wbm-stop" onClick={onStop}>
+        <IconScreen size={18} />
+      </button>
+    );
+  }
+  const item = (bg: string) => ({
+    display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '8px 10px', border: 0, borderRadius: 8,
+    background: bg, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', textAlign: 'left' as const, whiteSpace: 'nowrap' as const,
+  });
+  return (
+    <div style={{ position: 'relative' }} onPointerEnter={show} onPointerLeave={hideSoon}>
+      <button
+        type="button"
+        style={barBtn(open, { background: '#b91c1c', width: 40 })}
+        title="Pause or stop the whiteboard"
+        aria-label="Pause or stop the whiteboard"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="wbm-stop"
+        onClick={() => (open ? setOpen(false) : show())}
+      >
+        <IconScreen size={18} />
+      </button>
+      {open && (
+        <div
+          role="menu"
+          data-testid="wbm-stop-menu"
+          style={{ position: 'absolute', right: 'calc(100% + 8px)', bottom: 0, width: 230, padding: 6, borderRadius: 12, background: '#0d1219', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 10px 30px rgba(0,0,0,0.45)', display: 'grid', gap: 4, zIndex: 5 }}
+        >
+          <button type="button" role="menuitem" data-testid="wbm-pause" style={item('#1e293b')} onClick={() => { setOpen(false); onPause(); }}>
+            ❚❚ Pause
+            <span style={{ fontWeight: 400, fontSize: 11, color: '#94a3b8' }}>keep this board</span>
+          </button>
+          <button type="button" role="menuitem" data-testid="wbm-stop-confirm" style={item('#b91c1c')} onClick={() => { setOpen(false); onStop(); }}>
+            ■ Stop
+            <span style={{ fontWeight: 400, fontSize: 11, color: '#fecaca' }}>clear the board</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

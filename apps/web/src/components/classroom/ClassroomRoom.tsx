@@ -69,7 +69,7 @@ import { useDrawingActions } from './drawActions';
 import { WhiteboardMeetingBar } from './MeetingBar';
 import { MEETING_BAR_PX, SHARE_POSITION_NOTICE_KEY, inlineShareDockHint, sharePositionNoticeOpen } from '@/lib/shareChrome';
 import { ZoomPanSurface } from './ZoomPanSurface';
-import { WhiteboardHost, WhiteboardViewer, hasSavedBoard } from './Whiteboard';
+import { WhiteboardHost, WhiteboardViewer, forgetBoardOfOtherClass, hasSavedBoard } from './Whiteboard';
 import { useChatThread } from './chatThread';
 // Chat UI loads on first open (the thread hook above keeps unread counts live).
 const ChatView = dynamic(() => import('./Chat').then((m) => m.ChatView), { ssr: false });
@@ -2156,6 +2156,8 @@ function RoomInner({
 
   // Whiteboard (teacher): exclusive with the screen share.
   const [wbOpen, setWbOpen] = useState(false);
+  /** Paused board (Dec 3): kept for this class; the Whiteboard button reopens it. */
+  const [wbPaused, setWbPaused] = useState(false);
   /** Student videos stay up when the board opens. The meeting bar can hide them. */
   const [wbVideosOn, setWbVideosOn] = useState(true);
   /** In-tab class panel while sharing without a separate videos window. */
@@ -2165,7 +2167,12 @@ function RoomInner({
   useEffect(() => {
     if (!isTeacher || !state || wbChecked.current) return;
     wbChecked.current = true;
-    if (!state.whiteboard) return;
+    // A board saved in this tab belongs to its own class only.
+    forgetBoardOfOtherClass(code, state.classInfo?.classSessionId);
+    if (!state.whiteboard) {
+      if (hasSavedBoard(code)) setWbPaused(true);
+      return;
+    }
     if (hasSavedBoard(code)) setWbOpen(true);
     else void roomFetch(code, '/whiteboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'off' }) });
   }, [isTeacher, state, code]);
@@ -2176,6 +2183,12 @@ function RoomInner({
     if (!opts?.keepParkedShare) void releaseParkedShare();
     void roomFetch(code, '/whiteboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'off' }) });
   }, [code, releaseParkedShare]);
+  /** Stop: students stop seeing it and the board is cleared. */
+  const stopWhiteboard = useCallback(() => {
+    setWbPaused(false);
+    if (wbStopRef.current) wbStopRef.current();
+    else closeWhiteboard();
+  }, [closeWhiteboard]);
 
   const serverCap = state?.maxVisibleVideos;
 
@@ -2561,9 +2574,11 @@ function RoomInner({
       void toggleScreen();
     },
     whiteboardOn: wbOpen,
+    whiteboardPaused: wbPaused && !wbOpen,
     onToggleWhiteboard: isTeacher
       ? () => {
           if (wbOpen) return closeWhiteboard();
+          setWbPaused(false);
           void roomFetch(code, '/whiteboard', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -3059,6 +3074,7 @@ function RoomInner({
         <WhiteboardHost
           code={code}
           identity={localParticipant.identity}
+          classSessionId={state?.classInfo?.classSessionId ?? null}
           onClose={() => setWbOpen(false)}
           stopRef={wbStopRef}
         />
@@ -3456,9 +3472,11 @@ function RoomInner({
           info={teacherInfoEl('left')}
           videosOn={wbVideosOn}
           onToggleVideos={() => setWbVideosOn((v) => !v)}
-          onStopWhiteboard={() => {
-            if (wbStopRef.current) wbStopRef.current();
-            else closeWhiteboard();
+          onStopWhiteboard={stopWhiteboard}
+          onPauseWhiteboard={() => {
+            // Students stop seeing it; this tab keeps the board for this class.
+            setWbPaused(true);
+            closeWhiteboard();
           }}
         />
       )}

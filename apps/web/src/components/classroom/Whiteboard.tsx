@@ -33,6 +33,34 @@ export function useAssetUrls(assetUrl: ((id: string) => string) | undefined) {
 }
 
 export const wbStoreKey = (code: string) => `wb_doc_${code.toUpperCase()}`;
+/** Which class (ClassSession id) the saved board belongs to (Dec 3). */
+export const wbOwnerKey = (code: string) => `wb_owner_${code.toUpperCase()}`;
+/**
+ * A paused (or reload-saved) board belongs to one class only: drop it when the
+ * same class code is reopened as a new class.
+ */
+export function forgetBoardOfOtherClass(code: string, classSessionId: string | null | undefined) {
+  if (!classSessionId) return;
+  try {
+    const owner = sessionStorage.getItem(wbOwnerKey(code));
+    if (owner && owner !== classSessionId) {
+      sessionStorage.removeItem(wbStoreKey(code));
+      sessionStorage.removeItem(wbOwnerKey(code));
+    }
+    if (!owner && sessionStorage.getItem(wbStoreKey(code))) sessionStorage.removeItem(wbStoreKey(code));
+  } catch {
+    /* ignore */
+  }
+}
+/** Stop: forget the board (Pause keeps it for this class). */
+export function clearSavedBoard(code: string) {
+  try {
+    sessionStorage.removeItem(wbStoreKey(code));
+    sessionStorage.removeItem(wbOwnerKey(code));
+  } catch {
+    /* ignore */
+  }
+}
 /** A board saved by this tab (reload / rejoin while the whiteboard was open). */
 export function hasSavedBoard(code: string): boolean {
   try {
@@ -54,11 +82,14 @@ export function filterRelayed(session: WhiteboardSession, p: Packet & { by?: str
 export function WhiteboardHost({
   code,
   identity,
+  classSessionId,
   onClose,
   stopRef,
 }: {
   code: string;
   identity: string;
+  /** Class the board belongs to; a paused board is kept for this class only. */
+  classSessionId?: string | null;
   onClose: () => void;
   stopRef?: { current: (() => void) | null };
 }) {
@@ -84,22 +115,31 @@ export function WhiteboardHost({
     }
     return new WhiteboardSession(undefined, true);
   }, [code]);
+  const stoppedRef = useRef(false);
+  const ownerRef = useRef(classSessionId);
+  ownerRef.current = classSessionId;
   useEffect(() => {
     let t: number | null = null;
+    const save = () => {
+      try {
+        sessionStorage.setItem(wbStoreKey(code), JSON.stringify(session.doc));
+        if (ownerRef.current) sessionStorage.setItem(wbOwnerKey(code), ownerRef.current);
+      } catch {
+        /* quota (large images): keep going without persistence */
+      }
+    };
     const off = session.subscribe(() => {
       if (t !== null) return;
       t = window.setTimeout(() => {
         t = null;
-        try {
-          sessionStorage.setItem(wbStoreKey(code), JSON.stringify(session.doc));
-        } catch {
-          /* quota (large images): keep going without persistence */
-        }
+        save();
       }, 1000);
     });
     return () => {
       off();
       if (t !== null) window.clearTimeout(t);
+      // Pause / leave: keep the last second of writing too. Stop clears it.
+      if (!stoppedRef.current) save();
     };
   }, [session, code]);
 
@@ -201,11 +241,8 @@ export function WhiteboardHost({
   }, [room, code, session, sendSnapshot]);
 
   const stop = useCallback(() => {
-    try {
-      sessionStorage.removeItem(wbStoreKey(code));
-    } catch {
-      /* ignore */
-    }
+    stoppedRef.current = true;
+    clearSavedBoard(code);
     void roomFetch(code, '/whiteboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'off' }) });
     onClose();
   }, [code, onClose]);
