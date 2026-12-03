@@ -200,6 +200,38 @@ docker compose down -v
 - [ ] Join links show the public IP, not localhost
 
 
+## Upgrading an existing server (2026-12-03)
+
+This release brings the e-Gurukul name and logo, Pause for the whiteboard,
+clearer spotlight markers, substitution merges, divisions per campus and the
+"open your timetabled class instead?" question. It has two small database
+migrations (new columns only, nothing changed or deleted); the web container
+applies them by itself when it starts. There is no LiveKit or Caddy change.
+
+```bash
+cd classroom
+git checkout infra/Caddyfile   # HTTPS servers only (see the 2026-12-02 notes)
+git pull
+docker compose --profile tls up --build -d   # HTTPS servers
+# or, bare-IP servers:
+docker compose up --build -d
+```
+
+After the upgrade (admin):
+- **Grades & divisions:** every division starts with no campus, shown as
+  "campus?" with a count at the top of the page, and still appears on every
+  campus. Press the pin (📍) on each division and tick the campuses that have
+  it. From then on that campus's lists show only its own divisions.
+- **Substitution merges:** when a substitute already teaches the same grade
+  at that time, saving the one-off change offers *Merge into their class*.
+  Removing the change later separates the classes again.
+
+Notes:
+- Rebuild during a quiet time, as before.
+- The Windows and Android apps keep working unchanged with this server.
+- Check: sign in (the e-Gurukul logo shows), open Admin → Grades & divisions
+  and see the "campus?" markers.
+
 ## Upgrading an existing server (2026-12-02)
 
 This release brings mic rules, up to 4 spotlights, file sharing in chat, the
