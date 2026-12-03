@@ -46,6 +46,8 @@ type Override = {
   originalTeacherId?: string | null;
   originalTeacherName?: string | null;
   label?: string | null;
+  /** Merged into this class that day (substitution merge). */
+  mergedInto?: string | null;
   audience: string | null;
   subject: string | null;
   start: string | null;
@@ -242,7 +244,7 @@ function TimetableEditor() {
     void load();
   }
 
-  async function saveOverride(e: React.FormEvent, force = false) {
+  async function saveOverride(e: React.FormEvent, force = false, mergeInto: string | null = null) {
     e.preventDefault?.();
     setError('');
     setNotice('');
@@ -268,15 +270,30 @@ function TimetableEditor() {
       note: ov.note || null,
       academicYear: ovYear || undefined,
       force,
+      mergeInto,
     };
-    const { ok, data } = await api<{ canForce?: boolean }>('/api/admin/timetable/overrides', { body });
+    const { ok, data } = await api<{ canForce?: boolean; canMerge?: boolean; mergeInto?: string; mergeLabel?: string }>(
+      '/api/admin/timetable/overrides',
+      { body }
+    );
     if (!ok) {
+      // The substitute teaches the same grade then (Dec 3, #89): offer to merge the classes.
+      if (data.canMerge && data.mergeInto) {
+        const go = await confirm({
+          title: 'Merge into their class?',
+          body: `${data.error}\n\nThe students of this class join that class for ${ov.date}. Removing this change later separates them again.`,
+          confirmLabel: 'Merge into their class',
+          tone: 'primary',
+        });
+        if (go) return saveOverride(e, force, data.mergeInto);
+        return;
+      }
       if (data.canForce && (await confirm({ title: 'Save anyway?', body: data.error, confirmLabel: 'Save anyway', tone: 'primary' })))
         return saveOverride(e, true);
       setError(data.error || 'Could not save');
       return;
     }
-    setNotice('Change saved.');
+    setNotice(mergeInto ? 'Classes merged for that day.' : 'Change saved.');
     setOv({ ...ov, slotId: '', teacherId: '', campuses: [], grade: '', divisions: '', subject: '', start: '', end: '', note: '' });
     void load();
   }
@@ -690,7 +707,7 @@ function TimetableEditor() {
                 <div>
                   <span className="mr-2 text-slate-300">{formatDate(o.date)}</span>
                   <Badge tone={o.kind === 'CANCEL' ? 'danger' : o.kind === 'EXTRA' ? 'success' : 'warning'}>
-                    {o.kind === 'CANCEL' ? 'Cancelled' : o.kind === 'EXTRA' ? 'Extra' : o.label ?? modifyLabel(o)}
+                    {o.mergedInto ? 'Merged' : o.kind === 'CANCEL' ? 'Cancelled' : o.kind === 'EXTRA' ? 'Extra' : o.label ?? modifyLabel(o)}
                   </Badge>
                   <span className="ml-2 text-slate-300">
                     {o.slotLabel ?? `${o.subject} · ${o.audience}`}
@@ -700,6 +717,7 @@ function TimetableEditor() {
                       : ''}
                     {o.start ? ` · ${o.start}–${o.end ?? ''}` : ''}
                     {o.kind === 'MODIFY' && o.subject ? ` · ${o.subject}` : ''}
+                    {o.mergedInto ? ` · merged into ${o.mergedInto}` : ''}
                   </span>
                   {o.note && <span className="ml-2 text-slate-500">({o.note})</span>}
                 </div>

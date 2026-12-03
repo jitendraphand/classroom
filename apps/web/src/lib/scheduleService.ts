@@ -50,6 +50,7 @@ export function toOverrideLike(o: ScheduleOverride): OverrideLike {
     endMinute: o.endMinute,
     note: o.note,
     academicYear: o.academicYear || '',
+    mergeIntoKey: o.mergeIntoKey ?? null,
   };
 }
 

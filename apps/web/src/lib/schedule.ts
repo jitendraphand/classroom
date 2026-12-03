@@ -48,6 +48,20 @@ export type OverrideLike = {
   endMinute: number | null;
   note: string | null;
   academicYear?: string;
+  /** Merged into the class with this occurrence key that day (substitution merge). */
+  mergeIntoKey?: string | null;
+};
+
+/** A class merged into another one that day: what it was before the merge. */
+export type MergedPart = Audience & {
+  key: string;
+  overrideId: string;
+  slotId: string | null;
+  /** The class's own (timetabled) teacher; null for a merged extra class. */
+  originalTeacherId: string | null;
+  subject: string;
+  startMinute: number;
+  endMinute: number;
 };
 
 export type Occurrence = Audience & {
@@ -68,6 +82,8 @@ export type Occurrence = Audience & {
   extra: boolean;
   note: string | null;
   academicYear?: string;
+  /** Classes merged into this one that day (their divisions are already in the audience). */
+  mergedFrom?: MergedPart[];
 };
 
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -270,7 +286,77 @@ export function occurrencesOn(
       academicYear: o.academicYear || academicYearForDate(date),
     });
   }
-  return out.sort((a, b) => a.start.getTime() - b.start.getTime() || a.subject.localeCompare(b.subject));
+  return applyMerges(out, todays).sort((a, b) => a.start.getTime() - b.start.getTime() || a.subject.localeCompare(b.subject));
+}
+
+/**
+ * Pure: may `part` be merged into `target`? Same date and grade, the target
+ * covers the whole time of the part, and the target is not itself merged away.
+ * Campuses may differ (the class then covers both). Null when it may.
+ */
+export function mergeProblem(
+  part: { date: string; grade: string; startMinute: number; endMinute: number; key: string },
+  target: { date: string; grade: string; startMinute: number; endMinute: number; key: string } | null | undefined
+): string | null {
+  if (!target) return 'That class is not on the timetable that day.';
+  if (target.key === part.key) return 'A class cannot be merged into itself.';
+  if (target.date !== part.date) return 'Both classes must be on the same day.';
+  if (normalizeGrade(target.grade) !== normalizeGrade(part.grade))
+    return 'Classes can only be merged within the same grade.';
+  if (target.startMinute > part.startMinute || target.endMinute < part.endMinute)
+    return `The class merged into must cover the whole time (${formatHHMM(part.startMinute)}–${formatHHMM(part.endMinute)}).`;
+  return null;
+}
+
+function unionAudience(a: Audience, b: Audience): Audience {
+  const campuses = [...audienceCampuses(a)];
+  for (const c of audienceCampuses(b)) if (!campuses.includes(c)) campuses.push(c);
+  const all = a.allDivisions || b.allDivisions;
+  return {
+    campus: campuses[0] ?? a.campus,
+    campuses,
+    grade: a.grade,
+    divisions: all ? [] : [...new Set([...a.divisions, ...b.divisions])].sort(),
+    allDivisions: all,
+  };
+}
+
+/**
+ * Fold classes merged by a one-off change into the class they joined. A merge
+ * whose target is gone (cancelled, changed, not that day) or no longer fits
+ * leaves the class standing on its own with the substitute, so nothing is lost.
+ */
+function applyMerges(occs: Occurrence[], todays: OverrideLike[]): Occurrence[] {
+  const merging = new Map(todays.filter((o) => o.mergeIntoKey).map((o) => [o.id, o.mergeIntoKey!]));
+  if (!merging.size) return occs;
+  const byKey = new Map(occs.map((o) => [o.key, o]));
+  const gone = new Set<string>();
+  for (const occ of occs) {
+    const targetKey = occ.overrideId ? merging.get(occ.overrideId) : undefined;
+    if (!targetKey) continue;
+    const target = byKey.get(targetKey);
+    // No chains: a class that is itself merged away cannot take others.
+    if (!target || gone.has(target.key) || (target.overrideId && merging.has(target.overrideId))) continue;
+    if (target.teacherId !== occ.teacherId || mergeProblem(occ, target)) continue;
+    const part: MergedPart = {
+      campus: occ.campus,
+      campuses: audienceCampuses(occ),
+      grade: occ.grade,
+      divisions: occ.divisions,
+      allDivisions: occ.allDivisions,
+      key: occ.key,
+      overrideId: occ.overrideId!,
+      slotId: occ.slotId,
+      originalTeacherId: occ.originalTeacherId,
+      subject: occ.subject,
+      startMinute: occ.startMinute,
+      endMinute: occ.endMinute,
+    };
+    Object.assign(target, unionAudience(target, occ));
+    target.mergedFrom = [...(target.mergedFrom ?? []), part];
+    gone.add(occ.key);
+  }
+  return occs.filter((o) => !gone.has(o.key));
 }
 
 /** Occurrences for every date in [from, to] (inclusive). */

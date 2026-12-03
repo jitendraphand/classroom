@@ -64,8 +64,19 @@ export async function GET(req: Request) {
       effectiveTo: dateOnly(s.effectiveTo),
       academicYear: s.academicYear,
     }));
+  // "Merged into Maths 10:00–10:45 · Asha" for substitution merges (Dec 3, #89).
+  const slotById = new Map(slotRows.map((s) => [s.id, s]));
+  const extraById = new Map(overrideRows.filter((o) => o.kind === 'EXTRA').map((o) => [o.id, o]));
+  const mergedInto = (key: string | null) => {
+    if (!key) return null;
+    const [kind, id] = key.split(':');
+    const t = kind === 'slot' ? slotById.get(id ?? '') : kind === 'extra' ? extraById.get(id ?? '') : undefined;
+    if (!t || t.startMinute == null || t.endMinute == null || !t.teacherId) return 'another class';
+    return `${t.subject ?? 'Class'} ${formatHHMM(t.startMinute)}–${formatHHMM(t.endMinute)} · ${names.get(t.teacherId) ?? ''}`;
+  };
   const overrides = overrideRows.map((o) => ({
     id: o.id,
+    mergedInto: mergedInto(o.mergeIntoKey),
     kind: o.kind,
     date: dateOnly(o.date),
     slotId: o.slotId,

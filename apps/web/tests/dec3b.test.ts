@@ -41,3 +41,62 @@ test('#90 overlap: same grade and a shared campus and division', () => {
   assert.ok(!audiencesOverlap(slot, { campus: 'AIRPORT', grade: '7', divisions: ['A'], allDivisions: false }));
   assert.ok(!audiencesOverlap(slot, { campus: 'CITY', grade: '6', divisions: ['A'], allDivisions: false }));
 });
+
+// ------------------------------------------------------------ #89 merge
+import { mergeProblem, occurrencesOn, weekdayOf, type OverrideLike, type SlotLike } from '../src/lib/schedule';
+
+const DATE = '2026-12-07';
+const slot = (id: string, teacherId: string, div: string, start: number, end: number, campus = 'AIRPORT', grade = '6'): SlotLike => ({
+  id, teacherId, subject: `S-${id}`, weekday: weekdayOf(DATE), startMinute: start, endMinute: end,
+  effectiveFrom: null, effectiveTo: null, campus, campuses: [campus], grade, divisions: [div], allDivisions: false,
+});
+const merge = (slotId: string, teacherId: string, into: string): OverrideLike => ({
+  id: `ov-${slotId}`, kind: 'MODIFY', date: DATE, slotId, teacherId, campus: null, grade: null, divisions: [],
+  allDivisions: false, subject: null, startMinute: null, endMinute: null, note: null, mergeIntoKey: into,
+});
+const TZ = 'Asia/Kolkata';
+
+test('#89 a merged class joins the substitute\'s class and disappears on its own', () => {
+  const slots = [slot('a', 'T1', 'A', 600, 645), slot('b', 'T2', 'B', 600, 645)];
+  const occs = occurrencesOn(DATE, slots, [merge('a', 'T2', `slot:b:${DATE}`)], TZ);
+  assert.equal(occs.length, 1);
+  const b = occs[0]!;
+  assert.equal(b.teacherId, 'T2');
+  assert.deepEqual(b.divisions, ['A', 'B']);
+  assert.equal(b.mergedFrom?.[0]?.originalTeacherId, 'T1');
+  assert.equal(b.mergedFrom?.[0]?.subject, 'S-a');
+});
+
+test('#89 merging across campuses covers both campuses', () => {
+  const slots = [slot('a', 'T1', 'A', 600, 645, 'CITY'), slot('b', 'T2', 'B', 590, 650, 'AIRPORT')];
+  const [b] = occurrencesOn(DATE, slots, [merge('a', 'T2', `slot:b:${DATE}`)], TZ);
+  assert.deepEqual(b!.campuses, ['AIRPORT', 'CITY']);
+});
+
+test('#89 several classes merge into one; removing the change restores both', () => {
+  const slots = [slot('a', 'T1', 'A', 600, 645), slot('c', 'T3', 'C', 600, 645), slot('b', 'T2', 'B', 600, 645)];
+  const occs = occurrencesOn(DATE, slots, [merge('a', 'T2', `slot:b:${DATE}`), merge('c', 'T2', `slot:b:${DATE}`)], TZ);
+  assert.equal(occs.length, 1);
+  assert.deepEqual(occs[0]!.divisions, ['A', 'B', 'C']);
+  assert.equal(occurrencesOn(DATE, slots, [], TZ).length, 3);
+});
+
+test('#89 a merge that no longer fits leaves the class standing with the substitute', () => {
+  // Target cancelled: the class is held on its own by the substitute.
+  const slots = [slot('a', 'T1', 'A', 600, 645), slot('b', 'T2', 'B', 600, 645)];
+  const cancel: OverrideLike = { ...merge('b', 'T2', ''), id: 'cx', kind: 'CANCEL', teacherId: null, mergeIntoKey: null };
+  const occs = occurrencesOn(DATE, slots, [merge('a', 'T2', `slot:b:${DATE}`), cancel], TZ);
+  assert.equal(occs.length, 1);
+  assert.equal(occs[0]!.key, `slot:a:${DATE}`);
+  assert.equal(occs[0]!.teacherId, 'T2');
+});
+
+test('#89 merge rules: same grade, whole time covered', () => {
+  const part = { date: DATE, grade: '6', startMinute: 600, endMinute: 645, key: 'p' };
+  assert.equal(mergeProblem(part, { ...part, key: 't' }), null);
+  assert.equal(mergeProblem(part, { ...part, key: 't', startMinute: 590, endMinute: 660 }), null);
+  assert.match(mergeProblem(part, { ...part, key: 't', grade: '7' })!, /same grade/);
+  assert.match(mergeProblem(part, { ...part, key: 't', endMinute: 630 })!, /whole time/);
+  assert.match(mergeProblem(part, { ...part, key: 't', startMinute: 610 })!, /whole time/);
+  assert.match(mergeProblem(part, null)!, /not on the timetable/);
+});

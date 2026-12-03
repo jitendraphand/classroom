@@ -32,6 +32,8 @@ type ClassItem = {
   mine: boolean;
   substituteFor: string | null;
   coveredBy: string | null;
+  /** Merged into another teacher's class that day (substitution merge). */
+  mergedInto?: string | null;
   extra: boolean;
   note: string | null;
   canStart: boolean;
@@ -558,7 +560,7 @@ export default function TeacherDashboard() {
 
 function ClassRow({ c, tz, busy, onStart }: { c: ClassItem; tz?: string; busy: boolean; onStart: () => void }) {
   let status: React.ReactNode;
-  if (!c.mine) status = <Badge tone="neutral">Covered by {c.coveredBy}</Badge>;
+  if (!c.mine) status = <Badge tone="neutral">{c.mergedInto ? `Merged into ${c.mergedInto}` : `Covered by ${c.coveredBy}`}</Badge>;
   else if (c.session?.live) status = <Badge tone="success" pulse>Live</Badge>;
   else if (c.session?.endedAt && c.phase !== 'past') status = <Badge tone="neutral">Ended · can reopen</Badge>;
   else if (c.phase === 'open') status = <Badge tone="success">Open now</Badge>;

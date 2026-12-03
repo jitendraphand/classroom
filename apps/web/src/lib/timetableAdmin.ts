@@ -20,6 +20,7 @@ import {
   type OverrideLike,
   type SlotInput,
   type SlotLike,
+  mergeProblem,
 } from './schedule';
 import { loadSchedule, toSlotLike } from './scheduleService';
 import { audienceUnknownMessage } from './gradeMaster';
@@ -227,6 +228,12 @@ export const overrideBody = z.object({
   /** Admin's pick from the year dropdown; defaults from `date`. */
   academicYear: z.string().max(16).optional().nullable(),
   force: z.boolean().optional(),
+  /**
+   * Merge this class into the substitute's class at the same time (occurrence
+   * key from a 409 `canMerge` answer). Same grade; that class must cover the
+   * whole time; campuses may differ.
+   */
+  mergeInto: z.string().max(200).optional().nullable(),
 });
 export type OverrideBody = z.infer<typeof overrideBody>;
 
@@ -318,14 +325,36 @@ export async function createOverride(body: OverrideBody) {
     startMinute: body.kind === 'CANCEL' ? null : startMinute,
     endMinute: body.kind === 'CANCEL' ? null : endMinute,
     note: body.note?.trim() || null,
+    mergeIntoKey: null as string | null,
     academicYear:
       body.academicYear && isAcademicYearLabel(body.academicYear)
         ? body.academicYear
         : slot?.academicYear || academicYearForDate(body.date),
   };
 
-  // Conflict check on that date with the change applied.
-  if (body.kind !== 'CANCEL') {
+  if (body.mergeInto) {
+    if (body.kind === 'CANCEL') throw new TimetableError('A cancelled class cannot be merged');
+    if (!teacherId) throw new TimetableError('Pick the teacher whose class this one joins');
+    const { slots, overrides } = await loadSchedule(body.date, body.date);
+    const candidate: OverrideLike = { ...data, id: '__candidate__', date: body.date, kind: body.kind };
+    const others = overrides.filter((o) => !(data.slotId && o.slotId === data.slotId && o.kind !== 'EXTRA'));
+    const occs = occurrencesOn(body.date, slots, [...others, candidate], appTimeZone());
+    const partKey = body.kind === 'EXTRA' ? 'extra:__candidate__' : `slot:${data.slotId}:${body.date}`;
+    const part = occs.find((o) => o.key === partKey);
+    const target = occs.find((o) => o.key === body.mergeInto);
+    if (!part) throw new TimetableError('That class is not on the timetable that day');
+    const problem =
+      target && target.teacherId !== teacherId
+        ? 'That class belongs to another teacher. Pick its teacher as the substitute.'
+        : target?.overrideId && others.some((o) => o.id === target.overrideId && o.mergeIntoKey)
+          ? 'That class is itself merged into another class.'
+          : mergeProblem(part, target);
+    if (problem) throw new TimetableError(problem, 409, { conflict: 'merge' });
+    data.mergeIntoKey = target!.key;
+  }
+
+  // Conflict check on that date with the change applied (a merge has none: it joins the class).
+  if (body.kind !== 'CANCEL' && !data.mergeIntoKey) {
     const { slots, overrides } = await loadSchedule(body.date, body.date);
     const candidate: OverrideLike = { ...data, id: '__candidate__', date: body.date, kind: body.kind };
     const others = overrides.filter((o) => !(data.slotId && o.slotId === data.slotId && o.kind !== 'EXTRA'));
@@ -339,6 +368,17 @@ export async function createOverride(body: OverrideBody) {
       const other = t[0]!.find((o) => o.key !== changedKey)!;
       const who = names.get(other.teacherId) ?? 'The teacher';
       const what = body.kind === 'MODIFY' && teacherId ? `${who} (the substitute) is not free` : `${who} is not free`;
+      // Same grade and their class covers the whole time: offer to merge (Dec 3, #89).
+      const changed = t[0]!.find((o) => o.key === changedKey)!;
+      const mergedAway = other.overrideId && others.some((o) => o.id === other.overrideId && o.mergeIntoKey);
+      if (!mergedAway && !mergeProblem(changed, other)) {
+        throw new TimetableError(
+          `${what} on ${body.date} ${formatHHMM(effStart)}–${formatHHMM(effEnd)}: already teaching ${describeOcc(other, names)}. ` +
+            `Merge this class into it? Both groups then join ${who}'s class.`,
+          409,
+          { conflict: 'teacher', canMerge: true, mergeInto: other.key, mergeLabel: describeOcc(other, names) }
+        );
+      }
       throw new TimetableError(
         `${what} on ${body.date} ${formatHHMM(effStart)}–${formatHHMM(effEnd)}: already teaching ${describeOcc(other, names)}${
           other.extra ? ' (extra class)' : other.modified ? ' (one-off change)' : ''

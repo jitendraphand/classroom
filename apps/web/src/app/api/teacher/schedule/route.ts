@@ -27,7 +27,10 @@ export async function GET(req: Request) {
   const yearParam = new URL(req.url).searchParams.get('year') || '';
   const year = isAcademicYearLabel(yearParam) ? yearParam : undefined;
   const occs = (await occurrencesForRange(today, addDays(today, 6), tz, year)).filter(
-    (o) => o.teacherId === teacher.id || o.originalTeacherId === teacher.id
+    (o) =>
+      o.teacherId === teacher.id ||
+      o.originalTeacherId === teacher.id ||
+      !!o.mergedFrom?.some((p) => p.originalTeacherId === teacher.id)
   );
 
   const [sessions, room, assignments, master] = await Promise.all([
@@ -37,17 +40,49 @@ export async function GET(req: Request) {
     loadMaster(),
   ]);
   const byKey = new Map(occs.map((o) => [o.key, pickSessionForOccurrence(sessions, o.key)]));
-  const otherTeacherIds = [...new Set(occs.flatMap((o) => [o.teacherId, o.originalTeacherId]).filter((x): x is string => !!x && x !== teacher.id))];
+  const otherTeacherIds = [
+    ...new Set(
+      occs
+        .flatMap((o) => [o.teacherId, o.originalTeacherId, ...(o.mergedFrom ?? []).map((p) => p.originalTeacherId)])
+        .filter((x): x is string => !!x && x !== teacher.id)
+    ),
+  ];
   const names = new Map(
     (await prisma.teacher.findMany({ where: { id: { in: otherTeacherIds } }, select: { id: true, name: true } })).map((t) => [t.id, t.name])
   );
   const activeId = room && room.status !== 'ENDED' ? room.classSessionId : null;
 
-  const classes = occs.map((o) => {
+  const classes = occs.flatMap((o) => {
+    // My class was merged into another teacher's class that day (Dec 3, #89).
+    if (o.teacherId !== teacher.id && o.originalTeacherId !== teacher.id) {
+      const who = names.get(o.teacherId) ?? 'another teacher';
+      return (o.mergedFrom ?? [])
+        .filter((p) => p.originalTeacherId === teacher.id)
+        .map((p) => ({
+          key: p.key,
+          date: o.date,
+          subject: p.subject,
+          audience: formatAudienceOf(p),
+          start: o.start.toISOString(),
+          end: o.end.toISOString(),
+          startLabel: formatHHMM(p.startMinute),
+          endLabel: formatHHMM(p.endMinute),
+          opensAt: opensAt(o, early).toISOString(),
+          phase: phaseOf(o, now, early),
+          mine: false,
+          substituteFor: null,
+          coveredBy: who,
+          mergedInto: `${who}'s ${o.subject} class`,
+          extra: false,
+          note: `${o.subject} ${formatHHMM(o.startMinute)}–${formatHHMM(o.endMinute)} · ${formatAudienceOf(o)}`,
+          canStart: false,
+          session: null,
+        }));
+    }
     const s = byKey.get(o.key) ?? null;
     const phase = phaseOf(o, now, early);
     const mine = o.teacherId === teacher.id;
-    return {
+    return [{
       key: o.key,
       date: o.date,
       subject: o.subject,
@@ -62,12 +97,15 @@ export async function GET(req: Request) {
       substituteFor: mine && o.originalTeacherId ? names.get(o.originalTeacherId) ?? 'another teacher' : null,
       coveredBy: !mine ? names.get(o.teacherId) ?? 'another teacher' : null,
       extra: o.extra,
-      note: o.note,
+      mergedInto: null as string | null,
+      note: o.mergedFrom?.length
+        ? [o.note, `Also: ${o.mergedFrom.map((p) => `${p.subject} · ${formatAudienceOf(p)}`).join('; ')} (merged)`].filter(Boolean).join(' · ')
+        : o.note,
       canStart: mine && (phase === 'open' || (phase === 'past' && !!s?.startedAt && !s.endedAt)),
       session: s
         ? { id: s.id, startedAt: s.startedAt, endedAt: s.endedAt, live: activeId === s.id }
         : null,
-    };
+    }];
   });
 
   let active = null;

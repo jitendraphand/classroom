@@ -251,6 +251,10 @@ model ScheduleOverride {
   startMinute  Int?
   endMinute    Int?
   note         String?
+  /// MODIFY/EXTRA merged into another class that day (substitution merge, Dec 3):
+  /// the occurrence key of the substitute's class ("slot:<id>:<date>" / "extra:<id>").
+  /// This class is not held on its own; its divisions join that class.
+  mergeIntoKey String?
   /// India-style academic year label. Defaults from `date` when omitted.
   academicYear String         @default("")
   createdAt    DateTime       @default(now())
