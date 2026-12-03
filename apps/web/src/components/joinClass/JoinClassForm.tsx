@@ -6,6 +6,7 @@ import { BackLink, BrandLogo } from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import type { JoinFormOptions, JoinFormPrefill } from '@/lib/joinClassForm';
+import { divisionsForCampus } from '@/lib/joinDivisions';
 
 const FIRST_MAX = 50;
 const LAST_MAX = 50;
@@ -128,8 +129,8 @@ export function JoinClassForm({
   const [busy, setBusy] = useState(false);
 
   const divisions = useMemo(
-    () => (options && grade ? options.divisionsByGrade[grade] ?? [] : []),
-    [options, grade],
+    () => (options && grade ? divisionsForCampus(options.divisionsByGrade[grade] ?? [], campus) : []),
+    [options, grade, campus],
   );
   const available = Boolean(options && options.grades.length && options.campuses.length);
   const ready = Boolean(firstName.trim() && lastName.trim() && grade && campus && division);
@@ -157,9 +158,9 @@ export function JoinClassForm({
 
   useEffect(() => {
     if (!options || locked.division) return;
-    const list = options.divisionsByGrade[grade] ?? [];
+    const list = divisionsForCampus(options.divisionsByGrade[grade] ?? [], campus);
     setDivision((current) => (current && list.some((d) => d.name === current) ? current : ''));
-  }, [options, grade, locked.division]);
+  }, [options, grade, campus, locked.division]);
 
   function clearError() {
     if (error) setError(null);

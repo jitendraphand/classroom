@@ -3,15 +3,25 @@
  */
 import { ALL_DIVISIONS, displayDivision, normalizeDivision, normalizeGrade } from './grades';
 
-export type GradeOption = { name: string; label: string; divisions: { name: string; label: string }[] };
+/** `campuses`: where the division exists; empty/absent = every campus (not set yet). */
+export type GradeOption = { name: string; label: string; divisions: { name: string; label: string; campuses?: string[] }[] };
 export type MasterGrade = {
   id: string;
   name: string;
   label: string;
   sortOrder: number;
   active: boolean;
-  divisions: { id: string; name: string; label: string; active: boolean }[];
+  divisions: { id: string; name: string; label: string; active: boolean; campuses?: string[] }[];
 };
+
+/**
+ * Is this division offered on any of these campuses? A division whose campuses
+ * are not set yet is offered everywhere; no campus chosen yet shows them all.
+ */
+export function divisionOnCampuses(d: { campuses?: readonly string[] }, campuses: readonly string[] | null | undefined): boolean {
+  if (!d.campuses?.length || !campuses?.length) return true;
+  return campuses.some((c) => d.campuses!.includes(c));
+}
 
 /** A grade with its divisions as found in existing data. */
 export type CollectedGrade = { name: string; divisions: string[] };
@@ -73,7 +83,7 @@ export function activeOptions(master: MasterGrade[]): GradeOption[] {
       divisions: g.divisions
         .filter((d) => d.active)
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
-        .map((d) => ({ name: d.name, label: d.label })),
+        .map((d) => ({ name: d.name, label: d.label, ...(d.campuses?.length ? { campuses: d.campuses } : {}) })),
     }));
 }
 
@@ -219,7 +229,8 @@ export function teacherGradeChoices(
       if (md && !md.active) continue;
       list.set(d, md?.label ?? displayDivision(d));
     }
-    if (whole) for (const d of m?.divisions ?? []) if (d.active) list.set(d.name, d.label);
+    // Whole grade: the grade's divisions on this campus (Dec 3: divisions belong to a campus).
+    if (whole) for (const d of m?.divisions ?? []) if (d.active && divisionOnCampuses(d, [campus])) list.set(d.name, d.label);
     if (!whole && !list.size) continue;
     out.push({
       campus,

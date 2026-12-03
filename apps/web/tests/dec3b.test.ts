@@ -100,3 +100,51 @@ test('#89 merge rules: same grade, whole time covered', () => {
   assert.match(mergeProblem(part, { ...part, key: 't', startMinute: 610 })!, /whole time/);
   assert.match(mergeProblem(part, null)!, /not on the timetable/);
 });
+
+// ------------------------------------------------------------ #88 divisions per campus
+import { activeOptions, divisionOnCampuses, teacherGradeChoices, type MasterGrade } from '../src/lib/gradeMasterLogic';
+import { divisionsForCampus } from '../src/lib/joinDivisions';
+import { addAssignments } from '../src/lib/assignmentPick';
+
+const g7: MasterGrade = {
+  id: 'g7', name: '7', label: 'Grade 7', sortOrder: 1, active: true,
+  divisions: [
+    { id: 'a', name: 'A', label: 'A', active: true, campuses: ['AIRPORT'] },
+    { id: 'b', name: 'B', label: 'B', active: true, campuses: ['CITY'] },
+    { id: 'c', name: 'C', label: 'C', active: true, campuses: [] },
+  ],
+};
+
+test('#88 a division shows only on its campuses; unset ones show everywhere', () => {
+  const names = (cs: string[] | null) => g7.divisions.filter((d) => divisionOnCampuses(d, cs)).map((d) => d.name);
+  assert.deepEqual(names(['AIRPORT']), ['A', 'C']);
+  assert.deepEqual(names(['CITY']), ['B', 'C']);
+  assert.deepEqual(names(['AIRPORT', 'CITY']), ['A', 'B', 'C']);
+  assert.deepEqual(names(null), ['A', 'B', 'C']);
+  const opts = activeOptions([g7])[0]!.divisions;
+  assert.deepEqual(opts[0], { name: 'A', label: 'A', campuses: ['AIRPORT'] });
+  assert.deepEqual(opts[2], { name: 'C', label: 'C' });
+});
+
+test('#88 join form lists the chosen campus divisions', () => {
+  const list = [{ name: 'A', label: 'A', campuses: ['AIRPORT'] }, { name: 'B', label: 'B', campuses: ['CITY'] }, { name: 'C', label: 'C' }];
+  assert.deepEqual(divisionsForCampus(list, 'AIRPORT').map((d) => d.name), ['A', 'C']);
+  assert.deepEqual(divisionsForCampus(list, '').map((d) => d.name), ['A', 'B', 'C']);
+});
+
+test('#88 whole-grade teacher gets that campus divisions for extra classes', () => {
+  const [choice] = teacherGradeChoices([{ campus: 'CITY', grade: '7', division: '*' }], [g7]);
+  assert.deepEqual(choice!.divisions.map((d) => d.name), ['B', 'C']);
+});
+
+test('#88 adding assignments skips a division on a campus without it', () => {
+  const on = (c: string, d: string) => divisionOnCampuses(g7.divisions.find((x) => x.name === d)!, [c]);
+  const out = addAssignments([], ['AIRPORT', 'CITY'], '7', { all: false, divisions: ['A', 'C'] }, on);
+  assert.deepEqual(out.map((a) => `${a.campus}-${a.division}`).sort(), ['AIRPORT-A', 'AIRPORT-C', 'CITY-C']);
+});
+
+test('#88 migration adds the column with an empty default (nothing guessed)', () => {
+  const sql = readFileSync('prisma/migrations/20261203130000_division_campuses/migration.sql', 'utf8');
+  assert.match(sql, /ALTER TABLE "Division" ADD COLUMN\s+"campuses" TEXT\[\] DEFAULT ARRAY\[\]::TEXT\[\];/);
+  assert.doesNotMatch(sql, /UPDATE|DELETE|INSERT/);
+});

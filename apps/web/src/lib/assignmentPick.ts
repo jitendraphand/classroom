@@ -9,7 +9,9 @@ export function addAssignments(
   items: readonly Assignment[],
   campuses: readonly string[],
   grade: string,
-  pick: { all: boolean; divisions: readonly string[] }
+  pick: { all: boolean; divisions: readonly string[] },
+  /** Dec 3: skip a division on a campus where the grade doesn't have it. */
+  onCampus: (campus: string, division: string) => boolean = () => true
 ): Assignment[] {
   const g = normalizeGrade(grade);
   const cs = [...new Set(campuses.map(normalizeCampus).filter(Boolean))];
@@ -18,6 +20,7 @@ export function addAssignments(
   let out = [...items];
   for (const c of cs) {
     for (const d of ds) {
+      if (d !== ALL_DIVISIONS && !onCampus(c, d)) continue;
       // "All divisions" replaces that campus-grade's single divisions; an
       // existing identical row is not duplicated.
       out = out.filter((a) => !(a.campus === c && a.grade === g && (a.division === d || d === ALL_DIVISIONS)));

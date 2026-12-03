@@ -276,7 +276,7 @@ function StudentsPanel() {
         <div className="flex flex-wrap items-end gap-3 p-5 sm:p-6">
           <CampusSelect className="w-40" value={filter.campus} onChange={(c) => setFilterAndReset({ ...filter, campus: c })} options={gradeOptions} emptyLabel="All campuses" />
           <GradeSelect className="w-40" value={filter.grade} onChange={(g) => setFilterAndReset({ ...filter, grade: g, division: '' })} options={gradeOptions} emptyLabel="All grades" />
-          <DivisionSelect className="w-40" grade={filter.grade} value={filter.division} onChange={(d) => setFilterAndReset({ ...filter, division: d })} options={gradeOptions} />
+          <DivisionSelect className="w-40" grade={filter.grade} value={filter.division} onChange={(d) => setFilterAndReset({ ...filter, division: d })} options={gradeOptions} campuses={filter.campus ? [filter.campus] : null} />
           <input
             className="input max-w-xs"
             placeholder="Name or student ID"

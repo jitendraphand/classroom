@@ -22,7 +22,7 @@ export async function loadMaster(): Promise<MasterGrade[]> {
     label: g.label,
     sortOrder: g.sortOrder,
     active: g.active,
-    divisions: g.divisions.map((d) => ({ id: d.id, name: d.name, label: d.label, active: d.active })),
+    divisions: g.divisions.map((d) => ({ id: d.id, name: d.name, label: d.label, active: d.active, campuses: d.campuses ?? [] })),
   }));
 }
 
@@ -166,7 +166,7 @@ export const gradeStore: GradeStore = {
   },
   async getDivision(id) {
     const d = await prisma.division.findUnique({ where: { id }, include: { grade: { select: { name: true } } } });
-    return d ? { id: d.id, gradeId: d.gradeId, gradeName: d.grade.name, name: d.name, label: d.label, active: d.active } : null;
+    return d ? { id: d.id, gradeId: d.gradeId, gradeName: d.grade.name, name: d.name, label: d.label, active: d.active, campuses: d.campuses ?? [] } : null;
   },
   async createGrade(d) {
     return toGrade(await prisma.grade.create({ data: d }));
@@ -179,7 +179,7 @@ export const gradeStore: GradeStore = {
   },
   async createDivision(gradeId, d) {
     const row = await prisma.division.create({ data: { gradeId, ...d }, include: { grade: { select: { name: true } } } });
-    return { id: row.id, gradeId, gradeName: row.grade.name, name: row.name, label: row.label, active: row.active };
+    return { id: row.id, gradeId, gradeName: row.grade.name, name: row.name, label: row.label, active: row.active, campuses: row.campuses ?? [] };
   },
   async updateDivision(id, d) {
     await prisma.division.update({ where: { id }, data: d });

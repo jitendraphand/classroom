@@ -378,7 +378,7 @@ function TimetableEditor() {
                 options={gradeOptions}
                 emptyLabel="Choose a grade…"
               />
-              <DivisionSelect className="w-40" grade={grade} value={division} onChange={setDivision} options={gradeOptions} ariaLabel="Division (optional)" />
+              <DivisionSelect className="w-40" grade={grade} value={division} onChange={setDivision} options={gradeOptions} campuses={campus ? [campus] : null} ariaLabel="Division (optional)" />
             </>
           )}
           <p className="text-xs text-slate-400">Times are school time ({view?.timezone ?? '…'}).</p>
@@ -501,6 +501,7 @@ function TimetableEditor() {
               value={slotForm.divisions}
               onChange={(d) => setSlotForm((f) => ({ ...f, divisions: d }))}
               options={gradeOptions}
+              campuses={slotForm.campuses}
               only={slotChoices.divisions}
               allowAll={slotChoices.allowAll}
             />
@@ -669,7 +670,7 @@ function TimetableEditor() {
                   </label>
                   <div className="block sm:col-span-2 lg:col-span-1">
                     <span className="label">Divisions</span>
-                    <DivisionsPicker grade={ov.grade} value={ov.divisions} onChange={(d) => setOv((o) => ({ ...o, divisions: d }))} options={gradeOptions} />
+                    <DivisionsPicker grade={ov.grade} value={ov.divisions} onChange={(d) => setOv((o) => ({ ...o, divisions: d }))} options={gradeOptions} campuses={ov.campuses} />
                   </div>
                 </>
               )}

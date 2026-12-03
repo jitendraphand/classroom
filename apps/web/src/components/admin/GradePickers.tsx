@@ -22,7 +22,7 @@ import {
   parseDivisionList,
   type Assignment,
 } from '@/lib/grades';
-import type { GradeOption } from '@/lib/gradeMasterLogic';
+import { divisionOnCampuses, type GradeOption } from '@/lib/gradeMasterLogic';
 import type { CampusOption } from '@/lib/campusLogic';
 import { displayCampusLabel, displayDivisionLabel, displayGradeLabel } from '@/lib/audienceLabels';
 import { addAssignments } from '@/lib/assignmentPick';
@@ -238,9 +238,11 @@ export function GradeSelect({ value, onChange, options, emptyLabel = 'Choose…'
   );
 }
 
-function divisionsOf(options: GradeOptions, grade: string) {
+/** The grade's divisions, only those on these campuses when given (Dec 3: divisions belong to a campus). */
+function divisionsOf(options: GradeOptions, grade: string, campuses?: readonly string[] | null) {
   const g = normalizeGrade(grade);
-  return options.grades.find((x) => x.name === g)?.divisions ?? [];
+  const chosen = (campuses ?? []).map((c) => normalizeCampus(c)).filter(Boolean);
+  return (options.grades.find((x) => x.name === g)?.divisions ?? []).filter((d) => divisionOnCampuses(d, chosen));
 }
 
 type DivisionSelectProps = {
@@ -248,13 +250,15 @@ type DivisionSelectProps = {
   value: string;
   onChange: (division: string) => void;
   options: GradeOptions;
+  /** Only divisions on these campuses (the campus picked next to it). */
+  campuses?: readonly string[] | null;
   emptyLabel?: string;
   className?: string;
   ariaLabel?: string;
 };
 
 /** Single division (filters). Disabled until a grade is chosen. */
-export function DivisionSelect({ grade, value, onChange, options, emptyLabel = 'All divisions', className, ariaLabel }: DivisionSelectProps) {
+export function DivisionSelect({ grade, value, onChange, options, campuses, emptyLabel = 'All divisions', className, ariaLabel }: DivisionSelectProps) {
   if (!options.configured && !options.loading) {
     return (
       <input
@@ -267,7 +271,7 @@ export function DivisionSelect({ grade, value, onChange, options, emptyLabel = '
     );
   }
   const v = value ? normalizeDivision(value) : '';
-  const list = divisionsOf(options, grade);
+  const list = divisionsOf(options, grade, campuses);
   const missing = v && !list.some((d) => d.name === v);
   return (
     <select
@@ -307,11 +311,13 @@ type DivisionsPickerProps = {
   allowAll?: boolean;
   /** Limit to these canonical divisions (teacher's assigned divisions). */
   only?: string[];
+  /** Only divisions on these campuses (the campuses picked for the same row). */
+  campuses?: readonly string[] | null;
   className?: string;
 };
 
 /** Multi-select of the grade's divisions, plus "All divisions". */
-export function DivisionsPicker({ grade, value, onChange, options, allowAll = true, only, className }: DivisionsPickerProps) {
+export function DivisionsPicker({ grade, value, onChange, options, allowAll = true, only, campuses, className }: DivisionsPickerProps) {
   if (!options.configured && !options.loading) {
     return (
       <input
@@ -328,7 +334,7 @@ export function DivisionsPicker({ grade, value, onChange, options, allowAll = tr
   // de-duplicate by it, so one chip maps to exactly one selection entry and a
   // click can never toggle a sibling with the same/overlapping key.
   const seenNames = new Set<string>();
-  const list = divisionsOf(options, grade)
+  const list = divisionsOf(options, grade, campuses)
     .map((d) => ({ ...d, key: normalizeDivision(d.name) }))
     .filter((d) => d.key && (!only || only.includes(d.name) || only.includes(d.key)))
     .filter((d) => (seenNames.has(d.key) ? false : (seenNames.add(d.key), true)));
@@ -424,7 +430,13 @@ export function AssignmentsPicker({ value, onChange, options }: { value: string;
   const canAdd = campuses.length > 0 && !!grade && (pick.all || pick.divisions.length > 0);
   const add = () => {
     if (!canAdd) return;
-    write(addAssignments(items, campuses, grade, pick));
+    const gradeRow = options.grades.find((x) => x.name === normalizeGrade(grade));
+    write(
+      addAssignments(items, campuses, grade, pick, (c, d) => {
+        const div = gradeRow?.divisions.find((x) => x.name === d);
+        return !div || divisionOnCampuses(div, [c]);
+      })
+    );
     setDivisionsText('');
   };
   const labels = { campuses: options.campuses, grades: options.grades };
@@ -472,7 +484,7 @@ export function AssignmentsPicker({ value, onChange, options }: { value: string;
               setGrade(g);
               setDivisionsText('');
             }} options={options} emptyLabel="Grade…" />
-          <DivisionsPicker className="min-w-[12rem] flex-1" grade={grade} value={divisionsText} onChange={setDivisionsText} options={options} />
+          <DivisionsPicker className="min-w-[12rem] flex-1" grade={grade} value={divisionsText} onChange={setDivisionsText} options={options} campuses={campuses} />
           <button type="button" className="btn-secondary px-3 py-1.5 text-xs" disabled={!canAdd} onClick={add}>
             Add
           </button>

@@ -5,7 +5,7 @@
  * in the real deps (lib/gradeMaster.ts). The guard runs first on every path.
  * CSRF/Origin checks for POST/PATCH/DELETE are applied by the middleware.
  */
-import { displayDivision, normalizeDivision, normalizeGrade } from './grades';
+import { displayDivision, normalizeCampus, normalizeDivision, normalizeGrade } from './grades';
 import {
   activeOptions,
   collectMasterData,
@@ -25,7 +25,16 @@ import type { AdminGuard } from './adminLiveApi';
 import { activeCampusOptions, type MasterCampus } from './campusLogic';
 
 export type GradeRow = { id: string; name: string; label: string; sortOrder: number; active: boolean };
-export type DivisionRow = { id: string; gradeId: string; gradeName: string; name: string; label: string; active: boolean };
+export type DivisionRow = {
+  id: string;
+  gradeId: string;
+  gradeName: string;
+  name: string;
+  label: string;
+  active: boolean;
+  /** Campuses where the grade has this division; empty = not set (every campus). */
+  campuses?: string[];
+};
 
 export interface GradeStore {
   list(): Promise<MasterGrade[]>;
@@ -38,8 +47,8 @@ export interface GradeStore {
   createGrade(d: { name: string; label: string; sortOrder: number; active?: boolean }): Promise<GradeRow>;
   updateGrade(id: string, d: Partial<Pick<GradeRow, 'name' | 'label' | 'active' | 'sortOrder'>>): Promise<void>;
   deleteGrade(id: string): Promise<void>;
-  createDivision(gradeId: string, d: { name: string; label: string; active?: boolean }): Promise<DivisionRow>;
-  updateDivision(id: string, d: Partial<Pick<DivisionRow, 'name' | 'label' | 'active'>>): Promise<void>;
+  createDivision(gradeId: string, d: { name: string; label: string; active?: boolean; campuses?: string[] }): Promise<DivisionRow>;
+  updateDivision(id: string, d: Partial<Pick<DivisionRow, 'name' | 'label' | 'active' | 'campuses'>>): Promise<void>;
   deleteDivision(id: string): Promise<void>;
   reorder(ids: string[]): Promise<void>;
   /** Grades/divisions referenced by existing rows (see collectMasterData). */
@@ -160,6 +169,8 @@ export async function handleCreateDivision(gradeId: string, body: unknown, deps:
   if ('error' in parsed) return err(parsed.error);
   const items = parsed.divisions;
   if (!items.length) return err('Enter a division, e.g. A or Mahaveer.');
+  const campuses = parseCampusesField(obj(body).campuses);
+  if ('error' in campuses) return err(campuses.error);
   const master = await deps.store.list();
   const existing = new Set(master.find((x) => x.id === gradeId)?.divisions.map((d) => d.name) ?? []);
   const created: DivisionRow[] = [];
@@ -170,7 +181,7 @@ export async function handleCreateDivision(gradeId: string, body: unknown, deps:
       continue;
     }
     existing.add(d.name);
-    created.push(await deps.store.createDivision(gradeId, d));
+    created.push(await deps.store.createDivision(gradeId, campuses.length ? { ...d, campuses } : d));
   }
   if (!created.length) return err(`Division ${skipped.join(', ')} already exists in grade ${grade.name}.`, 409);
   return json({ divisions: created, skipped }, 201);
@@ -206,6 +217,11 @@ export async function handleUpdateDivision(id: string, body: unknown, deps: Deps
     patch.label = input.label;
   }
   if (b.active !== undefined) patch.active = Boolean(b.active);
+  if (b.campuses !== undefined) {
+    const campuses = parseCampusesField(b.campuses);
+    if ('error' in campuses) return err(campuses.error);
+    patch.campuses = campuses;
+  }
   await deps.store.updateDivision(id, patch);
   return json({ ok: true });
 }
@@ -305,6 +321,15 @@ export async function handleGradeOptions(deps: {
     campuses: activeCampusOptions(campusMaster),
     campusesConfigured: campusMaster.length > 0,
   });
+}
+
+/** Division campuses from the admin page: canonical codes, de-duplicated (empty = every campus). */
+function parseCampusesField(raw: unknown): string[] | { error: string } {
+  if (raw == null) return [];
+  if (!Array.isArray(raw) || !raw.every((x) => typeof x === 'string') || raw.length > 20) {
+    return { error: 'Campuses must be a list of campus names.' };
+  }
+  return [...new Set(raw.map((c) => normalizeCampus(c)).filter(Boolean))];
 }
 
 function parseList(raw: unknown): string[] {

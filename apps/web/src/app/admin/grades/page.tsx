@@ -11,7 +11,7 @@ import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
 import { displayDivision } from '@/lib/grades';
 
-type Division = { id: string; name: string; label: string; active: boolean; usageCount: number };
+type Division = { id: string; name: string; label: string; active: boolean; usageCount: number; campuses?: string[] };
 type Grade = { id: string; name: string; label: string; sortOrder: number; active: boolean; usageCount: number; divisions: Division[] };
 type Unrecognised = { grade: string; division: string; count: number; gradeKnown: boolean };
 type Data = { grades: Grade[]; unrecognised: Unrecognised[] };
@@ -98,6 +98,10 @@ function GradesPanel() {
 
   const grades = data?.grades ?? [];
   const campuses = campusData?.campuses ?? [];
+  const activeCampuses = campuses.filter((c) => c.active);
+  // Dec 3: divisions belong to a campus. Flag active divisions not set yet (only matters with 2+ campuses).
+  const unsetCount =
+    activeCampuses.length > 1 ? grades.reduce((n, g) => n + g.divisions.filter((d) => d.active && !d.campuses?.length).length, 0) : 0;
   const patchCampus = (c: Campus, body: Record<string, unknown>, ok = 'Saved.') =>
     run(`/api/admin/campuses/${c.id}`, { method: 'PATCH', body }, ok);
 
@@ -196,7 +200,7 @@ function GradesPanel() {
       <Card>
         <CardHeader
           title="Add grade"
-          subtitle="Grades and divisions are shared by all campuses and fill every grade/division dropdown (timetable, teachers, reports, students, ad-hoc classes). Case and spaces do not matter: 'mahaveer' and 'Mahaveer' are the same division."
+          subtitle="Grades fill every grade/division dropdown (timetable, teachers, reports, students, ad-hoc classes). Each division is set to the campuses that have it (📍 on the division), so a campus shows only its own divisions. Case and spaces do not matter: 'mahaveer' and 'Mahaveer' are the same division."
         />
         <form onSubmit={addGrade} className="grid gap-3 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
           <label className="block">
@@ -222,6 +226,12 @@ function GradesPanel() {
       <Card padding={false}>
         <div className="p-5 sm:p-6">
           <h2 className="font-display text-lg font-semibold">Grades {data ? `(${grades.length})` : ''}</h2>
+          {unsetCount > 0 && (
+            <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100" data-testid="division-campus-unset">
+              {unsetCount} division{unsetCount === 1 ? ' has' : 's have'} no campus set yet, so {unsetCount === 1 ? 'it shows' : 'they show'} on every
+              campus. Press 📍 on each one marked &ldquo;campus?&rdquo; and pick its campus.
+            </p>
+          )}
           <p className="mt-1 text-xs text-slate-400">
             Deactivated entries disappear from dropdowns; existing classes, students and reports keep them. Entries in use cannot be deleted
             (deactivate them instead), but their display label can always change.
@@ -250,7 +260,9 @@ function GradesPanel() {
                     patchGrade(g, { active: false }, `Grade ${g.name} deactivated.`)
                   );
                 }}
-                onAddDivision={(name) => run(`/api/admin/grades/${g.id}/divisions`, { body: { name } }, 'Division added.')}
+                campuses={activeCampuses}
+                onAddDivision={(name, cs) => run(`/api/admin/grades/${g.id}/divisions`, { body: { name, campuses: cs } }, 'Division added.')}
+                onSetDivisionCampuses={(d, cs) => patchDivision(d, { campuses: cs }, 'Division campuses saved.')}
                 onRenameDivision={(d, label) => patchDivision(d, { label }, 'Division renamed.')}
                 onToggleDivision={(d) => void patchDivision(d, { active: !d.active }, d.active ? 'Division deactivated.' : 'Division activated.')}
                 onDeleteDivision={async (d) => {
@@ -277,7 +289,9 @@ function GradeRow(props: {
   onRename: (label: string) => Promise<boolean>;
   onToggle: () => void;
   onDelete: () => void;
-  onAddDivision: (name: string) => Promise<boolean>;
+  campuses: Campus[];
+  onAddDivision: (name: string, campuses: string[]) => Promise<boolean>;
+  onSetDivisionCampuses: (d: Division, campuses: string[]) => Promise<boolean>;
   onRenameDivision: (d: Division, label: string) => Promise<boolean>;
   onToggleDivision: (d: Division) => void;
   onDeleteDivision: (d: Division) => void;
@@ -286,6 +300,10 @@ function GradeRow(props: {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [newDiv, setNewDiv] = useState('');
   const [divEdit, setDivEdit] = useState<{ id: string; label: string } | null>(null);
+  const [campusEdit, setCampusEdit] = useState<{ id: string; campuses: string[] } | null>(null);
+  const [newDivCampuses, setNewDivCampuses] = useState<string[]>([]);
+  const multiCampus = props.campuses.length > 1;
+  const campusLabel = (name: string) => props.campuses.find((c) => c.name === name)?.label ?? name;
 
   return (
     <li className={cn('px-5 py-4 sm:px-6', !g.active && 'opacity-60')}>
@@ -343,7 +361,26 @@ function GradeRow(props: {
 
       <div className="mt-3 flex flex-wrap items-center gap-2 pl-6">
         {g.divisions.map((d) =>
-          divEdit?.id === d.id ? (
+          campusEdit?.id === d.id ? (
+            <form
+              key={d.id}
+              className="flex flex-wrap items-center gap-1 rounded-lg border border-brand-400/30 p-1"
+              data-testid="division-campus-edit"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (await props.onSetDivisionCampuses(d, campusEdit.campuses)) setCampusEdit(null);
+              }}
+            >
+              <span className="px-1 text-xs text-slate-300">{d.label} on:</span>
+              <CampusChips campuses={props.campuses} value={campusEdit.campuses} onChange={(cs) => setCampusEdit({ id: d.id, campuses: cs })} />
+              <Button type="submit" size="sm" disabled={busy}>
+                Save
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setCampusEdit(null)}>
+                ×
+              </Button>
+            </form>
+          ) : divEdit?.id === d.id ? (
             <form
               key={d.id}
               className="flex gap-1"
@@ -371,6 +408,27 @@ function GradeRow(props: {
             >
               {d.label}
               {d.usageCount > 0 && <span className="mr-1 text-slate-400">·{d.usageCount}</span>}
+              {multiCampus &&
+                (d.campuses?.length ? (
+                  <span className="mr-1 text-2xs text-sky-200" data-testid="division-campuses">
+                    {d.campuses.map(campusLabel).join(', ')}
+                  </span>
+                ) : (
+                  <span className="mr-1 rounded bg-amber-500/20 px-1 text-2xs text-amber-200" title="No campus set: shows on every campus" data-testid="division-campus-missing">
+                    campus?
+                  </span>
+                ))}
+              {multiCampus && (
+                <button
+                  type="button"
+                  className="chip-icon-btn"
+                  onClick={() => setCampusEdit({ id: d.id, campuses: d.campuses ?? [] })}
+                  aria-label={`Campuses of ${d.label}`}
+                  title="Campuses that have this division"
+                >
+                  📍
+                </button>
+              )}
               <button type="button" className="chip-icon-btn" onClick={() => setDivEdit({ id: d.id, label: d.label })} aria-label={`Rename ${d.label}`}>
                 ✎
               </button>
@@ -390,16 +448,42 @@ function GradeRow(props: {
           className="flex gap-1"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (newDiv.trim() && (await props.onAddDivision(newDiv))) setNewDiv('');
+            if (newDiv.trim() && (await props.onAddDivision(newDiv, newDivCampuses))) setNewDiv('');
           }}
         >
           <input className="input w-36 py-1 text-xs" value={newDiv} onChange={(e) => setNewDiv(e.target.value)} placeholder="Add division(s)" aria-label={`Add division to grade ${g.label}`} />
+          {multiCampus && newDiv.trim() && <CampusChips campuses={props.campuses} value={newDivCampuses} onChange={setNewDivCampuses} />}
           <Button type="submit" size="sm" variant="secondary" disabled={busy || !newDiv.trim()}>
             Add
           </Button>
         </form>
       </div>
     </li>
+  );
+}
+
+/** Toggle chips for the campuses that have a division. */
+function CampusChips({ campuses, value, onChange }: { campuses: Campus[]; value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <span className="inline-flex flex-wrap gap-1" role="group" aria-label="Campuses">
+      {campuses.map((c) => {
+        const on = value.includes(c.name);
+        return (
+          <button
+            key={c.name}
+            type="button"
+            aria-pressed={on}
+            className={cn(
+              'rounded-md border px-1.5 py-0.5 text-2xs',
+              on ? 'border-brand-400/60 bg-brand-500/25 text-white' : 'border-white/10 text-slate-400 hover:text-white'
+            )}
+            onClick={() => onChange(on ? value.filter((x) => x !== c.name) : [...value, c.name])}
+          >
+            {c.label || c.name}
+          </button>
+        );
+      })}
+    </span>
   );
 }
 

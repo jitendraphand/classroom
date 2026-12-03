@@ -75,7 +75,8 @@ export type FixedClass = {
   divisionLabel: string;
 };
 
-export type JoinChoice = { name: string; label: string };
+/** `campuses` (divisions only): where the division exists; empty/absent = every campus. */
+export type JoinChoice = { name: string; label: string; campuses?: string[] };
 
 export type JoinFormOptions = {
   grades: JoinChoice[];
@@ -204,7 +205,7 @@ function activeCampuses(campuses: MasterCampus[]): JoinChoice[] {
 function activeDivisions(grade: MasterGrade): JoinChoice[] {
   return grade.divisions
     .filter((d) => d.active)
-    .map((d) => ({ name: d.name, label: d.label || d.name }))
+    .map((d) => ({ name: d.name, label: d.label || d.name, ...(d.campuses?.length ? { campuses: d.campuses } : {}) }))
     .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }
 
