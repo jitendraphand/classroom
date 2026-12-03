@@ -398,7 +398,8 @@ type FloatingPanelProps = {
 };
 
 /**
- * Draggable floating panel (drag by the header) with minimize → compact bar.
+ * Draggable floating panel (drag by the header) with a close button only;
+ * it is reopened from its toolbar button (Dec 3).
  */
 export function FloatingPanel({
   title,
@@ -469,19 +470,17 @@ function FloatingPanelInner({
     return s ? { w: Math.max(minWidth, s.w), h: Math.max(minHeight, s.h) } : { w: width, h: height };
   });
   const resizeDrag = useRef<{ id: number; x: number; y: number; w: number; h: number; left: number; top: number } | null>(null);
-  const [minimized, setMinimized] = useState(() => {
-    const v = readFloatPref(`${storageKey}.min`);
-    if (v === '1') return true;
-    if (v === '0') return false;
-    return defaultMinimized;
-  });
+  // Chat and roster have a close button only (Dec 3): no minimise, so a
+  // remembered "minimised" from an older version is ignored.
+  const minimized = false;
+  void defaultMinimized;
+  void minimizedWidth;
 
   const { pos, maxH, maxW, handleProps, reclamp, moveTo } = useFloatDrag({ id: storageKey, paneRef, defaultPos, extraInsets, insetKey: extraInsets ? 'extra' : '', coverBars });
 
   useEffect(() => {
-    writeFloatPref(`${storageKey}.min`, minimized ? '1' : '0');
     reclamp();
-  }, [minimized, storageKey, reclamp]);
+  }, [reclamp]);
 
   const style = pos
     ? { left: pos.x, top: pos.y, width: minimized ? minimizedWidth : size.w }
@@ -506,14 +505,6 @@ function FloatingPanelInner({
         </span>
         <div className="flex items-center gap-1" data-no-drag>
           {badge}
-          <button
-            type="button"
-            className="rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-white/10"
-            onClick={() => setMinimized((v) => !v)}
-            aria-label={minimized ? 'Expand panel' : 'Minimize panel'}
-          >
-            {minimized ? '▢' : '—'}
-          </button>
           {onClose && (
             <button
               type="button"

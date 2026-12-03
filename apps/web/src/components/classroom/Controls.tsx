@@ -77,6 +77,8 @@ type Props = {
   rosterOpen?: boolean;
   /** Teacher: raised hands, badged on the roster button while it is closed. */
   handsCount?: number;
+  /** Students in the spotlight: amber ★n on the Roster button (Dec 3). */
+  spotlightCount?: number;
   /** Student raise-hand */
   handRaised?: boolean;
   onToggleHand?: () => void;
@@ -124,6 +126,7 @@ export function Controls({
   onToggleRoster,
   rosterOpen = false,
   handsCount = 0,
+  spotlightCount = 0,
   handRaised,
   onToggleHand,
   onPrepareScreenShare,
@@ -328,6 +331,15 @@ export function Controls({
                 >
                   <IconHand size={9} />
                   {handsCount > 9 ? '9+' : handsCount}
+                </span>
+              )}
+              {spotlightCount > 0 && (
+                <span
+                  className="absolute -right-2 -top-1.5 flex h-4 min-w-4 items-center justify-center gap-px rounded-full bg-amber-500 px-0.5 text-[9px] font-bold text-ink-950"
+                  data-testid="dock-spot-count"
+                  title={`${spotlightCount} in the spotlight`}
+                >
+                  ★{spotlightCount}
                 </span>
               )}
             </span>

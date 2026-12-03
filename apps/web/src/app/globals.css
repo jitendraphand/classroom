@@ -589,6 +589,20 @@ input[type='time'].input {
   .roster-chip-warn {
     @apply bg-amber-500/20 text-amber-200;
   }
+  /* Spotlight, at a glance (Dec 3): amber row, tag, header bar. */
+  .roster-row-spot {
+    @apply border-amber-400/70 bg-amber-400/[0.12];
+    box-shadow: inset 4px 0 0 #f59e0b;
+  }
+  .roster-chip-spot {
+    @apply bg-amber-500 text-ink-950;
+  }
+  .roster-spot-bar {
+    @apply flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-2xs font-semibold text-amber-200;
+  }
+  .roster-spot-clear {
+    @apply shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold text-amber-100 underline-offset-2 hover:bg-amber-500/25 hover:underline;
+  }
   /* Large classes: the roster shows a page at a time (lib/rosterWindow). */
   .roster-more {
     @apply mt-1 w-full rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-2xs font-semibold text-slate-200 hover:bg-white/10;
@@ -681,6 +695,13 @@ input[type='time'].input {
   }
   .roster-icon-btn-on {
     @apply bg-amber-500 text-ink-950 hover:bg-amber-400 hover:text-ink-950;
+  }
+  /* Spotlighted student's tile (Dec 3). */
+  .peer-tile-spot {
+    box-shadow: inset 0 0 0 3px #f59e0b;
+  }
+  .peer-spot-badge {
+    @apply absolute left-1 top-1 z-[2] grid h-5 min-w-5 place-items-center rounded-full bg-amber-500 px-1 text-[11px] font-bold leading-none text-ink-950 shadow;
   }
   .peer-pin-btn {
     @apply absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-black/60 text-slate-200 opacity-50 transition hover:bg-black/80 focus-visible:opacity-100;

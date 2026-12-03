@@ -995,6 +995,7 @@ export function TeacherPeersFloat({
                 speaking={speaking}
                 pinned={stickySpeakersRef.current.has(identity) || speakingId === identity}
                 teacherPinned={pinnedIdentities.includes(identity)}
+                spotlit={spotlightIdentities.includes(identity)}
                 onTogglePin={onTogglePin ? (on) => onTogglePin(identity, on) : undefined}
                 tileW={L.tileW}
                 tileH={L.tileH}
@@ -1075,8 +1076,11 @@ export function PeerCamTile({
   mirror = false,
   alert,
   teacherPinned = false,
+  spotlit = false,
   onTogglePin,
 }: {
+  /** In the spotlight: amber ring and a star (Dec 3). */
+  spotlit?: boolean;
   /** LiveKit identity: the mic badge (Dec 1). */
   identity?: string | null;
   /** Student left fullscreen / switched away. */
@@ -1111,10 +1115,17 @@ export function PeerCamTile({
     <div
       className={cn(
         'peers-float-tile',
-        speaking && 'ring-2 ring-brand-400'
+        speaking && 'ring-2 ring-brand-400',
+        spotlit && 'peer-tile-spot'
       )}
       style={{ width: tileW, height: tileH }}
+      data-spotlight={spotlit ? '1' : undefined}
     >
+      {spotlit && (
+        <span className="peer-spot-badge" data-testid="tile-spot-badge" title="In the spotlight" aria-label="In the spotlight">
+          ★
+        </span>
+      )}
       {mediaTrack ? (
         <>
         <VideoBackdrop mediaTrack={mediaTrack} mirror={mirror} />

@@ -198,9 +198,23 @@ export function TeacherRoster({
           </div>
         )}
         {spotlights.length > 0 && (
-          <p className="shrink-0 px-1 text-2xs text-amber-200" data-no-drag>
-            Spotlight ({spotlights.length}/{MAX_SPOTLIGHTS}): {spotlights.map((s) => s.name).join(', ')}
-          </p>
+          // Who is in the spotlight, at a glance (Dec 3).
+          <div className="roster-spot-bar" data-no-drag data-testid="roster-spot-bar">
+            <IconStar size={14} fill="currentColor" />
+            <span className="min-w-0 flex-1 truncate" title={spotlights.map((s) => s.name).join(', ')}>
+              Spotlight {spotlights.length}/{MAX_SPOTLIGHTS}: {spotlights.map((s) => s.name).join(', ')}
+            </span>
+            <button
+              type="button"
+              className="roster-spot-clear"
+              data-testid="roster-spot-clear"
+              onClick={() => {
+                for (const s of spotlights) void onSpotlight(s.participantId, false);
+              }}
+            >
+              Clear all
+            </button>
+          </div>
         )}
         <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto" data-no-drag>
           {rosterStudents.length === 0 && (
@@ -216,11 +230,13 @@ export function TeacherRoster({
           )}
           {shownRoster.map((p) => {
             const raised = !!p.handRaised;
+            const spot = spotIds.has(p.id);
             const focus = focusLabel(p.focus, p.focusIphone);
             return (
               <li
                 key={p.id}
-                className={cn('roster-row', (raised || p.drawing) && 'roster-row-raised')}
+                className={cn('roster-row', (raised || p.drawing) && 'roster-row-raised', spot && 'roster-row-spot')}
+                data-spotlight={spot ? '1' : undefined}
                 title={rosterLabel(p)}
               >
                 {p.drawing && (
@@ -244,8 +260,13 @@ export function TeacherRoster({
                     name keeps its room and the row icons always fit. */}
                 <span className="roster-main">
                   <span className="roster-name" title={p.displayName}>{p.displayName}</span>
-                  {(focus || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
+                  {(spot || focus || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
                     <span className="roster-chips">
+                      {spot && (
+                        <span className="roster-chip roster-chip-spot" data-testid="roster-spot-tag" title="In the spotlight">
+                          ★ Spotlight
+                        </span>
+                      )}
                       {focus && (
                         <span
                           className={cn('roster-chip', isFocusAlert(p.focus) ? 'roster-chip-warn' : '')}
@@ -339,7 +360,7 @@ export function TeacherRoster({
                     disabled={!spotIds.has(p.id) && spotlights.length >= MAX_SPOTLIGHTS}
                     onClick={() => void onSpotlight(p.id, !spotIds.has(p.id))}
                   >
-                    <IconStar size={ROSTER_ICON_SM} />
+                    <IconStar size={ROSTER_ICON_SM} fill={spotIds.has(p.id) ? 'currentColor' : undefined} />
                   </RosterIconButton>
                   {/* Last on the row (Nov 29), as a symbol, two taps. */}
                   <RemoveStudentButton name={p.displayName} onRemove={() => void onRemove(p.id)} />

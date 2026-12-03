@@ -94,6 +94,8 @@ export type TeacherShareHudProps = {
   notice?: string;
   /** Students who left fullscreen or switched away. */
   focusAlertCount?: number;
+  /** Students in the spotlight: amber ★n on the Roster button (Dec 3). */
+  spotlightCount?: number;
   /** Render in the classroom page (monitor capture / no pop-out) instead of a portal. */
   inline?: boolean;
   teacherCamOn?: boolean;
@@ -124,7 +126,7 @@ const POPUP_FEATURES =
   'popup=yes,width=860,height=72,menubar=no,toolbar=no,location=no,status=no,resizable=yes';
 
 type PictureInPictureApi = {
-  requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
+  requestWindow: (opts: { width: number; height: number; preferInitialWindowPlacement?: boolean }) => Promise<Window>;
 };
 
 export type ShareControlSurface = {
@@ -192,6 +194,10 @@ function styleControlDocument(
   // Bar is sticky at the top; if the window cannot grow, the panel scrolls.
   body.style.overflowX = 'hidden';
   body.style.overflowY = 'auto';
+  // Toolbar pinned to the top-left even if the window opens larger than asked.
+  body.style.display = 'block';
+  body.style.alignItems = 'flex-start';
+  mount.style.margin = '0';
   return {
     kind,
     window: win,
@@ -236,7 +242,9 @@ export function beginShareControls(): Promise<ShareControlSurface | null> {
   if (pip) {
     let request: Promise<Window>;
     try {
-      request = pip.requestWindow({ width: OPEN_W, height: OPEN_H });
+      // Chrome otherwise reopens at the last size used on this site (e.g. with
+      // a panel open) and refuses to shrink it without a click (Dec 3).
+      request = pip.requestWindow({ width: OPEN_W, height: OPEN_H, preferInitialWindowPlacement: true });
     } catch {
       return openPopupSurface();
     }
@@ -274,6 +282,7 @@ font-size:11px;font-weight:650;white-space:nowrap;position:relative;flex:0 0 aut
 .tsh-sep{width:1px;height:18px;background:var(--line);flex:0 0 auto}
 .tsh-count{position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:999px;
 background:${BADGE_AMBER};color:${BADGE_TEXT};font-size:9px;font-weight:800;display:inline-grid;place-items:center}
+.tsh-spot{top:auto;bottom:-5px;right:-6px;background:#f59e0b;color:#0b1020}
 .tsh-count-blue{background:var(--accent);color:#04122b}
 .tsh-focus{background:${FOCUS_RED};color:${FOCUS_BADGE_TEXT};left:-4px;right:auto}
 .tsh-pen-dot{position:absolute;bottom:-2px;left:-2px;width:8px;height:8px;border-radius:99px;background:#38bdf8;box-shadow:0 0 0 2px #0d1219}
@@ -354,6 +363,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     notice,
     inline = false,
     focusAlertCount = 0,
+    spotlightCount = 0,
     teacherCamOn,
     onToggleTeacherCam,
     videosOpen = false,
@@ -444,9 +454,9 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
       const z = Math.max(0.6, Math.min(zw, zh));
       root.style.zoom = z < 0.999 ? String(z) : '';
     };
-    const onPointer = () => {
-      if (root.style.zoom) fit();
-    };
+    // Any click is the gesture Chrome needs to resize: fix a window that
+    // opened too big (or was zoomed to fit) on the first click (Dec 3).
+    const onPointer = () => fit();
     const fit = () => {
       if (win.closed) return;
       root.style.zoom = '';
@@ -464,6 +474,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
       const contentH = notice ? root.scrollHeight : barH || root.scrollHeight;
       const size = toolbarInnerSize({ w: barW, h: contentH }, { panel: !!notice });
       if (bar) bar.style.maxWidth = barW > 980 ? '978px' : '';
+      lastFit.current = size;
       if (Math.abs(win.innerWidth - size.w) <= 1 && Math.abs(win.innerHeight - size.h) <= 1) return;
       const extraW = win.innerWidth > 0 ? Math.max(0, win.outerWidth - win.innerWidth) : 0;
       const extraH = win.innerHeight > 0 ? Math.max(0, win.outerHeight - win.innerHeight) : 0;
@@ -490,6 +501,23 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
 
   // Raised hands (for the Roster badge).
   const hands = useMemo(() => admitted.filter((a) => a.role === 'STUDENT' && a.handRaised), [admitted]);
+
+  // Shrink to the toolbar inside the Stop click (a user gesture) before the
+  // window closes, so Chrome remembers the small size for the next share.
+  const stopAndShrink = () => {
+    const win = hostWindow;
+    const size = lastFit.current;
+    if (win && !win.closed && !inline && size) {
+      const extraW = win.innerWidth > 0 ? Math.max(0, win.outerWidth - win.innerWidth) : 0;
+      const extraH = win.innerHeight > 0 ? Math.max(0, win.outerHeight - win.innerHeight) : 0;
+      try {
+        win.resizeTo(size.w + extraW, size.h + extraH);
+      } catch {
+        /* ignore */
+      }
+    }
+    onStopSharing();
+  };
 
   const togglePanel = (next: Exclude<Panel, null>) => {
     setPanel((cur) => (cur === next ? null : next));
@@ -614,6 +642,15 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
                 ⛶{badgeText(focusAlertCount)}
               </span>
             ) : null}
+            {spotlightCount > 0 ? (
+              <span
+                className="tsh-count tsh-spot"
+                data-testid="hud-spot-count"
+                title={`${spotlightCount} in the spotlight`}
+              >
+                ★{spotlightCount}
+              </span>
+            ) : null}
           </button>
         );
       case 'stop':
@@ -622,7 +659,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             type="button"
             className="tsh-btn tsh-btn-danger"
             data-testid="hud-stop"
-            onClick={onStopSharing}
+            onClick={stopAndShrink}
             title={props.stopLabel ?? 'Stop sharing'}
             aria-label={props.stopLabel ?? 'Stop sharing screen'}
           >

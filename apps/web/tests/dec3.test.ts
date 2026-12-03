@@ -1,0 +1,37 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const src = (p: string) => readFileSync(`src/${p}`, 'utf8');
+
+test('#92 share window opens at toolbar size and shrinks on Stop', () => {
+  const hud = src('components/classroom/TeacherShareHud.tsx');
+  assert.match(hud, /preferInitialWindowPlacement: true/);
+  assert.match(hud, /const stopAndShrink = \(\) =>/);
+  assert.match(hud, /onClick=\{stopAndShrink\}/);
+  assert.match(hud, /const onPointer = \(\) => fit\(\);/);
+});
+
+test('#86 chat and roster windows have close only', () => {
+  const fp = src('components/classroom/FloatingPanel.tsx');
+  assert.doesNotMatch(fp, /Minimize panel/);
+  assert.match(fp, /aria-label="Close panel"/);
+  assert.match(fp, /const minimized = false;/);
+});
+
+test('#91 spotlight shows on the roster, the tiles and both roster buttons', () => {
+  const roster = src('components/classroom/TeacherRoster.tsx');
+  assert.match(roster, /'roster-row-spot'/);
+  assert.match(roster, /roster-chip roster-chip-spot/);
+  assert.match(roster, /data-testid="roster-spot-clear"/);
+  assert.match(roster, /fill=\{spotIds\.has\(p\.id\) \? 'currentColor' : undefined\}/);
+  const tiles = src('components/classroom/TeacherPeersFloat.tsx');
+  assert.match(tiles, /spotlit=\{spotlightIdentities\.includes\(identity\)\}/);
+  assert.match(tiles, /'peer-tile-spot'/);
+  assert.match(src('components/classroom/Controls.tsx'), /data-testid="dock-spot-count"/);
+  assert.match(src('components/classroom/TeacherShareHud.tsx'), /data-testid="hud-spot-count"/);
+  const css = src('app/globals.css');
+  for (const c of ['roster-row-spot', 'roster-chip-spot', 'roster-spot-bar', 'peer-tile-spot', 'peer-spot-badge']) {
+    assert.match(css, new RegExp(`\\.${c} \\{`), c);
+  }
+});

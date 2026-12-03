@@ -2951,6 +2951,7 @@ function RoomInner({
             videoMode={videoMode}
             onVideoModeChange={setVideoMode}
             focusAlertCount={focusAlertCount}
+            spotlightCount={(state?.spotlights ?? []).length}
             host={shareMount}
             hostWindow={shareWindow}
             inline={!shareMount}
@@ -3480,6 +3481,7 @@ function RoomInner({
           onToggleRoster={screenOn ? undefined : toggleRoster}
           rosterOpen={rosterOpen}
           handsCount={raisedHands.length}
+          spotlightCount={(state?.spotlights ?? []).length}
         />
         </div>
       </footer>
