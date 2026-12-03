@@ -193,6 +193,16 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
   const pointers = useRef(new Map<number, [number, number]>());
   const [preview, setPreview] = useState<Item[]>([]);
   const [textAt, setTextAt] = useState<{ x: number; y: number; sx: number; sy: number } | null>(null);
+  const textOpenedAt = useRef(0);
+  const textRef = useRef<HTMLTextAreaElement | null>(null);
+  // Focus once the box is on screen (autoFocus alone can lose the race).
+  useEffect(() => {
+    if (!textAt) return;
+    const el = textRef.current;
+    const view = el?.ownerDocument.defaultView ?? window;
+    const id = view.requestAnimationFrame(() => el?.focus({ preventScroll: true }));
+    return () => view.cancelAnimationFrame(id);
+  }, [textAt]);
   const [imgTick, setImgTick] = useState(0);
   const [selection, setSelection] = useState<string[]>([]);
   const undoRef = useRef<{ redo: Op[]; undo: Op[] }[]>([]);
@@ -589,6 +599,11 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
       return;
     }
     if (t === 'text') {
+      // The click's own mousedown would move focus to the page right after
+      // the box mounts, blur it and drop it as empty (Dec 3: typing "did
+      // nothing"). Keep focus where the box puts it.
+      e.preventDefault();
+      textOpenedAt.current = performance.now();
       const r = canvasRef.current!.getBoundingClientRect();
       setTextAt({ x: pt.x, y: pt.y, sx: e.clientX - r.left, sy: e.clientY - r.top });
       return;
@@ -1166,6 +1181,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
         )}
         {textAt && (
           <textarea
+            ref={textRef}
             autoFocus
             data-testid="wb-text"
             style={{ userSelect: 'text', WebkitUserSelect: 'text', position: 'absolute', left: textAt.sx, top: textAt.sy, minWidth: 200, minHeight: 40, font: `${(24 + width * 4) * view.scale}px system-ui`, color, background: 'rgba(255,255,255,0.85)', border: '1px dashed #2563eb', outline: 'none', zIndex: 3 }}
@@ -1175,7 +1191,16 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onCl
                 commitText((e.target as HTMLTextAreaElement).value);
               } else if (e.key === 'Escape') setTextAt(null);
             }}
-            onBlur={(e) => commitText(e.target.value)}
+            onBlur={(e) => {
+              // A blur in the first moment, with nothing typed, is the opening
+              // click itself: keep the box and take focus back.
+              if (!e.target.value && performance.now() - textOpenedAt.current < 400) {
+                const el = e.target;
+                (el.ownerDocument.defaultView ?? window).setTimeout(() => el.focus({ preventScroll: true }), 0);
+                return;
+              }
+              commitText(e.target.value);
+            }}
           />
         )}
       </div>

@@ -35,3 +35,10 @@ test('#91 spotlight shows on the roster, the tiles and both roster buttons', () 
     assert.match(css, new RegExp(`\\.${c} \\{`), c);
   }
 });
+
+test('#84 whiteboard text box keeps focus after the opening click', () => {
+  const wb = src('lib/whiteboard/WhiteboardBoard.tsx');
+  assert.match(wb, /if \(t === 'text'\) \{\s*\/\/[^\n]*\n[\s\S]{0,200}e\.preventDefault\(\);/);
+  assert.match(wb, /ref=\{textRef\}/);
+  assert.match(wb, /performance\.now\(\) - textOpenedAt\.current < 400/);
+});
