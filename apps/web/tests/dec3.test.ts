@@ -9,7 +9,7 @@ test('#92 share window opens at toolbar size and shrinks on Stop', () => {
   assert.match(hud, /preferInitialWindowPlacement: true/);
   assert.match(hud, /const stopAndShrink = \(\) =>/);
   assert.match(hud, /onClick=\{stopAndShrink\}/);
-  assert.match(hud, /const onPointer = \(\) => fit\(\);/);
+  assert.match(hud, /const onPointer = \(e: Event\) => \{[\s\S]{0,200}fit\(\);/);
 });
 
 test('#86 chat and roster windows have close only', () => {
@@ -46,7 +46,7 @@ test('#84 whiteboard text box keeps focus after the opening click', () => {
 test('#85 whiteboard Pause keeps the board for this class; Stop clears it', () => {
   const bar = src('components/classroom/MeetingBar.tsx');
   assert.match(bar, /function StopOrPause/);
-  assert.match(bar, /onPointerEnter=\{show\}/);
+  assert.match(bar, /onPointerEnter=\{\(e\) => e\.pointerType === 'mouse' && show\(\)\}/);
   assert.match(bar, /data-testid="wbm-pause"/);
   assert.match(bar, /data-testid="wbm-stop-confirm"/);
   const wb = src('components/classroom/Whiteboard.tsx');
@@ -61,7 +61,7 @@ test('#85 whiteboard Pause keeps the board for this class; Stop clears it', () =
 
 test('#87 share brings the shared surface forward and locks the class toolbar', () => {
   const room = src('components/classroom/ClassroomRoom.tsx');
-  assert.match(room, /setFocusBehavior\?\.\('focus-captured-surface'\)/);
+  assert.match(room, /setFocusBehavior\(surface === 'monitor' \? 'no-focus-change' : 'focus-captured-surface'\)/);
   assert.match(room, /\.\.\.\(controller \? \{ controller \} : \{\}\)/);
   assert.match(room, /\{screenOn && \([\s\S]{0,700}data-testid="dock-sharing-lock"/);
 });

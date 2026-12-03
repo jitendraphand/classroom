@@ -251,6 +251,13 @@ export function beginShareControls(): Promise<ShareControlSurface | null> {
     return request
       .then((win) => {
         copyParentStyles(win);
+        // Opening the toolbar moves focus to it. Chrome only brings the shared
+        // tab or window to the front when the class tab has focus (Dec 3, #96).
+        try {
+          window.focus();
+        } catch {
+          /* ignore */
+        }
         return styleControlDocument(win, mountIn(win), 'pip');
       })
       .catch(() => openPopupSurface());
@@ -375,7 +382,6 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   const [panel, setPanel] = useState<Panel>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const lastFit = useRef<{ w: number; h: number } | null>(null);
-  const panelWasOpen = useRef(false);
   // Nothing opens a panel by itself: Document PiP and pop-ups refuse
   // resizeTo() without a user gesture, so an auto-opened panel could not grow
   // the window. The teacher opens Videos, Chat or Roster with a click.
@@ -417,12 +423,13 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   // Grow the window when a panel opens (the click is the user gesture the
   // browser needs). Switching between Videos / Chat / Roster keeps the size
   // the teacher chose; closing the panel shrinks back to the toolbar.
-  useEffect(() => {
+  // Runs inside the panel button's click (Dec 3, #98): Chrome allows one
+  // resizeTo() per click in a Picture-in-Picture window, so it must happen
+  // here, synchronously, and nothing else may resize on that click first.
+  const growForPanel = () => {
     const win = hostWindow;
     const root = rootRef.current;
-    const wasOpen = panelWasOpen.current;
-    panelWasOpen.current = !!panel;
-    if (!win || win.closed || !root || inline || !panel || wasOpen) return;
+    if (!win || win.closed || !root || inline) return;
     root.style.zoom = '';
     const bar = root.querySelector('.tsh-bar') as HTMLElement | null;
     const barW = bar ? bar.scrollWidth : OPEN_W;
@@ -436,7 +443,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     } catch {
       /* some browsers refuse resize without a gesture */
     }
-  }, [panel, hostWindow, inline]);
+  };
 
   useEffect(() => {
     const win = hostWindow;
@@ -456,7 +463,12 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     };
     // Any click is the gesture Chrome needs to resize: fix a window that
     // opened too big (or was zoomed to fit) on the first click (Dec 3).
-    const onPointer = () => fit();
+    // ...but not on a panel button: that click's one resize is for the panel (#98).
+    const onPointer = (e: Event) => {
+      const t = e.target as Element | null;
+      if (t && typeof t.closest === 'function' && t.closest('[data-panel-toggle]')) return;
+      fit();
+    };
     const fit = () => {
       if (win.closed) return;
       root.style.zoom = '';
@@ -520,6 +532,8 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
   };
 
   const togglePanel = (next: Exclude<Panel, null>) => {
+    // Opening from the bare toolbar: grow now, inside this click.
+    if (!panel) growForPanel();
     setPanel((cur) => (cur === next ? null : next));
   };
 
@@ -548,6 +562,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
           <button
             type="button"
             className="tsh-btn"
+            data-testid="hud-mic"
             aria-pressed={!teacherMicOn}
             onClick={onToggleTeacherMic}
             aria-label={teacherMicOn ? 'Mute mic' : 'Unmute mic'}
@@ -596,6 +611,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             className="tsh-btn"
             data-testid="hud-videos"
             aria-pressed={videosShown}
+            data-panel-toggle=""
             onClick={() => (inline ? onToggleVideos?.() : togglePanel('videos'))}
             aria-label={videosShown ? 'Close videos' : 'Open videos (you and your students)'}
             title={videosShown ? 'Close videos' : 'Videos: you and your students'}
@@ -611,6 +627,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             className="tsh-btn"
             data-testid="hud-chat"
             aria-pressed={chatShown}
+            data-panel-toggle=""
             onClick={() => togglePanel('chat')}
             aria-label={chatShown ? 'Close chat' : 'Open chat'}
             title={chatShown ? 'Close chat' : 'Chat'}
@@ -625,6 +642,7 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             type="button"
             className="tsh-btn"
             aria-pressed={rosterShown}
+            data-panel-toggle=""
             onClick={() => togglePanel('roster')}
             aria-label={rosterShown ? 'Close roster' : 'Open roster'}
             title={hands.length > 0 ? `Roster (${hands.length} raised ${hands.length === 1 ? 'hand' : 'hands'}, listed first)` : 'Roster'}

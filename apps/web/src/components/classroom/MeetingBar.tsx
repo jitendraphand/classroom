@@ -153,6 +153,21 @@ function StopOrPause({ onStop, onPause }: { onStop: () => void; onPause?: () => 
     closeT.current = window.setTimeout(() => setOpen(false), 350);
   };
   useEffect(() => () => keep(), []);
+  // Touch (Dec 3, #99): hover events fire as the finger lifts, which closed the
+  // menu before an option could be tapped. Only a mouse opens/closes on hover;
+  // a tap toggles it, and a tap outside closes it.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const t = window.setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener('pointerdown', outside, true);
+    };
+  }, [open]);
   if (!onPause) {
     return (
       <button type="button" style={barBtn(false, { background: '#b91c1c', width: 40 })} title="Stop whiteboard sharing" aria-label="Stop whiteboard sharing" data-testid="wbm-stop" onClick={onStop}>
@@ -165,7 +180,12 @@ function StopOrPause({ onStop, onPause }: { onStop: () => void; onPause?: () => 
     background: bg, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', textAlign: 'left' as const, whiteSpace: 'nowrap' as const,
   });
   return (
-    <div style={{ position: 'relative' }} onPointerEnter={show} onPointerLeave={hideSoon}>
+    <div
+      ref={boxRef}
+      style={{ position: 'relative' }}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && show()}
+      onPointerLeave={(e) => e.pointerType === 'mouse' && hideSoon()}
+    >
       <button
         type="button"
         style={barBtn(open, { background: '#b91c1c', width: 40 })}
@@ -174,7 +194,10 @@ function StopOrPause({ onStop, onPause }: { onStop: () => void; onPause?: () => 
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="wbm-stop"
-        onClick={() => (open ? setOpen(false) : show())}
+        onPointerDown={keep}
+        // Opens (never toggles shut: hover already opened it for a mouse);
+        // an option, a tap outside or the mouse leaving closes it.
+        onClick={show}
       >
         <IconScreen size={18} />
       </button>

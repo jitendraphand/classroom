@@ -622,19 +622,30 @@ function captureScreen(videoMode = false): Promise<MediaStream> {
     navigator.mediaDevices.getDisplayMedia({ video: true, audio: !safari ? SCREEN_SHARE_AUDIO_CAPTURE : false });
   if (safari) return bare();
 
-  // Bring the shared tab / window to the front when the share starts (Dec 3).
-  // Chrome / Edge 109+; an entire screen has nothing to focus.
-  let controller: unknown;
+  // Bring the shared tab / window to the front when the share starts (Dec 3,
+  // #96). Chrome / Edge 109+. The decision is made when the promise resolves,
+  // in the same task (Chrome's documented pattern): a tab or window comes
+  // forward, an entire screen has nothing to focus. Calling it up front as
+  // well would throw (it may only be decided once).
+  type Controller = { setFocusBehavior?: (b: 'focus-captured-surface' | 'no-focus-change') => void };
+  let controller: Controller | undefined;
   try {
-    const CC = (window as unknown as { CaptureController?: new () => { setFocusBehavior?: (b: string) => void } }).CaptureController;
-    if (CC) {
-      const c = new CC();
-      c.setFocusBehavior?.('focus-captured-surface');
-      controller = c;
-    }
+    const CC = (window as unknown as { CaptureController?: new () => Controller }).CaptureController;
+    if (CC) controller = new CC();
   } catch {
     controller = undefined;
   }
+  const decideFocus = (stream: MediaStream) => {
+    if (!controller?.setFocusBehavior) return stream;
+    const track = stream.getVideoTracks()[0];
+    const surface = String((track?.getSettings?.() as { displaySurface?: string } | undefined)?.displaySurface ?? '');
+    try {
+      controller.setFocusBehavior(surface === 'monitor' ? 'no-focus-change' : 'focus-captured-surface');
+    } catch {
+      /* already decided, or too late: the browser default applies */
+    }
+    return stream;
+  };
   const withHints = {
     ...(controller ? { controller } : {}),
     video: { ...screenShare().capture, ...shareProfile(videoMode).capture },
@@ -653,7 +664,7 @@ function captureScreen(videoMode = false): Promise<MediaStream> {
     const attempt = navigator.mediaDevices.getDisplayMedia(
       withHints as DisplayMediaStreamOptions
     );
-    return attempt.catch((err: unknown) => {
+    return attempt.then(decideFocus, (err: unknown) => {
       if (isSharePermissionError(err)) throw err;
       return bare();
     });
@@ -1518,6 +1529,48 @@ function RoomInner({
     });
   }, [attachShareSurface]);
 
+  // The always-on-top toolbar could not open when the share started (Dec 3,
+  // #97). Open it on the teacher's next click in this tab, or when Chrome
+  // offers automatic picture-in-picture as they switch away. Not after the
+  // teacher closed it themselves.
+  const controlsMissedRef = useRef(false);
+  useEffect(() => {
+    if (shareMount || !screenOn) controlsMissedRef.current = false;
+    if (!isTeacher || !screenOn || shareMount || !controlsMissedRef.current) return;
+    if (shareControlsPlacement(shareSurface) === 'inline' && !maskActive) return;
+    let done = false;
+    const retry = () => {
+      if (done || !shareWantedRef.current) return;
+      done = true;
+      reopenShareControls();
+    };
+    const onPointer = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      // Leave the teacher's own clicks on controls alone (Stop, Pop out...).
+      if (t && typeof t.closest === 'function' && t.closest('button, a, input, textarea, select')) return;
+      retry();
+    };
+    document.addEventListener('pointerdown', onPointer, true);
+    const session = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
+    let handlerSet = false;
+    try {
+      session?.setActionHandler('enterpictureinpicture' as MediaSessionAction, retry);
+      handlerSet = true;
+    } catch {
+      /* not supported */
+    }
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true);
+      if (handlerSet) {
+        try {
+          session?.setActionHandler('enterpictureinpicture' as MediaSessionAction, null);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, [isTeacher, screenOn, shareMount, shareSurface, maskActive, reopenShareControls]);
+
   // Chrome's "Share this instead" (surfaceSwitching) can move a running share
   // from a window/tab to the entire screen. Watch the live track: once it
   // reports 'monitor', close the floating window (it would now be captured)
@@ -2004,6 +2057,7 @@ function RoomInner({
       setMaskFallback('unsupported');
     } else {
       attachShareSurface(controls);
+      controlsMissedRef.current = !controls;
     }
     // No floating window: the controls render in this tab (InlineShareDock).
     // The monitor case explains itself in the dock; nothing else to say here.
@@ -2385,9 +2439,11 @@ function RoomInner({
   const wasOverlay = useRef(false);
   useEffect(() => {
     if (videoOverlay && !wasOverlay.current) {
-      // Every share / whiteboard starts with the small window, open.
+      // Every share / whiteboard starts with the small window. The whiteboard
+      // opens it; a share does not (Dec 3, #95): the videos are one click away
+      // on the share toolbar, so nothing floats over the class tab.
       setOverlaySlots(2);
-      setShareVideosOn(true);
+      setShareVideosOn(false);
       setWbVideosOn(true);
     }
     wasOverlay.current = videoOverlay;
