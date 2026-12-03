@@ -17,14 +17,15 @@ const sans = Inter({
 });
 
 export const metadata: Metadata = {
-  // Client pages set the same "%s · Classroom" shape with useDocumentTitle.
-  title: { default: 'Classroom', template: '%s · Classroom' },
+  // Client pages set the same "%s · e-Gurukul" shape with useDocumentTitle.
+  title: { default: 'e-Gurukul', template: '%s · e-Gurukul' },
   description:
     'Premium live classes with selective student video, screen share, and privacy-minded bandwidth controls.',
   icons: {
+    apple: '/apple-touch-icon.png',
     icon: [
-      { url: '/favicon.ico', sizes: '32x32' },
-      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico', sizes: '16x16 32x32 48x48' },
+      { url: '/brand/icon-256.png', type: 'image/png', sizes: '256x256' },
     ],
   },
 };

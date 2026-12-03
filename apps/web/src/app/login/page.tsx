@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { BackLink } from '@/components/layout/AppHeader';
+import { BackLink, BrandLogo } from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card } from '@/components/ui/Card';
@@ -62,6 +62,7 @@ export default function LoginPage() {
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10 sm:px-6">
       <BackLink href="/">Home</BackLink>
+      <BrandLogo />
       <Card>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Staff login</h1>
         <p className="mt-2 text-sm text-slate-400">Teachers and the school administrator sign in here.</p>

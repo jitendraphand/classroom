@@ -2,7 +2,7 @@
 
 // TEMPORARY "Join the class" form (see lib/joinClassForm.ts). Delete with the feature.
 import { useEffect, useMemo, useState } from 'react';
-import { BackLink } from '@/components/layout/AppHeader';
+import { BackLink, BrandLogo } from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import type { JoinFormOptions, JoinFormPrefill } from '@/lib/joinClassForm';
@@ -201,6 +201,7 @@ export function JoinClassForm({
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-5 py-10 sm:px-6">
       <BackLink href="/">Home</BackLink>
+      <BrandLogo />
       <Card>
         <h1 className="font-display text-2xl font-semibold tracking-tight">Join the class</h1>
         {!available ? (

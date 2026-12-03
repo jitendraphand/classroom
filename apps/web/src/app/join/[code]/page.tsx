@@ -5,7 +5,7 @@ import { usePageHidden } from '@/hooks/usePageHidden';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { BackLink } from '@/components/layout/AppHeader';
+import { BackLink, BrandLogo } from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Card } from '@/components/ui/Card';
@@ -231,6 +231,7 @@ export default function JoinRoomPage() {
   if (waiting && lobbyEnded) {
     return (
       <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-5 py-10 text-center sm:px-6">
+        <BrandLogo />
         <Card className="w-full p-10 text-center">
           <h1 className="font-display text-2xl font-semibold tracking-tight">Class ended</h1>
           <p className="mt-3 text-slate-300">
@@ -256,6 +257,7 @@ export default function JoinRoomPage() {
   if (waiting) {
     return (
       <main className="mx-auto flex min-h-screen max-w-lg flex-col items-center justify-center px-5 py-10 text-center sm:px-6">
+        <BrandLogo />
         <Card className="w-full p-10 text-center">
           <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-brand-500/15 ring-1 ring-brand-400/30">
             <span className="indicator-pulse scale-150">
