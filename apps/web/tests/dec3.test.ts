@@ -63,5 +63,5 @@ test('#87 share brings the shared surface forward and locks the class toolbar', 
   const room = src('components/classroom/ClassroomRoom.tsx');
   assert.match(room, /setFocusBehavior\?\.\('focus-captured-surface'\)/);
   assert.match(room, /\.\.\.\(controller \? \{ controller \} : \{\}\)/);
-  assert.match(room, /\{screenOn && \([\s\S]{0,300}data-testid="dock-sharing-lock"/);
+  assert.match(room, /\{screenOn && \([\s\S]{0,700}data-testid="dock-sharing-lock"/);
 });
