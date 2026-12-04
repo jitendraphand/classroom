@@ -1010,50 +1010,62 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTy
     scrollTo(startY - 40);
     const ops: Op[] = [];
     let y = startY;
-    try {
-      const { renderPdfPages, PDF_MAX_PAGES } = await import('./pdfImport');
-      setBusy('Opening PDF…');
-      const total = await renderPdfPages(file, async (pic, i, n) => {
-        setBusy(`Adding PDF page ${i + 1} of ${n}…`);
-        const src = await uploadImage(pic.blob).catch(() => null);
-        if (!src) throw new Error('upload');
-        const w = PDF_PAGE_W, h = Math.round((pic.h * PDF_PAGE_W) / pic.w);
-        const op: Op = { k: 'add', p: pg.id, item: { k: 'img', id: newId('t'), by: identity, src, x: Math.round((PAGE_W - w) / 2), y, w, h, bd: 1 } };
-        send([op]);
-        ops.push(op);
-        y += h + 40;
-      });
-      setBusy(total > PDF_MAX_PAGES ? `Added the first ${PDF_MAX_PAGES} of ${total} pages` : null);
-      if (total > PDF_MAX_PAGES) window.setTimeout(() => setBusy(null), 5000);
-    } catch (e) {
-      const reason = e instanceof Error ? e.message : String(e);
-      console.warn('PDF import in the browser failed:', e);
-      if (reason === 'upload') {
-        setBusy('Could not upload a PDF page. Check the connection and try again.');
-        window.setTimeout(() => setBusy(null), 5000);
-      } else if (pdfOnServer && !ops.length && !/larger than 40 MB/.test(reason)) {
-        // This browser could not open it (older iPad Safari, memory): let the server do it.
-        try {
-          setBusy('Opening PDF on the server…');
-          const out = await pdfOnServer(file);
-          for (const pic of out.pages) {
-            const w = PDF_PAGE_W, h = Math.round((pic.h * PDF_PAGE_W) / pic.w);
-            const op: Op = { k: 'add', p: pg.id, item: { k: 'img', id: newId('t'), by: identity, src: pic.src, x: Math.round((PAGE_W - w) / 2), y, w, h, bd: 1 } };
-            send([op]);
-            ops.push(op);
-            y += h + 40;
-          }
-          const shown = out.pages.length;
-          setBusy(out.total > shown ? `Added the first ${shown} of ${out.total} pages` : null);
-          if (out.total > shown) window.setTimeout(() => setBusy(null), 5000);
-        } catch (e2) {
-          setBusy(`Could not open this PDF: ${e2 instanceof Error ? e2.message : String(e2)}`);
-          window.setTimeout(() => setBusy(null), 7000);
-        }
-      } else {
-        setBusy(`Could not open this PDF: ${reason}`);
-        window.setTimeout(() => setBusy(null), 7000);
+    const place = (src: string, pw: number, ph: number) => {
+      const w = PDF_PAGE_W, h = Math.round((ph * PDF_PAGE_W) / pw);
+      const op: Op = { k: 'add', p: pg.id, item: { k: 'img', id: newId('t'), by: identity, src, x: Math.round((PAGE_W - w) / 2), y, w, h, bd: 1 } };
+      send([op]);
+      ops.push(op);
+      y += h + 40;
+    };
+    const done = (shown: number, total: number) => {
+      setBusy(total > shown ? `Added the first ${shown} of ${total} pages` : null);
+      if (total > shown) window.setTimeout(() => setBusy(null), 5000);
+    };
+    const fail = (msg: string) => {
+      setBusy(msg);
+      window.setTimeout(() => setBusy(null), 8000);
+    };
+    // 1. In this browser (as always), 2. once more in this browser at a lower
+    // resolution (a dropped worker download on mobile data, low memory),
+    // 3. only then on the server (browsers that cannot run pdf.js at all).
+    const { renderPdfPages, PDF_MAX_PAGES } = await import('./pdfImport').catch(() => ({ renderPdfPages: null, PDF_MAX_PAGES: 40 }));
+    let localReason = 'PDF reader did not load';
+    for (const width of renderPdfPages ? [undefined, 1100] : []) {
+      try {
+        setBusy(width ? 'Opening PDF again…' : 'Opening PDF…');
+        const total = await renderPdfPages!(
+          file,
+          async (pic, i, n) => {
+            setBusy(`Adding PDF page ${i + 1} of ${n}…`);
+            const src = await uploadImage(pic.blob).catch(() => null);
+            if (!src) throw new Error('upload');
+            place(src, pic.w, pic.h);
+          },
+          { width }
+        );
+        done(Math.min(total, PDF_MAX_PAGES), total);
+        localReason = '';
+        break;
+      } catch (e) {
+        localReason = e instanceof Error ? e.message : String(e);
+        console.warn(`PDF import in the browser failed${width ? ' (retry)' : ''}:`, e);
+        // Some pages are already on the board, or the upload / size is the problem: stop here.
+        if (ops.length || localReason === 'upload' || /larger than 40 MB/.test(localReason)) break;
       }
+    }
+    if (localReason === 'upload') {
+      fail('Could not upload a PDF page. Check the connection and try again.');
+    } else if (localReason && !ops.length && pdfOnServer && !/larger than 40 MB/.test(localReason)) {
+      try {
+        setBusy('Opening PDF on the server…');
+        const out = await pdfOnServer(file);
+        for (const pic of out.pages) place(pic.src, pic.w, pic.h);
+        done(out.pages.length, out.total);
+      } catch (e2) {
+        fail(`Could not open this PDF. On this device: ${localReason}. On the server: ${e2 instanceof Error ? e2.message : String(e2)}`);
+      }
+    } else if (localReason) {
+      fail(`Could not open this PDF: ${localReason}`);
     }
     if (ops.length) {
       const ids = ops.map((o) => (o as Extract<Op, { k: 'add' }>).item.id);

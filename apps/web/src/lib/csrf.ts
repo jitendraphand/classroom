@@ -76,6 +76,17 @@ export const IMAGE_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/whiteboard\/as
  */
 export const FILE_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/chat-file$/];
 
+/**
+ * Whiteboard PDFs the teacher's browser could not open (Dec 3, #108): raw
+ * application/pdf, not CORS-safelisted either, so the same Origin rule.
+ */
+export const PDF_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/whiteboard\/pdf$/];
+
+export function allowsPdfPost(pathname: string): boolean {
+  const p = pathname.replace(/\/+$/, '');
+  return PDF_POST_PATHS.some((re) => re.test(p));
+}
+
 export function allowsFilePost(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '');
   return FILE_POST_PATHS.some((re) => re.test(p));
@@ -105,6 +116,8 @@ export type CsrfInput = {
   allowImage?: boolean;
   /** application/octet-stream body allowed (chat file upload). */
   allowFile?: boolean;
+  /** application/pdf body (whiteboard PDF the browser could not open). */
+  allowPdf?: boolean;
   method: string;
   headers: { get(name: string): string | null };
   /** Extra origins allowed besides the request host (APP_URL etc.). */
@@ -185,6 +198,10 @@ export function checkCsrf(input: CsrfInput): CsrfResult {
     return { ok: true };
   }
   if (input.allowFile && (ct || '').split(';')[0]!.trim().toLowerCase() === 'application/octet-stream') {
+    if (origin == null) return { ok: false, status: 403, reason: 'Cross-site request blocked' };
+    return { ok: true };
+  }
+  if (input.allowPdf && (ct || '').split(';')[0]!.trim().toLowerCase() === 'application/pdf') {
     if (origin == null) return { ok: false, status: 403, reason: 'Cross-site request blocked' };
     return { ok: true };
   }

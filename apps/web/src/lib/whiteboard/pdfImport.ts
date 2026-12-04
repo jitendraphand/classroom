@@ -36,11 +36,12 @@ function canvasBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | 
 export async function renderPdfPages(
   file: Blob,
   onPage: (img: PdfPageImage, index: number, total: number) => Promise<void> | void,
-  opts: { maxPages?: number; signal?: { cancelled: boolean } } = {}
+  opts: { maxPages?: number; signal?: { cancelled: boolean }; width?: number } = {}
 ): Promise<number> {
   if (file.size > PDF_MAX_BYTES) throw new Error('PDF is larger than 40 MB');
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
+  // Versioned URL: cached by the browser, never mixed with another pdf.js version.
+  pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/pdf.worker.min.mjs?v=${encodeURIComponent(pdfjs.version)}`;
   const data = new Uint8Array(await file.arrayBuffer());
   const task = pdfjs.getDocument({ data });
   const doc = await task.promise;
@@ -51,7 +52,7 @@ export async function renderPdfPages(
       if (opts.signal?.cancelled) break;
       const page = await doc.getPage(i);
       const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: pdfScale(base.width) });
+      const viewport = page.getViewport({ scale: pdfScale(base.width, opts.width) });
       const canvas = document.createElement('canvas');
       canvas.width = Math.max(1, Math.floor(viewport.width));
       canvas.height = Math.max(1, Math.floor(viewport.height));

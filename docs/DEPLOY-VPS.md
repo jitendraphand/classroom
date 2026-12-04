@@ -213,7 +213,15 @@ whiteboard, the share toolbar fixes, server-side PDF import (for iPads),
   it by itself when it starts.
 - The web image now includes `poppler-utils` (PDF pages are rendered on the
   server when a browser cannot open the PDF), so the image **must be
-  rebuilt** (`--build` below). No LiveKit or Caddy change.
+  rebuilt** (`--build` below). No LiveKit change.
+- Caddy (HTTPS servers): PDFs sent to the server may be up to 40 MB, so the
+  upload limit for `/whiteboard/pdf` goes up to 41 MB (it shares the chat-file
+  rule). Re-run the script you used to set up the domain
+  (`DOMAIN=… PUBLIC_IP=… ./scripts/configure-domain-tls.sh`), or in
+  `infra/Caddyfile` change both `chat-file` patterns to
+  `(chat-file|whiteboard/pdf)` and `max_size 21MB` to `max_size 41MB`, then
+  `docker compose --profile tls restart caddy`. Without it, PDFs over 8 MB that
+  a device cannot open itself are refused.
 
 ```bash
 cd classroom

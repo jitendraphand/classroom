@@ -33,13 +33,13 @@ example.com {
 	header Strict-Transport-Security "max-age=31536000"
 	header -Server
 	# Largest legitimate request is a whiteboard snapshot (~6 MB of base64),
-	# except chat files (up to 20 MB, Dec 1); the app caps other routes at
+	# except chat files (up to 20 MB, Dec 1) and whiteboard PDFs (up to 40 MB); the app caps other routes at
 	# 1 MiB itself (apps/web/src/lib/bodyLimit.ts).
-	@chatfile path_regexp chatfile ^/api/rooms/[^/]+/chat-file/?$
+	@chatfile path_regexp chatfile ^/api/rooms/[^/]+/(chat-file|whiteboard/pdf)/?$
 	request_body @chatfile {
-		max_size 21MB
+		max_size 41MB
 	}
-	@notchatfile not path_regexp notchatfile ^/api/rooms/[^/]+/chat-file/?$
+	@notchatfile not path_regexp notchatfile ^/api/rooms/[^/]+/(chat-file|whiteboard/pdf)/?$
 	request_body @notchatfile {
 		max_size 8MB
 	}

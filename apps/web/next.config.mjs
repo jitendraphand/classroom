@@ -46,6 +46,12 @@ const nextConfig = {
         ],
       },
       {
+        // pdf.js worker (~1.3 MB): loaded with ?v=<pdf.js version>, so phones on
+        // mobile data fetch it once, not on every PDF import (Dec 4).
+        source: '/pdfjs/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=2592000' }],
+      },
+      {
         source: '/_next/static/:path*',
         headers: [
           { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },

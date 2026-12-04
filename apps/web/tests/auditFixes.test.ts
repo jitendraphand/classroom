@@ -161,7 +161,7 @@ test('request bodies are capped per route before parsing', () => {
   for (const f of ['infra/Caddyfile', 'scripts/configure-domain-tls.sh']) {
     // Dec 1: 21 MB for chat files only, 8 MB for everything else.
     assert.match(repo(f), /request_body @notchatfile \{\s*max_size 8MB\s*\}/, f);
-    assert.match(repo(f), /request_body @chatfile \{\s*max_size 21MB\s*\}/, f);
+    assert.match(repo(f), /request_body @chatfile \{\s*max_size 41MB\s*\}/, f);
   }
 });
 

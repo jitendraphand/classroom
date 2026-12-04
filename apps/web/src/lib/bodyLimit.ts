@@ -21,7 +21,12 @@ const LARGE_BODY_PATHS: RegExp[] = [
 export const FILE_BODY_LIMIT = 21 * 1024 * 1024;
 const FILE_BODY_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/chat-file\/?$/];
 
+/** Whiteboard PDF rendered on the server (#108): up to 40 MB, also capped while reading. */
+export const PDF_BODY_LIMIT = 41 * 1024 * 1024;
+const PDF_BODY_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/whiteboard\/pdf\/?$/];
+
 export function bodyLimitFor(pathname: string): number {
+  if (PDF_BODY_PATHS.some((re) => re.test(pathname))) return PDF_BODY_LIMIT;
   if (FILE_BODY_PATHS.some((re) => re.test(pathname))) return FILE_BODY_LIMIT;
   return LARGE_BODY_PATHS.some((re) => re.test(pathname)) ? LARGE_BODY_LIMIT : DEFAULT_BODY_LIMIT;
 }

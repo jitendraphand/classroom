@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { allowsCrossSiteGet, allowsFilePost, allowsFormPost, allowsImagePost, checkCsrf, isCsrfExempt } from '@/lib/csrf';
+import { allowsCrossSiteGet, allowsFilePost, allowsPdfPost, allowsFormPost, allowsImagePost, checkCsrf, isCsrfExempt } from '@/lib/csrf';
 import { hasUnsignedJoinParams } from '@/lib/joinParams';
 import { bodyTooLarge } from '@/lib/bodyLimit';
 
@@ -40,6 +40,7 @@ export function middleware(req: NextRequest) {
     allowCrossSiteGet: allowsCrossSiteGet(pathname),
     allowImage: allowsImagePost(pathname),
     allowFile: allowsFilePost(pathname),
+    allowPdf: allowsPdfPost(pathname),
     headers: req.headers,
     configuredOrigins: [process.env.APP_URL, process.env.NEXT_PUBLIC_APP_URL],
   });
