@@ -8,11 +8,36 @@ import { ensureRedis, keys } from '@/lib/redis';
 import { livekitRoomName, removeLiveKitParticipant } from '@/lib/livekit';
 import { nudgeRoomState } from '@/lib/roomNudge';
 import { jsonOk } from '@/lib/response';
+import { sortRows, type SortState } from '@/lib/tableSort';
 
 export const dynamic = 'force-dynamic';
 
 /** Students per page in the admin list. */
 const STUDENTS_PAGE_SIZE = 50;
+
+/** Sortable columns (Dec 6, #120); natural order ("6" before "10"), done here so paging stays right. */
+const STUDENT_SORT_KEYS = ['externalId', 'name', 'campus', 'class', 'roll', 'source', 'lastSeen'] as const;
+type StudentSortKey = (typeof STUDENT_SORT_KEYS)[number];
+const STUDENT_DEFAULT_SORT: StudentSortKey[] = ['campus', 'class', 'roll', 'name'];
+type SortFields = { id: string; externalId: string; name: string; campus: string; grade: string; division: string; rollNumber: string | null; source: string; lastSeenAt: Date | null };
+function studentSortValue(s: SortFields, key: StudentSortKey) {
+  switch (key) {
+    case 'externalId':
+      return s.externalId;
+    case 'name':
+      return s.name;
+    case 'campus':
+      return s.campus;
+    case 'class':
+      return `${s.grade}-${s.division}`;
+    case 'roll':
+      return s.rollNumber;
+    case 'source':
+      return s.source;
+    case 'lastSeen':
+      return s.lastSeenAt ? s.lastSeenAt.getTime() : null;
+  }
+}
 
 /** Known students (first signed join or roster import), filterable, a page at a time (?page=0..). */
 export async function GET(req: Request) {
@@ -24,6 +49,8 @@ export async function GET(req: Request) {
   const division = url.searchParams.get('division');
   const q = url.searchParams.get('q')?.trim();
   const page = Math.max(0, Math.min(10_000, Number.parseInt(url.searchParams.get('page') || '0', 10) || 0));
+  const sortKey = STUDENT_SORT_KEYS.find((k) => k === url.searchParams.get('sort'));
+  const sort: SortState<StudentSortKey> = sortKey ? { key: sortKey, dir: url.searchParams.get('dir') === 'desc' ? 'desc' : 'asc' } : null;
   const where = {
     deletedAt: null,
     ...(campus ? { campus: normalizeCampus(campus) } : {}),
@@ -31,13 +58,9 @@ export async function GET(req: Request) {
     ...(division ? { division: normalizeDivision(division) } : {}),
     ...(studentSearchClause(q) ?? {}),
   };
-  const [total, students, groups] = await Promise.all([
-    prisma.student.count({ where }),
+  const [all, groups] = await Promise.all([
     prisma.student.findMany({
       where,
-      orderBy: [{ campus: 'asc' }, { grade: 'asc' }, { division: 'asc' }, { rollNumber: 'asc' }, { name: 'asc' }],
-      skip: page * STUDENTS_PAGE_SIZE,
-      take: STUDENTS_PAGE_SIZE,
       select: { id: true, externalId: true, name: true, campus: true, grade: true, division: true, rollNumber: true, source: true, lastSeenAt: true },
     }),
     prisma.student.groupBy({
@@ -47,6 +70,8 @@ export async function GET(req: Request) {
       orderBy: [{ campus: 'asc' }, { grade: 'asc' }, { division: 'asc' }],
     }),
   ]);
+  const total = all.length;
+  const students = sortRows(all, studentSortValue, sort, STUDENT_DEFAULT_SORT).slice(page * STUDENTS_PAGE_SIZE, (page + 1) * STUDENTS_PAGE_SIZE);
   return jsonOk({
     total,
     page,

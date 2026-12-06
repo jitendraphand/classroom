@@ -198,7 +198,7 @@ export function formatHHMM(min: number): string {
 
 // ------------------------------------------------------------ occurrences
 
-function slotActiveOn(slot: SlotLike, date: string): boolean {
+export function slotActiveOn(slot: SlotLike, date: string): boolean {
   if (slot.weekday !== weekdayOf(date)) return false;
   const from = slotStartsOn(slot);
   if (from && date < from) return false;

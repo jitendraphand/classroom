@@ -11,6 +11,25 @@ import { formatTime } from '@/lib/timeFormat';
 import { useSessionEnded } from '@/hooks/useSessionEnded';
 import { CampusSelect, useGradeOptions } from '@/components/admin/GradePickers';
 import { normalizeCampus } from '@/lib/grades';
+import { SortButtons, useSortedRows } from '@/components/admin/SortHeader';
+
+/** Card order (Dec 6, #120): campus → start → grade by default; the sort buttons change it. */
+type LiveKey = 'campus' | 'started' | 'grade' | 'teacher' | 'students';
+const LIVE_DEFAULT_SORT: LiveKey[] = ['campus', 'started', 'grade'];
+function liveSortValue(c: LiveClass, key: LiveKey) {
+  switch (key) {
+    case 'campus':
+      return (c.campuses?.length ? c.campuses : [c.campus ?? '']).join(', ');
+    case 'started':
+      return c.startedAt;
+    case 'grade':
+      return c.gradeDivision;
+    case 'teacher':
+      return c.teacherName;
+    case 'students':
+      return c.studentCount;
+  }
+}
 
 /** How often the list (counts, new/ended classes) is refreshed. */
 const POLL_MS = 5_000;
@@ -43,7 +62,9 @@ export function OngoingClasses() {
   const now = useNow();
   const gradeOptions = useGradeOptions();
   const [campus, setCampus] = useState('');
-  const filtered = classes && campus ? classes.filter((c) => matchesCampus(c, campus)) : classes;
+  const matching = classes && campus ? classes.filter((c) => matchesCampus(c, campus)) : classes;
+  const sorting = useSortedRows<LiveClass, LiveKey>(matching ?? [], liveSortValue, LIVE_DEFAULT_SORT);
+  const filtered = matching ? sorting.sorted : matching;
   const [page, setPage] = useState(0);
   const pages = filtered ? Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)) : 1;
   const safePage = Math.min(page, pages - 1);
@@ -112,6 +133,19 @@ export function OngoingClasses() {
           No video or audio streams here · click a class to watch and listen · refreshes every {POLL_MS / 1000}s
         </p>
       </div>
+      {filtered && filtered.length > 1 && (
+        <SortButtons
+          options={[
+            { key: 'campus', label: 'Campus' },
+            { key: 'started', label: 'Started' },
+            { key: 'grade', label: 'Grade' },
+            { key: 'teacher', label: 'Teacher' },
+            { key: 'students', label: 'Students' },
+          ]}
+          sort={sorting.sort}
+          onSort={sorting.onSort}
+        />
+      )}
       {error && (
         <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-danger-fg" role="alert">
           {error}

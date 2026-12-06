@@ -3,7 +3,8 @@ import { academicYearForDate, isAcademicYearLabel } from './academicYear';
 import { listAcademicYears } from './academicYears';
 import { todayTag, type TodayTag } from './capacity';
 import { averageStars, presentStars } from './feedbackText';
-import { formatAudienceOf } from './grades';
+import { audienceCampuses, displayDivision, formatAudienceOf } from './grades';
+import { naturalCompare } from './naturalSort';
 import { prismaOccurrenceKeys, pickSessionForOccurrence } from './occurrenceRuns';
 import { formatHHMM, localDateOf, localMinuteOf } from './schedule';
 import { occurrencesForDate } from './scheduleService';
@@ -71,10 +72,20 @@ export async function adminToday(url: URL) {
       lateMinutes: tag === 'late' ? nowMinute - o.startMinute : 0,
       roomCode: room?.code ?? null,
       sessionId: cs?.id ?? null,
+      // Campus sections and sorting on the Today tab (Dec 6, #118).
+      startMinute: o.startMinute,
+      endMinute: o.endMinute,
+      campuses: audienceCampuses(o),
+      grade: o.grade,
+      divisions: o.allDivisions ? 'all' : [...o.divisions].map(displayDivision).sort(naturalCompare).join(', '),
     };
   });
+  const campusRows = await prisma.campus.findMany({ where: { active: true }, select: { name: true, label: true, sortOrder: true } });
+  campusRows.sort((a, b) => a.sortOrder - b.sortOrder || naturalCompare(a.name, b.name));
+  const campuses = campusRows.map((c) => ({ name: c.name, label: c.label }));
+  for (const c of classes.flatMap((r) => r.campuses)) if (!campuses.some((x) => x.name === c)) campuses.push({ name: c, label: c });
 
-  return { today, year, years: years.map((y) => y.label), timezone: tz, classes };
+  return { today, year, years: years.map((y) => y.label), timezone: tz, campuses, classes };
 }
 
 export async function adminPerformance(url: URL) {

@@ -15,6 +15,22 @@ import { modifyLabel, substituteProblem } from '@/lib/overrideRules';
 import { academicYearChoices } from '@/lib/academicYear';
 import { formatDate } from '@/lib/timeFormat';
 import { slotClashes } from '@/lib/timetableClashes';
+import { FormMessage, useFormMessage } from '@/components/admin/FormMessage';
+import { SortHeader, useSortedRows } from '@/components/admin/SortHeader';
+import {
+  DAY_NAMES,
+  WEEK_ORDER,
+  classOptionLabel,
+  dayRank,
+  gradeDivLabel,
+  groupChanges,
+  slotCampuses,
+  slotsOnDate,
+  teacherClassesOn,
+  teachersOnDate,
+  weekGrid,
+  type ChangeItem,
+} from '@/lib/timetableView';
 
 type Teacher = { id: string; name: string; disabled: boolean; assignments?: Assignment[] };
 type Slot = {
@@ -53,11 +69,22 @@ type Override = {
   start: string | null;
   end: string | null;
   note: string | null;
+  /** Both halves of a one-day teacher swap share it (Dec 6, #126). */
+  swapGroup?: string | null;
+  sortMinute?: number | null;
+  sortCampus?: string | null;
+  sortGrade?: string | null;
 };
+/** One-off change kinds in the form (Dec 6, #119 #126); Substitute and Time change are stored as MODIFY. */
+type ChangeForm = 'CANCEL' | 'SUBSTITUTE' | 'TIME' | 'SWAP' | 'EXTRA';
 type Data = { timezone: string; today: string; teachers: Teacher[]; slots: Slot[]; overrides: Override[]; academicYear?: string | null };
 
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const DAYS = DAY_NAMES;
+const DAY_ORDER = WEEK_ORDER;
+type SlotKey = 'campus' | 'day' | 'start' | 'grade' | 'subject' | 'teacher';
+const SLOT_DEFAULT_SORT: SlotKey[] = ['campus', 'day', 'start', 'grade'];
+type ChangeKey = 'campus' | 'date' | 'time' | 'grade' | 'kind' | 'class';
+const CHANGE_DEFAULT_SORT: ChangeKey[] = ['campus', 'date', 'time', 'grade'];
 
 const emptySlot = {
   teacherId: '',
@@ -83,8 +110,51 @@ export default function TimetablePage() {
   );
 }
 
-function weekdayOfDate(date: string) {
-  return new Date(`${date}T00:00:00Z`).getUTCDay();
+function slotSortValue(s: Slot, key: SlotKey) {
+  switch (key) {
+    case 'campus':
+      return slotCampuses(s).join(', ');
+    case 'day':
+      return dayRank(s.weekday);
+    case 'start':
+      return `${s.start}-${s.end}`;
+    case 'grade':
+      return gradeDivLabel(s);
+    case 'subject':
+      return s.subject;
+    case 'teacher':
+      return s.teacherName;
+  }
+}
+
+function changeRow(item: ChangeItem<Override>): Override {
+  return item.type === 'swap' ? item.rows[0] : item.row;
+}
+
+function changeKindLabel(o: Override, swap: boolean): string {
+  if (swap) return 'Swapped';
+  if (o.mergedInto) return 'Merged';
+  if (o.kind === 'CANCEL') return 'Cancelled';
+  if (o.kind === 'EXTRA') return 'Extra';
+  return o.label ?? modifyLabel(o);
+}
+
+function changeSortValue(item: ChangeItem<Override>, key: ChangeKey) {
+  const o = changeRow(item);
+  switch (key) {
+    case 'campus':
+      return o.sortCampus ?? '';
+    case 'date':
+      return o.date;
+    case 'time':
+      return o.sortMinute ?? null;
+    case 'grade':
+      return o.sortGrade ?? '';
+    case 'kind':
+      return changeKindLabel(o, item.type === 'swap');
+    case 'class':
+      return o.slotLabel ?? `${o.subject ?? ''} ${o.audience ?? ''}`;
+  }
 }
 
 function TimetableEditor() {
@@ -96,8 +166,13 @@ function TimetableEditor() {
   const [division, setDivision] = useState('');
   const [view, setView] = useState<Data | null>(null);
   const [all, setAll] = useState<Data | null>(null);
+  /** Loading problems only; each form has its own message under its button (#120). */
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const slotMsg = useFormMessage();
+  const ovMsg = useFormMessage();
+  const gridMsg = useFormMessage();
+  /** By teacher / by grade-division: a list or a week grid (#121). */
+  const [layout, setLayout] = useState<'list' | 'week'>('list');
   const [slotForm, setSlotForm] = useState(emptySlot);
   const [editingId, setEditingId] = useState<string | null>(null);
   const gradeOptions = useGradeOptions();
@@ -109,10 +184,16 @@ function TimetableEditor() {
   const [ovYear, setOvYear] = useState('');
   const yearChoices = useMemo(() => academicYearChoices(years, currentYear), [years, currentYear]);
   const [ov, setOv] = useState({
-    kind: 'CANCEL' as Override['kind'],
+    kind: 'CANCEL' as ChangeForm,
     date: '',
+    /** Whose class changes (Cancel / Substitute / Time change), or Teacher 1 of a swap. */
+    fromTeacherId: '',
     slotId: '',
+    /** Substitute, or the teacher of an extra class. */
     teacherId: '',
+    /** Swap: Teacher 2 and their class. */
+    teacher2Id: '',
+    slotB: '',
     campuses: [] as string[],
     grade: '',
     divisions: '',
@@ -159,24 +240,18 @@ function TimetableEditor() {
 
   const showGrid = mode === 'school' ? true : mode === 'teacher' ? !!teacherId : !!grade;
   const clashes = useMemo(() => slotClashes(view?.slots ?? []), [view]);
-  const byDay = useMemo(() => {
-    const m = new Map<number, Slot[]>();
-    for (const s of view?.slots ?? []) m.set(s.weekday, [...(m.get(s.weekday) ?? []), s]);
-    return m;
-  }, [view]);
 
   async function saveSlot(e: React.FormEvent, force = false) {
     e.preventDefault?.();
-    setError('');
-    setNotice('');
+    slotMsg.clear();
     const days = editingId ? [Number(slotForm.weekday)] : slotForm.weekdays;
     if (!days.length) {
-      setError('Pick at least one day.');
+      slotMsg.error('Pick at least one day.');
       return;
     }
     const campuses = slotForm.campuses.length ? slotForm.campuses : [slotDefaultCampus].filter(Boolean);
     if (!campuses.length) {
-      setError('Pick at least one campus.');
+      slotMsg.error('Pick at least one campus.');
       return;
     }
     const body = {
@@ -197,10 +272,10 @@ function TimetableEditor() {
     if (!ok) {
       if (data.canForce && (await confirm({ title: 'Save anyway?', body: data.error, confirmLabel: 'Save anyway', tone: 'primary' })))
         return saveSlot(e, true);
-      setError(data.error || 'Could not save');
+      slotMsg.error(data.error || 'Could not save');
       return;
     }
-    setNotice(editingId ? 'Slot updated.' : days.length > 1 ? `${days.length} weekly slots added (${days.map((d) => DAYS[d]).join(', ')}).` : 'Slot added.');
+    slotMsg.ok(editingId ? 'Slot updated.' : days.length > 1 ? `${days.length} weekly slots added (${days.map((d) => DAYS[d]).join(', ')}).` : 'Slot added.');
     setEditingId(null);
     setSlotForm({
       ...emptySlot,
@@ -240,33 +315,64 @@ function TimetableEditor() {
     });
     if (!go) return;
     const { ok, data } = await api(`/api/admin/timetable/slots/${s.id}`, { method: 'DELETE' });
-    if (!ok) setError(data.error || 'Delete failed');
+    if (!ok) gridMsg.error(data.error || 'Delete failed');
+    else gridMsg.ok('Slot deleted.');
+    void load();
+  }
+
+  const emptyOv = { fromTeacherId: '', slotId: '', teacherId: '', teacher2Id: '', slotB: '', campuses: [] as string[], grade: '', divisions: '', subject: '', start: '', end: '', note: '' };
+
+  async function saveSwap() {
+    if (!ov.slotId || !ov.slotB) {
+      ovMsg.error('Pick both classes.');
+      return;
+    }
+    const { ok, data } = await api('/api/admin/timetable/swap', {
+      body: { date: ov.date, slotA: ov.slotId, slotB: ov.slotB, note: ov.note || null, academicYear: ovYear || undefined },
+    });
+    if (!ok) {
+      ovMsg.error(data.error || 'Could not save the swap');
+      return;
+    }
+    ovMsg.ok('Classes swapped for that day.');
+    setOv({ ...ov, ...emptyOv });
     void load();
   }
 
   async function saveOverride(e: React.FormEvent, force = false, mergeInto: string | null = null) {
     e.preventDefault?.();
-    setError('');
-    setNotice('');
+    ovMsg.clear();
+    if (ov.kind === 'SWAP') return saveSwap();
     const picked = ov.kind !== 'EXTRA' ? slotsForDate.find((s) => s.id === ov.slotId) : undefined;
-    const same = substituteProblem(ov.kind, ov.teacherId || null, picked?.teacherId, picked?.teacherName);
+    if (ov.kind !== 'EXTRA' && !picked) {
+      ovMsg.error('Pick the class.');
+      return;
+    }
+    const kind = ov.kind === 'SUBSTITUTE' || ov.kind === 'TIME' ? 'MODIFY' : ov.kind;
+    const same = substituteProblem(kind, ov.kind === 'SUBSTITUTE' ? ov.teacherId || null : null, picked?.teacherId, picked?.teacherName);
     if (same) {
-      setError(same);
+      ovMsg.error(same);
+      return;
+    }
+    if (ov.kind === 'TIME' && picked && ov.start === picked.start && ov.end === picked.end) {
+      ovMsg.error('That is already the class time. Change the start or end.');
       return;
     }
     const ovCampuses = ov.campuses.length ? ov.campuses : [defaultCampus(gradeOptions)].filter(Boolean);
+    const extra = ov.kind === 'EXTRA';
     const body = {
-      kind: ov.kind,
+      kind,
       date: ov.date,
-      slotId: ov.kind === 'EXTRA' ? null : ov.slotId || null,
-      teacherId: ov.teacherId || null,
-      campus: ov.kind === 'EXTRA' ? ovCampuses[0] || null : null,
-      campuses: ov.kind === 'EXTRA' ? ovCampuses : null,
-      grade: ov.grade || null,
-      divisions: ov.divisions || null,
-      subject: ov.subject || null,
-      start: ov.start || null,
-      end: ov.end || null,
+      slotId: extra ? null : ov.slotId || null,
+      // Substitute: the new teacher (time stays); Time change: time only.
+      teacherId: ov.kind === 'SUBSTITUTE' || extra ? ov.teacherId || null : null,
+      campus: extra ? ovCampuses[0] || null : null,
+      campuses: extra ? ovCampuses : null,
+      grade: extra ? ov.grade || null : null,
+      divisions: extra ? ov.divisions || null : null,
+      subject: ov.kind === 'SUBSTITUTE' || extra ? ov.subject || null : null,
+      start: ov.kind === 'TIME' || extra ? ov.start || null : null,
+      end: ov.kind === 'TIME' || extra ? ov.end || null : null,
       note: ov.note || null,
       academicYear: ovYear || undefined,
       force,
@@ -290,18 +396,26 @@ function TimetableEditor() {
       }
       if (data.canForce && (await confirm({ title: 'Save anyway?', body: data.error, confirmLabel: 'Save anyway', tone: 'primary' })))
         return saveOverride(e, true);
-      setError(data.error || 'Could not save');
+      ovMsg.error(data.error || 'Could not save');
       return;
     }
-    setNotice(mergeInto ? 'Classes merged for that day.' : 'Change saved.');
-    setOv({ ...ov, slotId: '', teacherId: '', campuses: [], grade: '', divisions: '', subject: '', start: '', end: '', note: '' });
+    ovMsg.ok(mergeInto ? 'Classes merged for that day.' : 'Change saved.');
+    setOv({ ...ov, ...emptyOv });
     void load();
   }
 
-  async function removeOverride(o: Override) {
-    const go = await confirm({ title: 'Remove this change?', body: 'The regular timetable applies again on that date.', confirmLabel: 'Remove change' });
+  async function removeChange(item: ChangeItem<Override>) {
+    const swap = item.type === 'swap';
+    const go = await confirm({
+      title: swap ? 'Remove this swap?' : 'Remove this change?',
+      body: swap ? 'Both teachers go back to their own classes on that date.' : 'The regular timetable applies again on that date.',
+      confirmLabel: swap ? 'Remove swap' : 'Remove change',
+    });
     if (!go) return;
-    await api(`/api/admin/timetable/overrides/${o.id}`, { method: 'DELETE' });
+    const id = item.type === 'swap' ? item.rows[0].id : item.row.id;
+    const { ok, data } = await api(`/api/admin/timetable/overrides/${id}`, { method: 'DELETE' });
+    if (!ok) ovMsg.error(data.error || 'Could not remove the change');
+    else ovMsg.ok(swap ? 'Swap removed.' : 'Change removed.');
     void load();
   }
 
@@ -311,13 +425,35 @@ function TimetableEditor() {
   const slotTeacher = teachers.find((t) => t.id === slotForm.teacherId);
   const slotChoices = assignedChoices(slotTeacher?.assignments ?? [], slotForm.campuses, slotForm.grade);
   const slotDefaultCampus = slotChoices.campuses.length === 1 ? slotChoices.campuses[0]! : '';
-  const slotsForDate = (all?.slots ?? []).filter(
-    (s) =>
-      ov.date &&
-      s.weekday === weekdayOfDate(ov.date) &&
-      (!s.effectiveFrom || ov.date >= s.effectiveFrom) &&
-      (!s.effectiveTo || ov.date <= s.effectiveTo)
-  );
+  const allSlots = all?.slots ?? [];
+  const slotsForDate = slotsOnDate(allSlots, ov.date);
+  const teachersThatDay = teachersOnDate(allSlots, ov.date);
+  const fromClasses = teacherClassesOn(allSlots, ov.date, ov.fromTeacherId);
+  const picked = slotsForDate.find((s) => s.id === ov.slotId);
+  const t2Classes = teacherClassesOn(allSlots, ov.date, ov.teacher2Id);
+  const changeItems = useMemo(() => groupChanges(all?.overrides ?? []), [all]);
+  const changes = useSortedRows<ChangeItem<Override>, ChangeKey>(changeItems, changeSortValue, CHANGE_DEFAULT_SORT);
+  const slotRows = useSortedRows<Slot, SlotKey>(view?.slots ?? [], slotSortValue, SLOT_DEFAULT_SORT);
+  const grid = useMemo(() => weekGrid(view?.slots ?? []), [view]);
+  const gridAllowed = mode !== 'school';
+  const showWeek = gridAllowed && layout === 'week';
+
+  /** Week grid, empty cell: start a new weekly slot at that day and time. */
+  function addAt(weekday: number, start: string, end: string) {
+    setEditingId(null);
+    setSlotForm({
+      ...emptySlot,
+      teacherId: mode === 'teacher' ? teacherId : slotForm.teacherId,
+      campuses: mode === 'grade' && campus ? [campus] : slotForm.campuses,
+      grade: mode === 'grade' ? grade : slotForm.grade,
+      divisions: mode === 'grade' ? division : slotForm.divisions,
+      weekday,
+      weekdays: [weekday],
+      start,
+      end,
+    });
+    document.getElementById('slot-form')?.scrollIntoView({ behavior: 'smooth' });
+  }
 
   return (
     <div className="space-y-6">
@@ -327,7 +463,6 @@ function TimetableEditor() {
           {error}
         </p>
       )}
-      {notice && <p className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-100">{notice}</p>}
 
       <Card>
         <div className="flex flex-wrap items-end gap-3">
@@ -381,6 +516,22 @@ function TimetableEditor() {
               <DivisionSelect className="w-40" grade={grade} value={division} onChange={setDivision} options={gradeOptions} campuses={campus ? [campus] : null} ariaLabel="Division (optional)" />
             </>
           )}
+          {gridAllowed && (
+            <div className="flex rounded-xl border border-white/10 p-1" role="group" aria-label="Layout">
+              {(['list', 'week'] as const).map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={layout === l}
+                  data-testid={`layout-${l}`}
+                  onClick={() => setLayout(l)}
+                  className={cn('rounded-lg px-3 py-1.5 text-sm font-medium', layout === l ? 'bg-brand-600 text-white' : 'text-slate-400 hover:text-white')}
+                >
+                  {l === 'list' ? 'List' : 'Week grid'}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="text-xs text-slate-400">Times are school time ({view?.timezone ?? '…'}).</p>
         </div>
 
@@ -389,43 +540,135 @@ function TimetableEditor() {
             {clashes.size} slot{clashes.size === 1 ? '' : 's'} clash (same teacher, or the same class twice, at overlapping times). They are marked below.
           </p>
         )}
+        <FormMessage msg={gridMsg.msg} onClose={gridMsg.clear} testId="grid-msg" />
         {showGrid ? (
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-7">
-            {DAY_ORDER.map((d) => (
-              <div key={d} className="rounded-xl border border-white/5 bg-black/10 p-2">
-                <p className="mb-2 px-1 text-2xs font-semibold uppercase tracking-wider text-slate-400">{DAYS[d]}</p>
-                <div className="space-y-2">
-                  {(byDay.get(d) ?? []).map((s) => (
-                    <div
-                      key={s.id}
-                      className={cn('rounded-lg border bg-white/[0.03] p-2 text-xs', clashes.has(s.id) ? 'border-amber-400/60' : 'border-white/10')}
-                    >
-                      {clashes.has(s.id) && <p className="mb-1 font-semibold text-amber-200">Clash</p>}
-                      <p className="font-mono text-brand-300">
+          showWeek ? (
+            <div className="tt-scroll mt-5" data-testid="tt-week">
+              <table className="tt-week w-full min-w-[720px] border-separate border-spacing-1 text-xs">
+                <thead>
+                  <tr>
+                    <th scope="col" className="w-20 px-1 text-left text-2xs font-semibold uppercase tracking-wider text-slate-400">
+                      Time
+                    </th>
+                    {DAY_ORDER.map((d) => (
+                      <th key={d} scope="col" className="px-1 text-left text-2xs font-semibold uppercase tracking-wider text-slate-400">
+                        {DAYS[d]}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {grid.times.map((t) => (
+                    <tr key={t.key}>
+                      <th scope="row" className="whitespace-nowrap px-1 text-left align-top font-mono font-normal text-brand-300">
+                        {t.start}–{t.end}
+                      </th>
+                      {DAY_ORDER.map((d) => {
+                        const here = grid.cell(d, t.key);
+                        return (
+                          <td key={d} className="align-top">
+                            {here.length ? (
+                              here.map((s) => (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  data-testid="tt-cell-slot"
+                                  title="Edit this slot"
+                                  onClick={() => editSlot(s)}
+                                  className={cn(
+                                    'mb-1 block w-full rounded-lg border bg-white/[0.03] p-1.5 text-left hover:border-brand-400/60',
+                                    clashes.has(s.id) ? 'border-amber-400/60' : 'border-white/10',
+                                    editingId === s.id && 'border-brand-400'
+                                  )}
+                                >
+                                  {clashes.has(s.id) && <span className="block font-semibold text-amber-200">Clash</span>}
+                                  <span className="block font-semibold text-white">{s.subject}</span>
+                                  <span className="block text-slate-400">
+                                    {mode === 'teacher' ? `${gradeDivLabel(s)} · ${slotCampuses(s).join(', ')}` : s.teacherName}
+                                  </span>
+                                </button>
+                              ))
+                            ) : (
+                              <button
+                                type="button"
+                                className="block h-full min-h-[44px] w-full rounded-lg border border-dashed border-white/5 text-slate-600 hover:border-white/20 hover:text-slate-300"
+                                aria-label={`Add a weekly slot on ${DAYS[d]} at ${t.start}`}
+                                onClick={() => addAt(d, t.start, t.end)}
+                              >
+                                +
+                              </button>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  {!grid.times.length && (
+                    <tr>
+                      <td colSpan={8} className="px-1 py-3 text-slate-500">
+                        No weekly classes.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="tt-scroll mt-5" data-testid="tt-list">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="tt-sticky">
+                  <tr>
+                    <SortHeader label="Day" sortKey="day" sort={slotRows.sort} onSort={slotRows.onSort} />
+                    <SortHeader label="Time" sortKey="start" sort={slotRows.sort} onSort={slotRows.onSort} />
+                    <SortHeader label="Subject" sortKey="subject" sort={slotRows.sort} onSort={slotRows.onSort} />
+                    <SortHeader label="Class" sortKey="grade" sort={slotRows.sort} onSort={slotRows.onSort} />
+                    <SortHeader label="Campus" sortKey="campus" sort={slotRows.sort} onSort={slotRows.onSort} />
+                    <SortHeader label="Teacher" sortKey="teacher" sort={slotRows.sort} onSort={slotRows.onSort} />
+                    <th scope="col" className="px-2 py-2">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {slotRows.sorted.map((s) => (
+                    <tr key={s.id} data-testid="tt-row" className={cn(clashes.has(s.id) && 'bg-amber-500/10', editingId === s.id && 'bg-brand-600/10')}>
+                      <td className="px-2 py-1.5 text-slate-300">{DAYS[s.weekday]}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-brand-300">
                         {s.start}–{s.end}
-                      </p>
-                      <p className="mt-0.5 font-semibold text-white">{s.subject}</p>
-                      <p className="text-slate-400">{mode === 'teacher' ? s.audience : `${s.audience} · ${s.teacherName}`}</p>
-                      {(s.effectiveFrom || s.effectiveTo) && (
-                        <p className="text-slate-500">
-                          {s.effectiveFrom ? formatDate(s.effectiveFrom, { weekday: false }) : '…'} → {s.effectiveTo ? formatDate(s.effectiveTo, { weekday: false }) : '…'}
-                        </p>
-                      )}
-                      <div className="mt-1 flex gap-1">
-                        <button type="button" className="min-h-[28px] rounded px-1.5 text-brand-300 hover:bg-white/5 hover:underline" onClick={() => editSlot(s)}>
+                        {clashes.has(s.id) && <span className="ml-2 font-sans text-xs font-semibold text-amber-200">Clash</span>}
+                      </td>
+                      <td className="px-2 py-1.5 font-medium text-white">{s.subject}</td>
+                      <td className="px-2 py-1.5 text-slate-300">
+                        {gradeDivLabel(s)}
+                        {(s.effectiveFrom || s.effectiveTo) && (
+                          <span className="block text-xs text-slate-500">
+                            {s.effectiveFrom ? formatDate(s.effectiveFrom, { weekday: false }) : '…'} → {s.effectiveTo ? formatDate(s.effectiveTo, { weekday: false }) : '…'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-2 py-1.5 text-slate-300">{slotCampuses(s).join(', ')}</td>
+                      <td className="px-2 py-1.5 text-slate-300">{s.teacherName}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                        <button type="button" className="min-h-[28px] rounded px-1.5 text-xs text-brand-300 hover:bg-white/5 hover:underline" onClick={() => editSlot(s)}>
                           Edit
                         </button>
-                        <button type="button" className="min-h-[28px] rounded px-1.5 text-red-300 hover:bg-white/5 hover:underline" onClick={() => void removeSlot(s)}>
+                        <button type="button" className="min-h-[28px] rounded px-1.5 text-xs text-red-300 hover:bg-white/5 hover:underline" onClick={() => void removeSlot(s)}>
                           Delete
                         </button>
-                      </div>
-                    </div>
+                      </td>
+                    </tr>
                   ))}
-                  {!(byDay.get(d) ?? []).length && <p className="px-1 text-xs text-slate-500">No classes</p>}
-                </div>
-              </div>
-            ))}
-          </div>
+                  {!slotRows.sorted.length && (
+                    <tr>
+                      <td colSpan={7} className="px-2 py-3 text-slate-500">
+                        No weekly classes.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )
         ) : (
           <p className="mt-5 text-sm text-slate-400">
             {mode === 'teacher' ? 'Choose a teacher to see their week.' : 'Choose a grade (and optionally a division) to see its week.'}
@@ -590,47 +833,165 @@ function TimetableEditor() {
               </Button>
             )}
           </div>
+          <div className="sm:col-span-2 lg:col-span-4">
+            <FormMessage msg={slotMsg.msg} onClose={slotMsg.clear} testId="slot-msg" />
+          </div>
         </form>
       </Card>
 
       <Card>
         <CardHeader
           title="One-off changes"
-          subtitle="Cancel a class on a date, change its teacher (substitute), time or subject, or add an extra class."
+          subtitle="For one date: cancel a class, give it a substitute teacher, change its time, swap two teachers' classes, or add an extra class."
         />
-        <form onSubmit={(e) => void saveOverride(e)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <form onSubmit={(e) => void saveOverride(e)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="ov-form">
           <label className="block">
             <span className="label">Change</span>
-            <select className="input" value={ov.kind} onChange={(e) => setOv({ ...ov, kind: e.target.value as Override['kind'] })}>
+            <select
+              className="input"
+              data-testid="ov-kind"
+              value={ov.kind}
+              onChange={(e) => {
+                setOv({ ...ov, ...emptyOv, kind: e.target.value as ChangeForm });
+                ovMsg.clear();
+              }}
+            >
               <option value="CANCEL">Cancel a class</option>
-              <option value="MODIFY">Substitute teacher / time change</option>
+              <option value="SUBSTITUTE">Substitute teacher</option>
+              <option value="TIME">Time change</option>
+              <option value="SWAP">Swap two teachers&apos; classes</option>
               <option value="EXTRA">Extra one-off class</option>
             </select>
           </label>
           <label className="block">
             <span className="label">Date</span>
-            <input className="input" type="date" required value={ov.date} onChange={(e) => setOv({ ...ov, date: e.target.value, slotId: '' })} />
+            <input
+              className="input"
+              type="date"
+              required
+              data-testid="ov-date"
+              value={ov.date}
+              onChange={(e) => setOv({ ...ov, ...emptyOv, kind: ov.kind, date: e.target.value })}
+            />
           </label>
           {ov.kind !== 'EXTRA' && (
-            <label className="block sm:col-span-2">
-              <span className="label">Class on that date</span>
-              <select className="input" required value={ov.slotId} onChange={(e) => setOv({ ...ov, slotId: e.target.value, teacherId: '' })}>
-                <option value="">{slotsForDate.length ? 'Choose…' : 'No classes on that day'}</option>
-                {slotsForDate.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.start}–{s.end} {s.subject} · {s.audience} · {s.teacherName}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {ov.kind !== 'CANCEL' && (
             <>
               <label className="block">
-                <span className="label">{ov.kind === 'EXTRA' ? 'Teacher' : 'Substitute teacher (optional)'}</span>
-                <select className="input" value={ov.teacherId} required={ov.kind === 'EXTRA'} onChange={(e) => setOv({ ...ov, teacherId: e.target.value })}>
-                  <option value="">{ov.kind === 'EXTRA' ? 'Choose…' : 'Same teacher'}</option>
-                  {teachers.filter((t) => !t.disabled && (ov.kind !== 'MODIFY' || t.id !== slotsForDate.find((s) => s.id === ov.slotId)?.teacherId)).map((t) => (
+                <span className="label">{ov.kind === 'SWAP' ? 'Teacher 1' : 'Teacher'}</span>
+                <select
+                  className="input"
+                  required
+                  data-testid="ov-from-teacher"
+                  value={ov.fromTeacherId}
+                  onChange={(e) => setOv({ ...ov, fromTeacherId: e.target.value, slotId: '', teacherId: '', start: '', end: '' })}
+                >
+                  <option value="">{teachersThatDay.length ? 'Choose…' : 'No classes on that day'}</option>
+                  {teachersThatDay.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({t.count} {t.count === 1 ? 'class' : 'classes'})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block sm:col-span-2 lg:col-span-1">
+                <span className="label">{ov.kind === 'SWAP' ? "Teacher 1's class" : 'Class'}</span>
+                <select
+                  className="input"
+                  required
+                  data-testid="ov-class"
+                  disabled={!ov.fromTeacherId}
+                  value={ov.slotId}
+                  onChange={(e) => {
+                    const s = fromClasses.find((x) => x.id === e.target.value);
+                    setOv({ ...ov, slotId: e.target.value, teacherId: '', start: s?.start ?? '', end: s?.end ?? '' });
+                  }}
+                >
+                  <option value="">{ov.fromTeacherId ? 'Choose…' : 'Choose a teacher first'}</option>
+                  {fromClasses.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {classOptionLabel(s)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+          {ov.kind === 'SUBSTITUTE' && (
+            <>
+              <label className="block">
+                <span className="label">Substitute teacher</span>
+                <select className="input" required data-testid="ov-sub-teacher" value={ov.teacherId} onChange={(e) => setOv({ ...ov, teacherId: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {teachers
+                    .filter((t) => !t.disabled && t.id !== picked?.teacherId)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="label">Subject (optional)</span>
+                <input className="input" value={ov.subject} placeholder={picked?.subject ?? ''} onChange={(e) => setOv({ ...ov, subject: e.target.value })} />
+              </label>
+              {picked && <p className="self-end pb-2 text-xs text-slate-400 sm:col-span-2">Same time: {picked.start}–{picked.end}.</p>}
+            </>
+          )}
+          {ov.kind === 'TIME' && (
+            <>
+              <label className="block">
+                <span className="label">New start</span>
+                <input className="input" type="time" required data-testid="ov-start" value={ov.start} onChange={(e) => setOv({ ...ov, start: e.target.value })} />
+              </label>
+              <label className="block">
+                <span className="label">New end</span>
+                <input className="input" type="time" required data-testid="ov-end" value={ov.end} onChange={(e) => setOv({ ...ov, end: e.target.value })} />
+              </label>
+            </>
+          )}
+          {ov.kind === 'SWAP' && (
+            <>
+              <label className="block">
+                <span className="label">Teacher 2</span>
+                <select
+                  className="input"
+                  required
+                  data-testid="ov-teacher2"
+                  value={ov.teacher2Id}
+                  onChange={(e) => setOv({ ...ov, teacher2Id: e.target.value, slotB: '' })}
+                >
+                  <option value="">Choose…</option>
+                  {teachersThatDay
+                    .filter((t) => t.id !== ov.fromTeacherId)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.count} {t.count === 1 ? 'class' : 'classes'})
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="block sm:col-span-2 lg:col-span-1">
+                <span className="label">Teacher 2&apos;s class</span>
+                <select className="input" required data-testid="ov-class2" disabled={!ov.teacher2Id} value={ov.slotB} onChange={(e) => setOv({ ...ov, slotB: e.target.value })}>
+                  <option value="">{ov.teacher2Id ? 'Choose…' : 'Choose Teacher 2 first'}</option>
+                  {t2Classes.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {classOptionLabel(s)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="text-xs text-slate-400 sm:col-span-2 lg:col-span-4">Each class keeps its own time; the two teachers change places for that day.</p>
+            </>
+          )}
+          {ov.kind === 'EXTRA' && (
+            <>
+              <label className="block">
+                <span className="label">Teacher</span>
+                <select className="input" value={ov.teacherId} required onChange={(e) => setOv({ ...ov, teacherId: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {teachers.filter((t) => !t.disabled).map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
                     </option>
@@ -638,96 +999,132 @@ function TimetableEditor() {
                 </select>
               </label>
               <label className="block">
-                <span className="label">Start {ov.kind === 'MODIFY' && '(optional)'}</span>
-                <input className="input" type="time" required={ov.kind === 'EXTRA'} value={ov.start} onChange={(e) => setOv({ ...ov, start: e.target.value })} />
+                <span className="label">Start</span>
+                <input className="input" type="time" required value={ov.start} onChange={(e) => setOv({ ...ov, start: e.target.value })} />
               </label>
               <label className="block">
-                <span className="label">End {ov.kind === 'MODIFY' && '(optional)'}</span>
-                <input className="input" type="time" required={ov.kind === 'EXTRA'} value={ov.end} onChange={(e) => setOv({ ...ov, end: e.target.value })} />
+                <span className="label">End</span>
+                <input className="input" type="time" required value={ov.end} onChange={(e) => setOv({ ...ov, end: e.target.value })} />
               </label>
               <label className="block">
-                <span className="label">Subject {ov.kind === 'MODIFY' && '(optional)'}</span>
-                <input className="input" required={ov.kind === 'EXTRA'} value={ov.subject} onChange={(e) => setOv({ ...ov, subject: e.target.value })} />
+                <span className="label">Subject</span>
+                <input className="input" required value={ov.subject} onChange={(e) => setOv({ ...ov, subject: e.target.value })} />
               </label>
-              {ov.kind === 'EXTRA' && (
-                <>
-                  <div className="block sm:col-span-2 lg:col-span-1">
-                    <span className="label">Campuses</span>
-                    <CampusesPicker
-                      value={ov.campuses.length ? ov.campuses : [defaultCampus(gradeOptions)].filter(Boolean)}
-                      onChange={(c) => setOv({ ...ov, campuses: c })}
-                      options={gradeOptions}
-                    />
-                  </div>
-                  <label className="block">
-                    <span className="label">Grade</span>
-                    <GradeSelect
-                      required
-                      value={ov.grade}
-                      onChange={(g) => setOv({ ...ov, grade: g, divisions: g === ov.grade ? ov.divisions : '' })}
-                      options={gradeOptions}
-                    />
-                  </label>
-                  <div className="block sm:col-span-2 lg:col-span-1">
-                    <span className="label">Divisions</span>
-                    <DivisionsPicker grade={ov.grade} value={ov.divisions} onChange={(d) => setOv((o) => ({ ...o, divisions: d }))} options={gradeOptions} campuses={ov.campuses} />
-                  </div>
-                </>
-              )}
+              <div className="block sm:col-span-2 lg:col-span-1">
+                <span className="label">Campuses</span>
+                <CampusesPicker
+                  value={ov.campuses.length ? ov.campuses : [defaultCampus(gradeOptions)].filter(Boolean)}
+                  onChange={(c) => setOv({ ...ov, campuses: c })}
+                  options={gradeOptions}
+                />
+              </div>
+              <label className="block">
+                <span className="label">Grade</span>
+                <GradeSelect required value={ov.grade} onChange={(g) => setOv({ ...ov, grade: g, divisions: g === ov.grade ? ov.divisions : '' })} options={gradeOptions} />
+              </label>
+              <div className="block sm:col-span-2 lg:col-span-1">
+                <span className="label">Divisions</span>
+                <DivisionsPicker grade={ov.grade} value={ov.divisions} onChange={(d) => setOv((o) => ({ ...o, divisions: d }))} options={gradeOptions} campuses={ov.campuses} />
+              </div>
             </>
           )}
           {ov.kind !== 'CANCEL' && (
-            <label className="block">
-              <span className="label">Academic year</span>
-              <select className="input" value={ovYear} onChange={(e) => setOvYear(e.target.value)} aria-label="Academic year for this change">
-                {yearChoices.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                    {y === currentYear ? ' (current)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+          <label className="block">
+            <span className="label">Academic year</span>
+            <select className="input" value={ovYear} onChange={(e) => setOvYear(e.target.value)} aria-label="Academic year for this change">
+              {yearChoices.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                  {y === currentYear ? ' (current)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
           )}
           <label className="block sm:col-span-2">
             <span className="label">Note (optional)</span>
             <input className="input" value={ov.note} onChange={(e) => setOv({ ...ov, note: e.target.value })} maxLength={200} />
           </label>
           <div className="sm:col-span-2 lg:col-span-4">
-            <Button type="submit">Save change</Button>
+            <Button type="submit" data-testid="ov-save">
+              {ov.kind === 'SWAP' ? 'Swap classes' : 'Save change'}
+            </Button>
+            <FormMessage msg={ovMsg.msg} onClose={ovMsg.clear} testId="ov-msg" />
           </div>
         </form>
 
         <h3 className="mb-2 mt-8 text-sm font-semibold text-slate-300">Upcoming changes</h3>
-        {!(all?.overrides ?? []).length ? (
+        {!changes.sorted.length ? (
           <p className="text-sm text-slate-500">None.</p>
         ) : (
-          <ul className="divide-y divide-white/5 text-sm">
-            {(all?.overrides ?? []).map((o) => (
-              <li key={o.id} className="flex flex-col gap-1 py-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <span className="mr-2 text-slate-300">{formatDate(o.date)}</span>
-                  <Badge tone={o.kind === 'CANCEL' ? 'danger' : o.kind === 'EXTRA' ? 'success' : 'warning'}>
-                    {o.mergedInto ? 'Merged' : o.kind === 'CANCEL' ? 'Cancelled' : o.kind === 'EXTRA' ? 'Extra' : o.label ?? modifyLabel(o)}
-                  </Badge>
-                  <span className="ml-2 text-slate-300">
-                    {o.slotLabel ?? `${o.subject} · ${o.audience}`}
-                    {o.kind === 'EXTRA' && o.teacherName ? ` · ${o.teacherName}` : ''}
-                    {o.kind === 'MODIFY' && o.teacherName && o.teacherId !== o.originalTeacherId
-                      ? ` · substitute: ${o.originalTeacherName ?? 'teacher'} → ${o.teacherName}`
-                      : ''}
-                    {o.start ? ` · ${o.start}–${o.end ?? ''}` : ''}
-                    {o.kind === 'MODIFY' && o.subject ? ` · ${o.subject}` : ''}
-                    {o.mergedInto ? ` · merged into ${o.mergedInto}` : ''}
-                  </span>
-                  {o.note && <span className="ml-2 text-slate-500">({o.note})</span>}
-                </div>
-                <button type="button" className="min-h-[28px] self-start rounded px-2 text-xs text-red-300 hover:bg-white/5 hover:underline" onClick={() => void removeOverride(o)}>
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="tt-scroll tt-scroll-sm">
+            <table className="w-full min-w-[640px] text-sm" data-testid="changes">
+              <thead className="tt-sticky">
+                <tr>
+                  <SortHeader label="Date" sortKey="date" sort={changes.sort} onSort={changes.onSort} />
+                  <SortHeader label="Time" sortKey="time" sort={changes.sort} onSort={changes.onSort} />
+                  <SortHeader label="Change" sortKey="kind" sort={changes.sort} onSort={changes.onSort} />
+                  <SortHeader label="Class" sortKey="class" sort={changes.sort} onSort={changes.onSort} />
+                  <SortHeader label="Campus" sortKey="campus" sort={changes.sort} onSort={changes.onSort} />
+                  <th scope="col" className="px-2 py-2">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {changes.sorted.map((item) => {
+                  const o = changeRow(item);
+                  const swap = item.type === 'swap';
+                  return (
+                    <tr key={item.id} data-testid="change-row" data-kind={swap ? 'swap' : o.kind}>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-slate-300">{formatDate(o.date)}</td>
+                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-slate-300">
+                        {swap
+                          ? item.rows.map((r) => r.start ?? (r.slotLabel?.match(/\d\d:\d\d–\d\d:\d\d/)?.[0] ?? '')).join(' / ')
+                          : o.start
+                            ? `${o.start}–${o.end ?? ''}`
+                            : (o.slotLabel?.match(/\d\d:\d\d–\d\d:\d\d/)?.[0] ?? '')}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <Badge tone={swap ? 'brand' : o.kind === 'CANCEL' ? 'danger' : o.kind === 'EXTRA' ? 'success' : 'warning'}>{changeKindLabel(o, swap)}</Badge>
+                      </td>
+                      <td className="px-2 py-1.5 text-slate-300">
+                        {swap ? (
+                          item.rows.map((r) => (
+                            <span key={r.id} className="block">
+                              {r.slotLabel} → <span className="text-white">{r.teacherName}</span>
+                            </span>
+                          ))
+                        ) : (
+                          <>
+                            {o.slotLabel ?? `${o.subject} · ${o.audience}`}
+                            {o.kind === 'EXTRA' && o.teacherName ? ` · ${o.teacherName}` : ''}
+                            {o.kind === 'MODIFY' && o.teacherName && o.teacherId !== o.originalTeacherId
+                              ? ` · substitute: ${o.originalTeacherName ?? 'teacher'} → ${o.teacherName}`
+                              : ''}
+                            {o.kind === 'MODIFY' && o.subject ? ` · ${o.subject}` : ''}
+                            {o.mergedInto ? ` · merged into ${o.mergedInto}` : ''}
+                          </>
+                        )}
+                        {o.note && <span className="ml-2 text-slate-500">({o.note})</span>}
+                      </td>
+                      <td className="px-2 py-1.5 text-slate-300">{o.sortCampus ?? ''}</td>
+                      <td className="px-2 py-1.5 text-right">
+                        <button
+                          type="button"
+                          className="min-h-[28px] rounded px-2 text-xs text-red-300 hover:bg-white/5 hover:underline"
+                          data-testid="change-remove"
+                          onClick={() => void removeChange(item)}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
     </div>

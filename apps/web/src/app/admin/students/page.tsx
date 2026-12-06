@@ -9,6 +9,19 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { api } from '@/lib/clientFetch';
 import { displayDivision, normalizeDivision, normalizeGrade } from '@/lib/grades';
 import { formatDateTime } from '@/lib/timeFormat';
+import { SortHeader } from '@/components/admin/SortHeader';
+import { nextSort, type SortState } from '@/lib/tableSort';
+
+type StudentSortKey = 'externalId' | 'name' | 'campus' | 'class' | 'roll' | 'source' | 'lastSeen';
+const STUDENT_COLUMNS: { key: StudentSortKey; label: string }[] = [
+  { key: 'externalId', label: 'Student ID' },
+  { key: 'name', label: 'Name' },
+  { key: 'campus', label: 'Campus' },
+  { key: 'class', label: 'Class' },
+  { key: 'roll', label: 'Roll' },
+  { key: 'source', label: 'Source' },
+  { key: 'lastSeen', label: 'Last joined' },
+];
 
 type Unrecognised = { grade: string; division: string; count: number; gradeKnown: boolean };
 
@@ -35,6 +48,8 @@ export default function AdminStudentsPage() {
 function StudentsPanel() {
   const [filter, setFilter] = useState({ campus: '', grade: '', division: '', q: '' });
   const [page, setPage] = useState(0);
+  /** Sorted on the server, so every page follows it (Dec 6, #120). */
+  const [sort, setSort] = useState<SortState<StudentSortKey>>(null);
   const [data, setData] = useState<{
     total: number;
     page: number;
@@ -106,9 +121,13 @@ function StudentsPanel() {
   const load = useCallback(async () => {
     const p = new URLSearchParams(Object.entries(filter).filter(([, v]) => v));
     if (page) p.set('page', String(page));
+    if (sort) {
+      p.set('sort', sort.key);
+      p.set('dir', sort.dir);
+    }
     const r = await api<NonNullable<typeof data>>(`/api/admin/students?${p}`);
     if (r.ok) setData(r.data);
-  }, [filter, page]);
+  }, [filter, page, sort]);
 
   // A new filter starts again at page 1.
   const setFilterAndReset = (f: typeof filter) => {
@@ -296,10 +315,18 @@ function StudentsPanel() {
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="text-2xs uppercase tracking-wider text-slate-500">
               <tr className="border-b border-white/5">
-                {['Student ID', 'Name', 'Campus', 'Class', 'Roll', 'Source', 'Last joined'].map((h) => (
-                  <th key={h} className="px-4 py-3 font-semibold">
-                    {h}
-                  </th>
+                {STUDENT_COLUMNS.map((c) => (
+                  <SortHeader
+                    key={c.key}
+                    label={c.label}
+                    sortKey={c.key}
+                    sort={sort}
+                    className="px-4 py-3"
+                    onSort={(k) => {
+                      setPage(0);
+                      setSort((cur) => nextSort(cur, k));
+                    }}
+                  />
                 ))}
                 <th className="px-4 py-3 font-semibold">
                   <span className="sr-only">Actions</span>

@@ -1,4 +1,5 @@
 import { academicYearForDate, isAcademicYearLabel } from './academicYear';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from './db';
 import { audienceCampuses, canTeachAudience, formatAudienceOf, MAX_AUDIENCE_INPUT_LENGTH, normalizeGrade, parseCampusList, parseDivisionList } from './grades';
@@ -21,6 +22,7 @@ import {
   type SlotInput,
   type SlotLike,
   mergeProblem,
+  slotActiveOn,
 } from './schedule';
 import { loadSchedule, toSlotLike } from './scheduleService';
 import { audienceUnknownMessage } from './gradeMaster';
@@ -379,10 +381,13 @@ export async function createOverride(body: OverrideBody) {
           { conflict: 'teacher', canMerge: true, mergeInto: other.key, mergeLabel: describeOcc(other, names) }
         );
       }
+      // Say why no merge is offered (Dec 6, #114): the same refusal used to
+      // look arbitrary when only the classes differed.
+      const whyNot = mergedAway ? 'their class is itself merged into another class' : mergeProblem(changed, other)?.replace(/\.$/, '');
       throw new TimetableError(
         `${what} on ${body.date} ${formatHHMM(effStart)}–${formatHHMM(effEnd)}: already teaching ${describeOcc(other, names)}${
           other.extra ? ' (extra class)' : other.modified ? ' (one-off change)' : ''
-        }`,
+        }.${whyNot ? ` Merging is not possible: ${whyNot.charAt(0).toLowerCase()}${whyNot.slice(1)}.` : ''}`,
         409,
         { conflict: 'teacher' }
       );
@@ -398,6 +403,11 @@ export async function createOverride(body: OverrideBody) {
   }
 
   if (data.slotId) {
+    const swapped = await prisma.scheduleOverride.findFirst({
+      where: { slotId: data.slotId, date: data.date, swapGroup: { not: null } },
+      select: { id: true },
+    });
+    if (swapped) throw new TimetableError('This class is part of a teacher swap on that date. Remove the swap first.', 409, { conflict: 'swap' });
     // One change per slot per date: replace any earlier override for it.
     return prisma.scheduleOverride.upsert({
       where: { slotId_date: { slotId: data.slotId, date: data.date } },
@@ -411,5 +421,107 @@ export async function createOverride(body: OverrideBody) {
 export async function deleteOverride(id: string) {
   const o = await prisma.scheduleOverride.findUnique({ where: { id } });
   if (!o) throw new TimetableError('Override not found', 404);
+  if (o.swapGroup) {
+    // A swap is one change: both halves go together (Dec 6, #126).
+    await prisma.scheduleOverride.deleteMany({ where: { swapGroup: o.swapGroup } });
+    return;
+  }
   await prisma.scheduleOverride.delete({ where: { id } });
+}
+
+// ------------------------------------------------------------------- swap
+
+export const swapBody = z.object({
+  date: z.string().refine(isLocalDate, 'Use a YYYY-MM-DD date'),
+  /** Teacher 1's class and Teacher 2's class (weekly slots on that date). */
+  slotA: z.string().min(1, 'Pick Teacher 1\'s class'),
+  slotB: z.string().min(1, 'Pick Teacher 2\'s class'),
+  note: z.string().max(200).optional().nullable(),
+  academicYear: z.string().max(16).optional().nullable(),
+});
+export type SwapBody = z.infer<typeof swapBody>;
+
+/**
+ * Swap two teachers' classes for one day (Dec 6, #126). Each class keeps its
+ * own time; the teachers change places. Same time: always possible. Different
+ * times: each teacher must be free at the other class's time. A clash is
+ * refused with the reason (no merge offer). Saved as two MODIFY overrides
+ * sharing one swapGroup, in one transaction.
+ */
+export async function createSwap(body: SwapBody) {
+  if (body.slotA === body.slotB) throw new TimetableError('Pick two different classes');
+  const [a, b] = await Promise.all([
+    prisma.timetableSlot.findUnique({ where: { id: body.slotA } }),
+    prisma.timetableSlot.findUnique({ where: { id: body.slotB } }),
+  ]);
+  if (!a || !b) throw new TimetableError('Class not found', 404);
+  for (const s of [a, b]) {
+    const like = toSlotLike(s);
+    if (like.weekday !== weekdayOf(body.date) || !slotActiveOn(like, body.date)) {
+      throw new TimetableError(`${s.subject} ${formatHHMM(s.startMinute)}–${formatHHMM(s.endMinute)} is not on the timetable on ${body.date}`);
+    }
+  }
+  const date = dateValue(body.date);
+  const existing = await prisma.scheduleOverride.findMany({ where: { date, slotId: { in: [a.id, b.id] } }, select: { slotId: true, kind: true } });
+  if (existing.length) {
+    throw new TimetableError('One of these classes already has a change on that date (cancelled, substituted or moved). Remove that change first.', 409, { conflict: 'existing' });
+  }
+  if (a.teacherId === b.teacherId) throw new TimetableError('Both classes have the same teacher. Pick classes of two different teachers.');
+
+  const names = await teacherNames();
+  const nameA = names.get(a.teacherId) ?? 'Teacher 1';
+  const nameB = names.get(b.teacherId) ?? 'Teacher 2';
+  const year = (s: typeof a) =>
+    body.academicYear && isAcademicYearLabel(body.academicYear) ? body.academicYear : s.academicYear || academicYearForDate(body.date);
+  const half = (s: typeof a, teacherId: string) => ({
+    kind: 'MODIFY' as const,
+    date,
+    slotId: s.id,
+    teacherId,
+    campus: null,
+    campuses: [] as string[],
+    grade: null,
+    divisions: [] as string[],
+    allDivisions: false,
+    subject: null,
+    startMinute: null,
+    endMinute: null,
+    note: body.note?.trim() || null,
+    mergeIntoKey: null,
+    academicYear: year(s),
+  });
+  const rowA = half(a, b.teacherId);
+  const rowB = half(b, a.teacherId);
+
+  // Teachers free at the swapped times? (Same time: they simply trade classes.)
+  const { slots, overrides } = await loadSchedule(body.date, body.date);
+  const candidates: OverrideLike[] = [
+    { ...rowA, id: '__swapA__', date: body.date },
+    { ...rowB, id: '__swapB__', date: body.date },
+  ];
+  const others = overrides.filter((o) => !(o.slotId && (o.slotId === a.id || o.slotId === b.id) && o.kind !== 'EXTRA'));
+  const occs = occurrencesOn(body.date, slots, [...others, ...candidates], appTimeZone());
+  const keyA = `slot:${a.id}:${body.date}`;
+  const keyB = `slot:${b.id}:${body.date}`;
+  const clashes = occurrenceConflicts(occs).teacher;
+  for (const [key, who] of [
+    [keyA, nameB],
+    [keyB, nameA],
+  ] as const) {
+    const pair = clashes.find((p) => p.some((o) => o.key === key));
+    if (!pair) continue;
+    const mine = pair.find((o) => o.key === key)!;
+    const other = pair.find((o) => o.key !== key)!;
+    throw new TimetableError(
+      `Cannot swap: ${who} is not free at ${formatHHMM(mine.startMinute)}–${formatHHMM(mine.endMinute)} on ${body.date} (already teaching ${describeOcc(other, names)}).`,
+      409,
+      { conflict: 'teacher' }
+    );
+  }
+
+  const group = `swap_${randomUUID()}`;
+  return prisma.$transaction([
+    prisma.scheduleOverride.create({ data: { ...rowA, swapGroup: group } }),
+    prisma.scheduleOverride.create({ data: { ...rowB, swapGroup: group } }),
+  ]);
 }

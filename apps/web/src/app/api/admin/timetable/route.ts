@@ -95,6 +95,12 @@ export async function GET(req: Request) {
     start: o.startMinute != null ? formatHHMM(o.startMinute) : null,
     end: o.endMinute != null ? formatHHMM(o.endMinute) : null,
     note: o.note,
+    /** Teacher swap for one day (Dec 6, #126): both halves share it. */
+    swapGroup: o.swapGroup ?? null,
+    /** Sort keys for the list (Dec 6, #120): time and audience. */
+    sortMinute: o.startMinute ?? o.slot?.startMinute ?? null,
+    sortCampus: o.campus ?? o.slot?.campus ?? null,
+    sortGrade: o.grade ?? o.slot?.grade ?? null,
   }));
   return jsonOk({
     timezone: tz,

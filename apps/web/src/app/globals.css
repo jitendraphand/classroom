@@ -1404,3 +1404,31 @@ body {
     @apply shrink-0 text-[10px] font-bold text-sky-300;
   }
 }
+
+/* Timetable weekly block and change list (Dec 6, #121): scroll inside the
+   block with the headings pinned; on phones the page scrolls normally (no
+   scroll trap inside a box). */
+.tt-scroll {
+  max-height: max(320px, 65vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 0.75rem;
+  border: 1px solid rgb(255 255 255 / 0.05);
+  background: rgb(0 0 0 / 0.1);
+}
+.tt-scroll-sm {
+  max-height: max(320px, 50vh);
+}
+.tt-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: rgb(15 23 42);
+}
+@media (max-width: 640px), (pointer: coarse) and (max-width: 1024px) {
+  .tt-scroll,
+  .tt-scroll-sm {
+    max-height: none;
+    overscroll-behavior: auto;
+  }
+}

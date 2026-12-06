@@ -11,6 +11,30 @@ import { Input } from '@/components/ui/Input';
 import { ConfirmDialog, useConfirm } from '@/components/ui/ConfirmDialog';
 import { api } from '@/lib/clientFetch';
 import { useAdminPrivileges } from '@/components/admin/useAdminPrivileges';
+import { FormMessage, useFormMessage } from '@/components/admin/FormMessage';
+import { SortButtons, useSortedRows } from '@/components/admin/SortHeader';
+import { naturalCompare } from '@/lib/naturalSort';
+
+type TeacherKey = 'campus' | 'name' | 'grade' | 'email';
+const TEACHER_DEFAULT_SORT: TeacherKey[] = ['campus', 'name', 'grade'];
+/** First campus / grade the teacher is assigned (natural order). */
+function firstAssigned(t: { assignmentsText: string }, part: 'campus' | 'grade'): string {
+  const list = t.assignmentsText
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => {
+      const [campus = '', rest = ''] = x.split('@');
+      return part === 'campus' ? campus : rest;
+    })
+    .sort(naturalCompare);
+  return list[0] ?? '';
+}
+function teacherSortValue(t: Teacher, key: TeacherKey) {
+  if (key === 'name') return t.name;
+  if (key === 'email') return t.email;
+  return firstAssigned(t, key);
+}
 
 type Teacher = {
   id: string;
@@ -73,6 +97,9 @@ function TeachersPanel() {
   const canManage = useAdminPrivileges().can('manageTeachers');
   const [adding, setAdding] = useState(false);
   const [confirm, confirmDialog] = useConfirm();
+  /** Messages under the buttons (Dec 6, #120). */
+  const createMsg = useFormMessage();
+  const listMsg = useFormMessage();
 
   const load = useCallback(async () => {
     const { ok, data } = await api<{ teachers: Teacher[] }>('/api/admin/teachers');
@@ -87,13 +114,13 @@ function TeachersPanel() {
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    setError('');
+    createMsg.clear();
     const { ok, data } = await api<{ teacher: Teacher; temporaryPassword: string }>('/api/admin/teachers', {
       body: form,
     });
     setBusy(false);
     if (!ok) {
-      setError(data.error || 'Could not create teacher');
+      createMsg.error(data.error || 'Could not create teacher');
       return;
     }
     setSecret({
@@ -110,14 +137,15 @@ function TeachersPanel() {
   }
 
   async function patch(id: string, body: Record<string, unknown>) {
-    setError('');
+    listMsg.clear();
     const payload = { ...body };
     if (!payload.gender) delete payload.gender;
     const { ok, data } = await api(`/api/admin/teachers/${id}`, { method: 'PATCH', body: payload });
     if (!ok) {
-      setError(data.error || 'Update failed');
+      listMsg.error(data.error || 'Update failed');
       return false;
     }
+    listMsg.ok('Saved.');
     void load();
     return true;
   }
@@ -134,7 +162,7 @@ function TeachersPanel() {
       method: 'POST',
     });
     if (!ok) {
-      setError(data.error || 'Reset failed');
+      listMsg.error(data.error || 'Reset failed');
       return;
     }
     setSecret({
@@ -148,19 +176,22 @@ function TeachersPanel() {
   }
 
   async function remove(t: Teacher) {
-    setError('');
+    listMsg.clear();
     const { ok, data } = await api(`/api/admin/teachers/${t.id}`, { method: 'DELETE' });
     if (!ok) {
-      setError(data.error || 'Delete failed');
+      listMsg.error(data.error || 'Delete failed');
       return;
     }
+    listMsg.ok(`Deleted ${t.name}.`);
     setDeleting(null);
     void load();
   }
 
-  const shown = (teachers ?? []).filter((t) =>
+  const filtered = (teachers ?? []).filter((t) =>
     !filter ? true : `${t.name} ${t.email} ${t.assignmentsText}`.toLowerCase().includes(filter.toLowerCase())
   );
+  const sorting = useSortedRows<Teacher, TeacherKey>(filtered, teacherSortValue, TEACHER_DEFAULT_SORT);
+  const shown = sorting.sorted;
 
   return (
     <div className="space-y-6">
@@ -224,6 +255,7 @@ function TeachersPanel() {
             <Button type="submit" disabled={busy}>
               {busy ? 'Creating…' : 'Create teacher'}
             </Button>
+            <FormMessage msg={createMsg.msg} onClose={createMsg.clear} testId="teacher-create-msg" />
           </div>
         </form>
       </Card>
@@ -246,6 +278,19 @@ function TeachersPanel() {
               </Button>
             )}
           </div>
+        </div>
+        <div className="px-5 pb-3 sm:px-6">
+          <SortButtons
+            options={[
+              { key: 'campus', label: 'Campus' },
+              { key: 'name', label: 'Name' },
+              { key: 'grade', label: 'Grade' },
+              { key: 'email', label: 'Email' },
+            ]}
+            sort={sorting.sort}
+            onSort={sorting.onSort}
+          />
+          <FormMessage msg={listMsg.msg} onClose={listMsg.clear} testId="teacher-list-msg" />
         </div>
         {!teachers ? (
           <p className="px-6 pb-6 text-sm text-slate-400">Loading…</p>

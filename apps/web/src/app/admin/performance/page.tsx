@@ -7,6 +7,10 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { api } from '@/lib/clientFetch';
 import { formatDate } from '@/lib/timeFormat';
+import { SortHeader, useSortedRows } from '@/components/admin/SortHeader';
+
+type PerfKey = 'name' | 'classes' | 'late' | 'attendance' | 'stars' | 'rank';
+const PERF_DEFAULT_SORT: PerfKey[] = ['name'];
 
 type Rank = { percentile: number | null; weekStart: string; eligible: boolean; ratingCount: number } | null;
 type Teacher = {
@@ -20,6 +24,23 @@ type Teacher = {
 };
 type Session = { id: string; subject: string; audience: string; date: string };
 type Feedback = { studentName: string; rollNumber: string | null; stars: number; comment: string | null };
+
+function perfSortValue(t: Teacher, key: PerfKey) {
+  switch (key) {
+    case 'name':
+      return t.name;
+    case 'classes':
+      return t.classes;
+    case 'late':
+      return t.lateStarts ?? 0;
+    case 'attendance':
+      return t.averageAttendance;
+    case 'stars':
+      return t.averageStars;
+    case 'rank':
+      return t.rank?.percentile ?? null;
+  }
+}
 
 function pct(n: number | null) {
   if (n == null) return '—';
@@ -43,6 +64,7 @@ function Performance() {
   const [feedback, setFeedback] = useState<Feedback[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
+  const perf = useSortedRows<Teacher, PerfKey>(teachers ?? [], perfSortValue, PERF_DEFAULT_SORT);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -109,19 +131,25 @@ function Performance() {
           <table className="w-full text-left text-sm">
             <thead className="text-slate-400">
               <tr>
-                <th className="py-2 pr-3 font-medium">Teacher</th>
-                <th className="py-2 pr-3 font-medium">Classes held</th>
-                <th className="py-2 pr-3 font-medium">Started late</th>
-                <th className="py-2 pr-3 font-medium">Avg attendance</th>
-                <th className="py-2 pr-3 font-medium">Avg stars</th>
-                <th className="py-2 pr-3 font-medium">Rank</th>
+                {(
+                  [
+                    ['name', 'Teacher'],
+                    ['classes', 'Classes held'],
+                    ['late', 'Started late'],
+                    ['attendance', 'Avg attendance'],
+                    ['stars', 'Avg stars'],
+                    ['rank', 'Rank'],
+                  ] as [PerfKey, string][]
+                ).map(([k, l]) => (
+                  <SortHeader key={k} label={l} sortKey={k} sort={perf.sort} onSort={perf.onSort} className="py-2 pl-0 pr-3 font-medium" />
+                ))}
                 <th className="py-2 font-medium">
                   <span className="sr-only">Attendance</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {(teachers ?? []).map((t) => (
+              {perf.sorted.map((t) => (
                 <tr key={t.teacherId} className="border-t border-white/5">
                   <td className="py-2 pr-3">
                     <button type="button" className="text-brand-300 hover:underline" onClick={() => void openTeacher(t.teacherId)}>

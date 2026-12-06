@@ -255,6 +255,9 @@ model ScheduleOverride {
   /// the occurrence key of the substitute's class ("slot:<id>:<date>" / "extra:<id>").
   /// This class is not held on its own; its divisions join that class.
   mergeIntoKey String?
+  /// Teacher swap for one day (Dec 6, #126): the two MODIFY rows of one swap
+  /// share this id. Shown and removed as one "Swapped" entry.
+  swapGroup    String?
   /// India-style academic year label. Defaults from `date` when omitted.
   academicYear String         @default("")
   createdAt    DateTime       @default(now())
@@ -262,6 +265,7 @@ model ScheduleOverride {
 
   @@unique([slotId, date])
   @@index([date])
+  @@index([swapGroup])
   @@index([academicYear])
 }
 

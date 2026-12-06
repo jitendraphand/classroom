@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { Badge } from '@/components/ui/Badge';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { api } from '@/lib/clientFetch';
 import { formatDate } from '@/lib/timeFormat';
+import { countsSummary, todaySections } from '@/lib/todayBoard';
 
 type Row = {
   key: string;
@@ -18,7 +19,13 @@ type Row = {
   tag: 'ongoing' | 'late' | 'not_taken' | 'starts' | 'completed';
   lateMinutes?: number;
   roomCode: string | null;
+  startMinute: number;
+  endMinute: number;
+  campuses: string[];
+  grade: string;
+  divisions: string;
 };
+type CampusOpt = { name: string; label: string };
 
 const TAG: Record<Row['tag'], { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'brand' }> = {
   ongoing: { label: 'Live', tone: 'success' },
@@ -48,11 +55,14 @@ function TodayBoard() {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [today, setToday] = useState('');
   const [error, setError] = useState('');
+  const [campuses, setCampuses] = useState<CampusOpt[]>([]);
+  /** Not remembered between visits; kept across the 30 s refresh (Dec 6, #118). */
+  const [campus, setCampus] = useState('');
 
   useEffect(() => {
     const qs = year ? `?year=${encodeURIComponent(year)}` : '';
     const load = () =>
-      api<{ today: string; year: string; years: string[]; classes: Row[] }>(`/api/admin/today${qs}`).then(({ ok, data }) => {
+      api<{ today: string; year: string; years: string[]; campuses?: CampusOpt[]; classes: Row[] }>(`/api/admin/today${qs}`).then(({ ok, data }) => {
         if (!ok) {
           setError(data.error || 'Could not load today');
           return;
@@ -61,6 +71,7 @@ function TodayBoard() {
         setYears(data.years);
         setToday(data.today);
         setRows(data.classes);
+        setCampuses(data.campuses ?? []);
         if (!year) setYear(data.year);
       });
     void load();
@@ -69,19 +80,9 @@ function TodayBoard() {
     return () => clearInterval(t);
   }, [year]);
 
-  const count = (tag: Row['tag']) => rows?.filter((r) => r.tag === tag).length ?? 0;
-  const summary = rows
-    ? [
-        [count('ongoing'), 'live'],
-        [count('late'), 'late'],
-        [count('starts'), 'later today'],
-        [count('completed'), 'done'],
-        [count('not_taken'), 'not held'],
-      ]
-        .filter(([n]) => Number(n) > 0)
-        .map(([n, l]) => `${n} ${l}`)
-        .join(' · ')
-    : '';
+  const board = useMemo(() => (rows ? todaySections(rows, campuses.map((c) => c.name), campus) : null), [rows, campuses, campus]);
+  const summary = board ? countsSummary(board.total) : '';
+  const labelOf = (name: string) => campuses.find((c) => c.name === name)?.label || name || 'No campus';
 
   return (
     <div className="space-y-4">
@@ -90,55 +91,78 @@ function TodayBoard() {
           <p className="font-medium text-white">{today ? formatDate(today, { long: true, year: true }) : 'Loading…'}</p>
           {summary && <p className="mt-0.5 text-sm text-slate-400">{summary}</p>}
         </div>
-        <label className="block text-sm">
-          <span className="label">Academic year</span>
-          <select className="input" value={year} onChange={(e) => setYear(e.target.value)}>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block text-sm">
+            <span className="label">Academic year</span>
+            <select className="input" value={year} onChange={(e) => setYear(e.target.value)}>
+              {years.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-sm">
+            <span className="label">Campus</span>
+            <select className="input" value={campus} onChange={(e) => setCampus(e.target.value)} data-testid="today-campus">
+              <option value="">All campuses</option>
+              {campuses.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
       {error && <p className="text-sm text-red-300">{error}</p>}
-      <Card>
-        <CardHeader title="Schedule" subtitle="Refreshes every 30 seconds. Late = the class should have started and the teacher is not in yet." />
-        {!rows ? (
+      {!board ? (
+        <Card>
           <p className="text-sm text-slate-400">Loading…</p>
-        ) : rows.length === 0 ? (
-          <p className="text-sm text-slate-400">Nothing is scheduled today.</p>
-        ) : (
-          <ul className="divide-y divide-white/5">
-            {rows.map((r) => {
-              const tag = TAG[r.tag];
-              const label = tagLabel(r);
-              return (
-                <li key={r.key} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                  <div>
-                    <p className="font-medium text-white">
-                      {r.subject} <span className="text-slate-400">· {r.audience}</span>
-                    </p>
-                    <p className="text-sm text-slate-400">
-                      {r.teacherName} · {r.start}–{r.end}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Badge tone={tag.tone} pulse={r.tag === 'ongoing'}>
-                      {label}
-                    </Badge>
-                    {r.tag === 'ongoing' && r.roomCode && (
-                      <Link href={`/admin/live/${r.roomCode}`} className="btn-secondary px-3 py-1.5 text-xs">
-                        Monitor
-                      </Link>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
+        </Card>
+      ) : board.sections.length === 0 ? (
+        <Card>
+          <p className="text-sm text-slate-400">{campus ? 'Nothing is scheduled today on this campus.' : 'Nothing is scheduled today.'}</p>
+        </Card>
+      ) : (
+        <>
+          <p className="text-xs text-slate-500">Refreshes every 30 seconds. Late = the class should have started and the teacher is not in yet.</p>
+          {board.sections.map((sec) => (
+            <Card key={sec.campus} data-testid="today-section" data-campus={sec.campus}>
+              <CardHeader title={labelOf(sec.campus)} subtitle={`${sec.rows.length} ${sec.rows.length === 1 ? 'class' : 'classes'}${countsSummary(sec.counts) ? ` · ${countsSummary(sec.counts)}` : ''}`} />
+              <ul className="divide-y divide-white/5">
+                {sec.rows.map((r) => {
+                  const tag = TAG[r.tag];
+                  const label = tagLabel(r);
+                  return (
+                    <li key={r.key} className="flex flex-wrap items-center justify-between gap-3 py-3" data-testid="today-row">
+                      <div>
+                        <p className="font-medium text-white">
+                          {r.subject} <span className="text-slate-400">· {r.audience}</span>
+                        </p>
+                        <p className="text-sm text-slate-400">
+                          {r.teacherName} · {r.start}–{r.end}
+                          {r.sharedWith.length > 0 && <span className="ml-2 text-xs text-sky-300">shared with {r.sharedWith.map(labelOf).join(', ')}</span>}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Badge tone={tag.tone} pulse={r.tag === 'ongoing'}>
+                          {label}
+                        </Badge>
+                        {r.tag === 'ongoing' && r.roomCode && (
+                          <Link href={`/admin/live/${r.roomCode}`} className="btn-secondary px-3 py-1.5 text-xs">
+                            Monitor
+                          </Link>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          ))}
+        </>
+      )}
     </div>
   );
 }

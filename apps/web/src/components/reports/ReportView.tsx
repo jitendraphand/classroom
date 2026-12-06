@@ -9,6 +9,8 @@ import { CampusSelect, DivisionSelect, GradeSelect, useGradeOptions } from '@/co
 import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
 import { formatDate } from '@/lib/timeFormat';
+import { SortHeader, useSortedRows } from '@/components/admin/SortHeader';
+import type { SortValue } from '@/lib/tableSort';
 
 type Kind = 'sessions' | 'students' | 'detail';
 
@@ -63,6 +65,96 @@ type DetailRow = {
   connectedMin: number;
 };
 
+/** "CC · 7-A" → "CC" / "7-A" (campus first in every audience label). */
+function audienceParts(a: string): { campus: string; grade: string } {
+  const i = a.lastIndexOf(' · ');
+  return i < 0 ? { campus: '', grade: a } : { campus: a.slice(0, i), grade: a.slice(i + 3) };
+}
+
+/** Sortable report columns (Dec 6, #120); default campus → date → time → grade. */
+type SessionKey = 'campus' | 'date' | 'time' | 'grade' | 'class' | 'teacher' | 'actual' | 'status' | 'present' | 'late' | 'waited' | 'absent';
+const SESSION_DEFAULT: SessionKey[] = ['campus', 'date', 'time', 'grade'];
+function sessionValue(r: SessionRow, k: SessionKey): SortValue {
+  switch (k) {
+    case 'campus':
+      return audienceParts(r.audience).campus;
+    case 'grade':
+      return audienceParts(r.audience).grade;
+    case 'date':
+      return r.date;
+    case 'time':
+      return r.scheduledStart || r.startedAt;
+    case 'class':
+      return `${r.subject} ${r.audience}`;
+    case 'teacher':
+      return r.teacher;
+    case 'actual':
+      return r.startedAt;
+    case 'status':
+      return r.status;
+    case 'present':
+      return r.present;
+    case 'late':
+      return r.late;
+    case 'waited':
+      return r.notAdmitted;
+    case 'absent':
+      return r.absent;
+  }
+}
+type StudentKey = 'name' | 'roll' | 'grade' | 'held' | 'present' | 'late' | 'waited' | 'absent' | 'pct';
+const STUDENT_DEFAULT: StudentKey[] = ['grade', 'roll', 'name'];
+function studentValue(r: StudentRow, k: StudentKey): SortValue {
+  switch (k) {
+    case 'name':
+      return r.name;
+    case 'roll':
+      return r.rollNumber;
+    case 'grade':
+      return r.gradeDivision;
+    case 'held':
+      return r.classes;
+    case 'present':
+      return r.present;
+    case 'late':
+      return r.late;
+    case 'waited':
+      return r.notAdmitted;
+    case 'absent':
+      return r.absent;
+    case 'pct':
+      return r.attendancePct;
+  }
+}
+type DetailKey = 'campus' | 'date' | 'grade' | 'class' | 'student' | 'roll' | 'status' | 'joined' | 'admitted' | 'left' | 'connected';
+const DETAIL_DEFAULT: DetailKey[] = ['campus', 'date', 'grade', 'roll', 'student'];
+function detailValue(r: DetailRow, k: DetailKey): SortValue {
+  switch (k) {
+    case 'campus':
+      return audienceParts(r.audience).campus;
+    case 'grade':
+      return r.gradeDivision;
+    case 'date':
+      return r.date;
+    case 'class':
+      return `${r.subject} ${r.audience}`;
+    case 'student':
+      return r.name;
+    case 'roll':
+      return r.rollNumber;
+    case 'status':
+      return r.statusLabel;
+    case 'joined':
+      return r.firstJoined;
+    case 'admitted':
+      return r.admitted;
+    case 'left':
+      return r.left;
+    case 'connected':
+      return r.connectedMin;
+  }
+}
+
 function isoDay(offset = 0) {
   const d = new Date(Date.now() + offset * 86_400_000);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -94,6 +186,9 @@ export function ReportView({
   const [kind, setKind] = useState<Kind>('sessions');
   const [filter, setFilter] = useState({ from: isoDay(-30), to: isoDay(0), teacherId: '', campus: '', grade: '', division: '', subject: '', sessionId: '', year: academicYearForDate(isoDay(0)) });
   const [rows, setRows] = useState<unknown[] | null>(null);
+  const sessionSort = useSortedRows<SessionRow, SessionKey>(kind === 'sessions' ? ((rows ?? []) as SessionRow[]) : [], sessionValue, SESSION_DEFAULT);
+  const studentSort = useSortedRows<StudentRow, StudentKey>(kind === 'students' ? ((rows ?? []) as StudentRow[]) : [], studentValue, STUDENT_DEFAULT);
+  const detailSort = useSortedRows<DetailRow, DetailKey>(kind === 'detail' ? ((rows ?? []) as DetailRow[]) : [], detailValue, DETAIL_DEFAULT);
   const [total, setTotal] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -285,10 +380,21 @@ export function ReportView({
           <table className="w-full min-w-[860px] text-left text-sm">
             <thead className="text-2xs uppercase tracking-wider text-slate-500">
               <tr className="border-b border-white/5">
-                {['Date', 'Class', ...(showTeacherFilter ? ['Teacher'] : []), 'Scheduled', 'Actual', 'Status', 'Present', 'Late', 'Waited', 'Absent'].map((h) => (
-                  <th key={h} className="px-4 py-3 font-semibold">
-                    {h}
-                  </th>
+                {(
+                  [
+                    ['date', 'Date'],
+                    ['class', 'Class'],
+                    ...(showTeacherFilter ? [['teacher', 'Teacher']] : []),
+                    ['time', 'Scheduled'],
+                    ['actual', 'Actual'],
+                    ['status', 'Status'],
+                    ['present', 'Present'],
+                    ['late', 'Late'],
+                    ['waited', 'Waited'],
+                    ['absent', 'Absent'],
+                  ] as [SessionKey, string][]
+                ).map(([k, h]) => (
+                  <SortHeader key={k} label={h} sortKey={k} sort={sessionSort.sort} onSort={sessionSort.onSort} className="px-4 py-3" />
                 ))}
                 <th className="px-4 py-3">
                   <span className="sr-only">Details</span>
@@ -296,7 +402,7 @@ export function ReportView({
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {(rows as SessionRow[]).map((r, i) => (
+              {sessionSort.sorted.map((r, i) => (
                 <tr key={r.sessionId ?? `n${i}`} className="align-top">
                   <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-300">{formatDate(r.date)}</td>
                   <td className="px-4 py-2.5">
@@ -342,15 +448,25 @@ export function ReportView({
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="text-2xs uppercase tracking-wider text-slate-500">
               <tr className="border-b border-white/5">
-                {['Student', 'Roll', 'Class', 'Held', 'Present', 'Late', 'Waited', 'Absent', 'Attendance'].map((h) => (
-                  <th key={h} className="px-4 py-3 font-semibold">
-                    {h}
-                  </th>
+                {(
+                  [
+                    ['name', 'Student'],
+                    ['roll', 'Roll'],
+                    ['grade', 'Class'],
+                    ['held', 'Held'],
+                    ['present', 'Present'],
+                    ['late', 'Late'],
+                    ['waited', 'Waited'],
+                    ['absent', 'Absent'],
+                    ['pct', 'Attendance'],
+                  ] as [StudentKey, string][]
+                ).map(([k, h]) => (
+                  <SortHeader key={k} label={h} sortKey={k} sort={studentSort.sort} onSort={studentSort.onSort} className="px-4 py-3" />
                 ))}
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {(rows as StudentRow[]).map((r) => (
+              {studentSort.sorted.map((r) => (
                 <tr key={r.studentId}>
                   <td className="px-4 py-2.5">
                     <p className="font-medium text-white">{r.name}</p>
@@ -376,15 +492,25 @@ export function ReportView({
             <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="text-2xs uppercase tracking-wider text-slate-500">
                 <tr className="border-b border-white/5">
-                  {['Date', 'Class', 'Student', 'Roll', 'Status', 'Joined', 'Admitted', 'Left', 'Connected'].map((h) => (
-                    <th key={h} className="px-4 py-3 font-semibold">
-                      {h}
-                    </th>
+                  {(
+                    [
+                      ['date', 'Date'],
+                      ['class', 'Class'],
+                      ['student', 'Student'],
+                      ['roll', 'Roll'],
+                      ['status', 'Status'],
+                      ['joined', 'Joined'],
+                      ['admitted', 'Admitted'],
+                      ['left', 'Left'],
+                      ['connected', 'Connected'],
+                    ] as [DetailKey, string][]
+                  ).map(([k, h]) => (
+                    <SortHeader key={k} label={h} sortKey={k} sort={detailSort.sort} onSort={detailSort.onSort} className="px-4 py-3" />
                   ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {(rows as DetailRow[]).map((r) => (
+                {detailSort.sorted.map((r) => (
                   <tr key={`${r.sessionId}-${r.externalId}`}>
                     <td className="whitespace-nowrap px-4 py-2 text-xs">{formatDate(r.date)}</td>
                     <td className="px-4 py-2">

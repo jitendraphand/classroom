@@ -10,6 +10,8 @@ import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
 import { displayDivision } from '@/lib/grades';
+import { naturalCompare } from '@/lib/naturalSort';
+import { FormMessage, useFormMessage } from '@/components/admin/FormMessage';
 
 type Division = { id: string; name: string; label: string; active: boolean; usageCount: number; campuses?: string[]; aliases?: string[] };
 type Grade = { id: string; name: string; label: string; sortOrder: number; active: boolean; usageCount: number; divisions: Division[]; aliases?: string[] };
@@ -30,8 +32,12 @@ export default function AdminGradesPage() {
 
 function GradesPanel() {
   const [data, setData] = useState<Data | null>(null);
+  /** Loading problems only; changes report under their own section (Dec 6, #120). */
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const topMsg = useFormMessage();
+  const campusMsg = useFormMessage();
+  const gradeMsg = useFormMessage();
+  const msgFor = (path: string) => (path.includes('/recognise') ? topMsg : path.includes('/campuses') ? campusMsg : gradeMsg);
   const [busy, setBusy] = useState(false);
   const [newGrade, setNewGrade] = useState({ label: '', divisions: '' });
   const [campusData, setCampusData] = useState<CampusData | null>(null);
@@ -52,8 +58,10 @@ function GradesPanel() {
 
   /** Run a change; on "in use" (409 + suggest deactivate) offer to deactivate instead. */
   async function run(path: string, opts: { method?: string; body?: unknown }, ok: string, deactivate?: () => Promise<unknown>) {
-    setError('');
-    setNotice('');
+    const msg$ = msgFor(path);
+    topMsg.clear();
+    campusMsg.clear();
+    gradeMsg.clear();
     setBusy(true);
     const r = await api<{ suggest?: string }>(path, opts);
     setBusy(false);
@@ -67,11 +75,11 @@ function GradesPanel() {
         await deactivate();
         return true;
       }
-      setError(msg);
+      msg$.error(msg);
       return false;
     }
     invalidateGradeOptions();
-    if (ok) setNotice(ok);
+    if (ok) msg$.ok(ok);
     void load();
     return true;
   }
@@ -100,7 +108,8 @@ function GradesPanel() {
   }
 
   const grades = data?.grades ?? [];
-  const campuses = campusData?.campuses ?? [];
+  // Natural order (Dec 6, #120): "Campus 2" before "Campus 10".
+  const campuses = [...(campusData?.campuses ?? [])].sort((a, b) => naturalCompare(a.label, b.label) || naturalCompare(a.name, b.name));
   const activeCampuses = campuses.filter((c) => c.active);
   // Dec 3: divisions belong to a campus. Flag active divisions not set yet (only matters with 2+ campuses).
   const unsetCount =
@@ -117,8 +126,7 @@ function GradesPanel() {
           onClose={() => setCodeTarget(null)}
           onDone={(msg) => {
             setCodeTarget(null);
-            setError('');
-            setNotice(msg);
+            (codeTarget.kind === 'campus' ? campusMsg : gradeMsg).ok(msg);
             invalidateGradeOptions();
             void load();
           }}
@@ -129,7 +137,7 @@ function GradesPanel() {
           {error}
         </p>
       )}
-      {notice && <p className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-100">{notice}</p>}
+      <FormMessage msg={topMsg.msg} onClose={topMsg.clear} />
 
       {!!data?.unrecognised.length && (
         <Card className="border-amber-400/30">
@@ -177,6 +185,7 @@ function GradesPanel() {
               Add campus
             </Button>
           </form>
+          <FormMessage msg={campusMsg.msg} onClose={campusMsg.clear} testId="campus-msg" />
         </div>
         {!!campusData?.unrecognised.length && (
           <div className="border-t border-amber-400/20 px-5 py-3 text-sm sm:px-6">
@@ -232,6 +241,7 @@ function GradesPanel() {
             Add grade
           </Button>
         </form>
+        <FormMessage msg={gradeMsg.msg} onClose={gradeMsg.clear} testId="grade-msg" />
         <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/5 pt-4 text-xs text-slate-400">
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run('/api/admin/grades/sync', { method: 'POST' }, 'Synced from existing data.')}>
             Sync from existing data
