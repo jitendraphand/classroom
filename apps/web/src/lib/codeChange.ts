@@ -11,6 +11,8 @@ import { prisma } from './db';
 import {
   codeChangeProblem,
   describeMoved,
+  extraCodeProblem,
+  labelAfterCodeChange,
   nextAliases,
   normalizeCode,
   type CodeKind,
@@ -119,7 +121,7 @@ export type CodeChangeResult =
 
 /**
  * Preview (`apply` false) or perform a code change. `label` (optional) is the
- * new display form; by default the label follows the code when it was equal.
+ * new display form; by default the display name stays (labelAfterCodeChange).
  */
 export async function changeCode(
   opts: { kind: CodeKind; id: string; code: string; label?: string; apply: boolean; adminId?: string | null },
@@ -131,9 +133,7 @@ export async function changeCode(
   const problem = codeChangeProblem(opts.kind, t.row, t.siblings, to);
   if (problem) return { ok: false, status: 409, error: problem };
   const from = t.row.name;
-  const label =
-    (opts.label ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) ||
-    (normalizeCode(opts.kind, t.row.label) === from ? String(opts.code).trim().replace(/\s+/g, ' ').slice(0, 40) : t.row.label);
+  const label = labelAfterCodeChange(t.row.label, from, String(opts.code), opts.label);
 
   const run = async (tx: Tx) => {
     const moved =
@@ -163,6 +163,62 @@ export async function changeCode(
     }
     throw e;
   }
+}
+
+export type ExtraCodeResult = { ok: true; name: string; aliases: string[] } | { ok: false; status: number; error: string };
+
+/**
+ * Add or remove an extra code (Dec 6). Nothing moves: an extra code is only a
+ * second name that links and join forms may send. A code still stored on
+ * students, teachers or the timetable cannot become an extra code (those rows
+ * would be left behind under it); Change code on that entry merges instead.
+ */
+export async function setExtraCode(opts: {
+  kind: CodeKind;
+  id: string;
+  code: string;
+  remove: boolean;
+  adminId?: string | null;
+  usedAsCode?: (code: string, grade?: string) => Promise<number>;
+}): Promise<ExtraCodeResult> {
+  const t = await loadTarget(opts.kind, opts.id);
+  if (!t) return { ok: false, status: 404, error: 'Not found' };
+  const code = normalizeCode(opts.kind, String(opts.code ?? '').trim());
+  const aliases = t.row.aliases ?? [];
+  let next: string[];
+  if (opts.remove) {
+    if (!aliases.includes(code)) return { ok: false, status: 404, error: `${code} is not an extra code here.` };
+    next = aliases.filter((a) => a !== code);
+  } else {
+    const problem = extraCodeProblem(opts.kind, t.row, t.siblings, code);
+    if (problem) return { ok: false, status: 409, error: problem };
+    const used = opts.usedAsCode ? await opts.usedAsCode(code, t.grade) : 0;
+    if (used > 0) {
+      return {
+        ok: false,
+        status: 409,
+        error: `${used} record(s) (students, teachers, timetable or class history) are still stored under ${code}. Add ${code} to the list and use Change code on it to merge it into ${t.row.name}.`,
+      };
+    }
+    next = [...aliases, code];
+  }
+  await prisma.$transaction(async (tx) => {
+    const data = { aliases: next };
+    if (t.kind === 'campus') await tx.campus.update({ where: { id: t.row.id }, data });
+    else if (t.kind === 'grade') await tx.grade.update({ where: { id: t.row.id }, data });
+    else await tx.division.update({ where: { id: t.row.id }, data });
+    await tx.codeChangeLog.create({
+      data: {
+        kind: t.kind,
+        grade: t.grade ?? null,
+        fromCode: opts.remove ? code : t.row.name,
+        toCode: opts.remove ? t.row.name : code,
+        moved: { [opts.remove ? 'extraCodeRemoved' : 'extraCodeAdded']: code },
+        adminId: opts.adminId ?? null,
+      },
+    });
+  });
+  return { ok: true, name: t.row.name, aliases: next };
 }
 
 /** Master rows with aliases, for join-time mapping (cached briefly per worker). */

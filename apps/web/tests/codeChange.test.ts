@@ -30,7 +30,7 @@ test('#110 a join with old campus, grade and division codes lands in the moved c
 
 test('#110 collisions: another current code or another row\'s old code is refused', () => {
   assert.match(codeChangeProblem('campus', campuses[1], campuses, 'AIRPORT')!, /already exists/);
-  assert.match(codeChangeProblem('campus', campuses[1], campuses, 'AIRPORTCAMPUS')!, /earlier code of campus AIRPORT/);
+  assert.match(codeChangeProblem('campus', campuses[1], campuses, 'AIRPORTCAMPUS')!, /extra code of campus AIRPORT/);
   assert.match(codeChangeProblem('campus', campuses[1], campuses, 'ALL')!, /reserved/);
   assert.match(codeChangeProblem('division', grades[0].divisions[1], grades[0].divisions, '*')!, /reserved/);
   assert.match(codeChangeProblem('campus', campuses[1], campuses, 'CITY')!, /already CITY/);

@@ -11,6 +11,7 @@ import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
 import { displayDivision } from '@/lib/grades';
 import { naturalCompare } from '@/lib/naturalSort';
+import { MAX_CODES, MAX_EXTRA_CODES } from '@/lib/codeChangeLogic';
 import { FormMessage, useFormMessage } from '@/components/admin/FormMessage';
 
 type Division = { id: string; name: string; label: string; active: boolean; usageCount: number; campuses?: string[]; aliases?: string[] };
@@ -19,7 +20,7 @@ type Unrecognised = { grade: string; division: string; count: number; gradeKnown
 type Data = { grades: Grade[]; unrecognised: Unrecognised[] };
 type Campus = { id: string; name: string; label: string; active: boolean; usageCount: number; aliases?: string[] };
 /** What "Change code" is open for. */
-type CodeTarget = { kind: 'campus' | 'grade' | 'division'; id: string; name: string; label: string; title: string };
+type CodeTarget = { kind: 'campus' | 'grade' | 'division'; id: string; name: string; label: string; title: string; aliases: string[] };
 type CampusData = { campuses: Campus[]; unrecognised: { campus: string; count: number }[] };
 
 export default function AdminGradesPage() {
@@ -124,6 +125,12 @@ function GradesPanel() {
         <ChangeCodeDialog
           target={codeTarget}
           onClose={() => setCodeTarget(null)}
+          onExtraChanged={(aliases, msg) => {
+            setCodeTarget((t) => (t ? { ...t, aliases } : t));
+            (codeTarget.kind === 'campus' ? campusMsg : gradeMsg).ok(msg);
+            invalidateGradeOptions();
+            void load();
+          }}
           onDone={(msg) => {
             setCodeTarget(null);
             (codeTarget.kind === 'campus' ? campusMsg : gradeMsg).ok(msg);
@@ -165,6 +172,8 @@ function GradesPanel() {
           </ul>
         </Card>
       )}
+
+      <NameVsCode />
 
       <Card padding={false}>
         <div className="p-5 sm:p-6">
@@ -209,7 +218,7 @@ function GradesPanel() {
                 c={c}
                 busy={busy}
                 onRename={(label) => patchCampus(c, { label }, 'Campus renamed.')}
-                onChangeCode={() => setCodeTarget({ kind: 'campus', id: c.id, name: c.name, label: c.label, title: `campus ${c.label}` })}
+                onChangeCode={() => setCodeTarget({ kind: 'campus', id: c.id, name: c.name, label: c.label, title: `campus ${c.label}`, aliases: c.aliases ?? [] })}
                 onToggle={() => void patchCampus(c, { active: !c.active }, c.active ? `Campus ${c.name} deactivated.` : `Campus ${c.name} activated.`)}
                 onDelete={async () => {
                   if (!(await confirm({ title: `Delete campus ${c.label}?`, confirmLabel: 'Delete campus' }))) return;
@@ -261,9 +270,8 @@ function GradesPanel() {
           )}
           <p className="mt-1 text-xs text-slate-400">
             Deactivated entries disappear from dropdowns; existing classes, students and reports keep them. Entries in use cannot be deleted
-            (deactivate them instead), but their display label can always change. To change the code itself, use Change code (⇄ on a
-            division): it moves students, teachers, the timetable and history to the new code, and links that still send the old code
-            keep working.
+            (deactivate them instead). Edit name (✎ on a division) changes only what people see; Codes (# on a division) changes what links
+            and records use. See &ldquo;Display name and code&rdquo; above.
           </p>
         </div>
         {!data ? (
@@ -281,9 +289,9 @@ function GradesPanel() {
                 busy={busy}
                 onMove={(dir) => void move(i, dir)}
                 onRename={(label) => patchGrade(g, { label }, 'Grade renamed.')}
-                onChangeCode={() => setCodeTarget({ kind: 'grade', id: g.id, name: g.name, label: g.label, title: `grade ${g.label}` })}
+                onChangeCode={() => setCodeTarget({ kind: 'grade', id: g.id, name: g.name, label: g.label, title: `grade ${g.label}`, aliases: g.aliases ?? [] })}
                 onChangeDivisionCode={(d) =>
-                  setCodeTarget({ kind: 'division', id: d.id, name: d.name, label: d.label, title: `division ${g.name}-${d.label}` })
+                  setCodeTarget({ kind: 'division', id: d.id, name: d.name, label: d.label, title: `division ${g.name}-${d.label}`, aliases: d.aliases ?? [] })
                 }
                 onToggle={() => void patchGrade(g, { active: !g.active }, g.active ? `Grade ${g.name} deactivated.` : `Grade ${g.name} activated.`)}
                 onDelete={async () => {
@@ -371,19 +379,18 @@ function GradeRow(props: {
           ) : (
             <p className="font-display text-lg font-semibold text-white">
               {g.label}
-              {g.label !== g.name && <span className="ml-2 text-xs font-normal text-slate-500">({g.name})</span>}
-              {!!g.aliases?.length && <span className="ml-2 text-xs font-normal text-slate-500">was {g.aliases.join(', ')}</span>}
+              <CodesTag name={g.name} aliases={g.aliases} />
             </p>
           )}
           {!g.active && <Badge tone="warning">Inactive</Badge>}
           <span className="text-xs text-slate-400">{g.usageCount ? `${g.usageCount} in use` : 'not used'}</span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => setRenaming(g.label)}>
-            Rename
+          <Button size="sm" variant="secondary" onClick={() => setRenaming(g.label)} title="Changes only what people see; nothing moves">
+            Edit name
           </Button>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={props.onChangeCode} data-testid="grade-change-code">
-            Change code
+          <Button size="sm" variant="secondary" disabled={busy} onClick={props.onChangeCode} data-testid="grade-change-code" title="Main and extra codes used by links and records">
+            Codes
           </Button>
           <Button size="sm" variant={g.active ? 'warning' : 'secondary'} disabled={busy} onClick={props.onToggle}>
             {g.active ? 'Deactivate' : 'Activate'}
@@ -443,11 +450,17 @@ function GradeRow(props: {
                 'inline-flex items-center gap-0.5 rounded-lg border py-0.5 pl-2 pr-0.5 text-xs',
                 d.active ? 'border-white/15 text-slate-200' : 'border-amber-400/30 text-amber-200/80 line-through decoration-amber-400/40'
               )}
-              title={`${d.name} · ${d.usageCount ? `${d.usageCount} in use` : 'not used'}${d.active ? '' : ' · inactive'}${
-                d.aliases?.length ? ` · was ${d.aliases.join(', ')}` : ''
+              title={`Code ${d.name}${d.aliases?.length ? ` · also ${d.aliases.join(', ')}` : ''} · ${d.usageCount ? `${d.usageCount} in use` : 'not used'}${
+                d.active ? '' : ' · inactive'
               }`}
             >
               {d.label}
+              {(d.label !== d.name || !!d.aliases?.length) && (
+                <span className="ml-1 font-mono text-2xs text-slate-400" data-testid="division-codes">
+                  {d.name}
+                  {d.aliases?.length ? ` · also ${d.aliases.join(', ')}` : ''}
+                </span>
+              )}
               {d.usageCount > 0 && <span className="mr-1 text-slate-400">·{d.usageCount}</span>}
               {multiCampus &&
                 (d.campuses?.length ? (
@@ -470,18 +483,18 @@ function GradeRow(props: {
                   📍
                 </button>
               )}
-              <button type="button" className="chip-icon-btn" onClick={() => setDivEdit({ id: d.id, label: d.label })} aria-label={`Rename ${d.label}`}>
+              <button type="button" className="chip-icon-btn" onClick={() => setDivEdit({ id: d.id, label: d.label })} aria-label={`Edit name of ${d.label}`} title="Edit name (nothing moves)">
                 ✎
               </button>
               <button
                 type="button"
                 className="chip-icon-btn"
                 onClick={() => props.onChangeDivisionCode(d)}
-                aria-label={`Change code of ${d.label}`}
-                title="Change code (moves everything; old links keep working)"
+                aria-label={`Codes of ${d.label}`}
+                title="Codes: main and extra codes used by links and records"
                 data-testid="division-change-code"
               >
-                ⇄
+                #
               </button>
               <button type="button" className="chip-icon-btn hover:text-amber-200" onClick={() => props.onToggleDivision(d)} aria-label={`${d.active ? 'Deactivate' : 'Activate'} ${d.label}`} title={d.active ? 'Deactivate' : 'Activate'}>
                 {d.active ? '⏸' : '▶'}
@@ -570,19 +583,18 @@ function CampusRow(props: {
         ) : (
           <p className="font-medium text-white">
             {c.label}
-            {c.label !== c.name && <span className="ml-2 text-xs font-normal text-slate-500">({c.name})</span>}
-            {!!c.aliases?.length && <span className="ml-2 text-xs font-normal text-slate-500">was {c.aliases.join(', ')}</span>}
+            <CodesTag name={c.name} aliases={c.aliases} />
           </p>
         )}
         {!c.active && <Badge tone="warning">Inactive</Badge>}
         <span className="text-xs text-slate-400">{c.usageCount ? `${c.usageCount} in use` : 'not used'}</span>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" onClick={() => setRenaming(c.label)}>
-          Rename
+        <Button size="sm" variant="secondary" onClick={() => setRenaming(c.label)} title="Changes only what people see; nothing moves">
+          Edit name
         </Button>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={props.onChangeCode} data-testid="campus-change-code">
-          Change code
+        <Button size="sm" variant="secondary" disabled={busy} onClick={props.onChangeCode} data-testid="campus-change-code" title="Main and extra codes used by links and records">
+          Codes
         </Button>
         <Button size="sm" variant={c.active ? 'warning' : 'secondary'} disabled={busy} onClick={props.onToggle}>
           {c.active ? 'Deactivate' : 'Activate'}
@@ -599,22 +611,87 @@ function CampusRow(props: {
   );
 }
 
+/** "code VI · also 6" next to a display name: the two are never confused. */
+function CodesTag({ name, aliases }: { name: string; aliases?: string[] }) {
+  return (
+    <span className="ml-2 inline-flex items-center gap-1 align-middle text-xs font-normal text-slate-400" data-testid="codes-tag">
+      <span className="rounded border border-white/15 px-1.5 py-0.5 font-mono text-slate-200">code {name}</span>
+      {!!aliases?.length && <span>also {aliases.join(', ')}</span>}
+    </span>
+  );
+}
+
+/** Dec 6: what a display name is, what a code is, and what changing each does. */
+function NameVsCode() {
+  return (
+    <Card>
+      <h2 className="font-display text-lg font-semibold">Display name and code</h2>
+      <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2" data-testid="name-vs-code">
+        <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+          <p className="font-medium text-white">Display name (e.g. &ldquo;Grade 6&rdquo;)</p>
+          <p className="mt-1 text-slate-300">What people read: dropdowns, the timetable, class titles, the join form and reports.</p>
+          <p className="mt-2 text-xs text-slate-400">
+            <b className="text-slate-200">Edit name</b>: shows everywhere at once. Nothing moves and every link keeps working. The join form
+            also accepts the display name.
+          </p>
+        </div>
+        <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+          <p className="font-medium text-white">
+            Code (e.g. <span className="font-mono">code VI</span> &middot; also 6)
+          </p>
+          <p className="mt-1 text-slate-300">
+            What the school app sends in join links, and what students, teacher assignments, the timetable and class history are stored
+            under. Up to {MAX_CODES} codes each: one <b>main</b> code and up to {MAX_EXTRA_CODES} <b>extra</b> codes.
+          </p>
+          <ul className="mt-2 list-disc space-y-0.5 pl-4 text-xs text-slate-400">
+            <li>
+              <b className="text-slate-200">Change main code</b>: moves all records to the new code in one step. The old code becomes an extra
+              code, so links that still send it keep working.
+            </li>
+            <li>
+              <b className="text-slate-200">Add extra code</b>: links and join forms that send it land in this class. Nothing moves.
+            </li>
+            <li>
+              <b className="text-slate-200">Remove extra code</b>: links that still send it no longer find this class.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 type CodePreview = { from: string; to: string; summary: string; applied: boolean };
 
 /**
- * Change code (Dec 4, #110): type the new code, see exactly what moves
- * (a dry run on the server), then confirm. Old links keep working.
+ * Codes (Dec 4 #110, Dec 6): the main code and up to two extra codes. Change
+ * the main code (a dry run on the server shows what moves, then confirm),
+ * make an extra code the main one, add or remove an extra code.
  */
-function ChangeCodeDialog({ target, onClose, onDone }: { target: CodeTarget; onClose: () => void; onDone: (msg: string) => void }) {
+function ChangeCodeDialog({
+  target,
+  onClose,
+  onDone,
+  onExtraChanged,
+}: {
+  target: CodeTarget;
+  onClose: () => void;
+  onDone: (msg: string) => void;
+  onExtraChanged: (aliases: string[], msg: string) => void;
+}) {
   const [code, setCode] = useState('');
+  const [extra, setExtra] = useState('');
   const [preview, setPreview] = useState<CodePreview | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const send = async (apply: boolean) => {
+  const aliases = target.aliases;
+  const full = aliases.length >= MAX_EXTRA_CODES;
+  const send = async (apply: boolean, to = code) => {
     setBusy(true);
     setError('');
     const r = await api<CodePreview & { error?: string }>('/api/admin/code-change', {
-      body: { kind: target.kind, id: target.id, code, apply },
+      body: { kind: target.kind, id: target.id, code: to, apply },
     });
     setBusy(false);
     if (!r.ok) {
@@ -622,8 +699,30 @@ function ChangeCodeDialog({ target, onClose, onDone }: { target: CodeTarget; onC
       setError(r.data.error || 'Could not change the code');
       return;
     }
-    if (apply) onDone(`Code changed from ${r.data.from} to ${r.data.to}: moved ${r.data.summary}. Links with ${r.data.from} keep working.`);
-    else setPreview(r.data);
+    if (apply) onDone(`Main code changed from ${r.data.from} to ${r.data.to}: moved ${r.data.summary}. ${r.data.from} stays as an extra code, so links with it keep working.`);
+    else {
+      setCode(to);
+      setPreview(r.data);
+    }
+  };
+  const sendExtra = async (action: 'add' | 'remove', value: string) => {
+    setBusy(true);
+    setError('');
+    const r = await api<{ aliases: string[]; error?: string }>('/api/admin/code-change', {
+      body: { kind: target.kind, id: target.id, code: value, extra: action },
+    });
+    setBusy(false);
+    setRemoving(null);
+    if (!r.ok) {
+      setError(r.data.error || 'Could not save the code');
+      return;
+    }
+    if (action === 'add') setExtra('');
+    const v = action === 'add' ? (r.data.aliases.find((x) => !aliases.includes(x)) ?? value.trim()) : value;
+    onExtraChanged(
+      r.data.aliases,
+      action === 'add' ? `Extra code ${v} added to ${target.title}. Links with ${v} now land in this class.` : `Extra code ${v} removed from ${target.title}.`
+    );
   };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4" role="presentation" onClick={onClose}>
@@ -632,18 +731,57 @@ function ChangeCodeDialog({ target, onClose, onDone }: { target: CodeTarget; onC
         aria-modal="true"
         aria-labelledby="change-code-title"
         data-testid="change-code-dialog"
-        className="w-full max-w-md rounded-2xl border border-white/10 bg-ink-900 p-5 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/10 bg-ink-900 p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <h3 id="change-code-title" className="font-display text-lg font-semibold text-white">
-          Change code of {target.title}
+          Codes of {target.title}
         </h3>
         <p className="mt-1 text-xs text-slate-400">
-          Current code <b className="text-slate-200">{target.name}</b>. Students, teacher assignments, the timetable and class history move to the
-          new code in one step. School-app links that still send {target.name} keep working.
+          Display name <b className="text-slate-200">{target.label}</b> is not a code (use Edit name for it). {aliases.length + 1} of {MAX_CODES} codes in use.
+        </p>
+
+        <ul className="mt-3 space-y-1.5" data-testid="codes-list">
+          <li className="flex items-center justify-between rounded-lg border border-brand-400/30 bg-brand-500/10 px-3 py-1.5 text-sm">
+            <span>
+              <span className="font-mono text-white">{target.name}</span> <span className="text-xs text-slate-400">main · records are stored under it</span>
+            </span>
+          </li>
+          {aliases.map((a) => (
+            <li key={a} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 px-3 py-1.5 text-sm" data-testid="extra-code">
+              <span>
+                <span className="font-mono text-slate-200">{a}</span> <span className="text-xs text-slate-400">extra · links only</span>
+              </span>
+              {removing === a ? (
+                <span className="flex items-center gap-1 text-xs text-amber-200">
+                  Links with {a} will stop working.
+                  <Button size="sm" variant="dangerSoft" disabled={busy} onClick={() => void sendExtra('remove', a)} data-testid="extra-code-remove-confirm">
+                    Remove
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
+                    Keep
+                  </Button>
+                </span>
+              ) : (
+                <span className="flex gap-1">
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void send(false, a)} data-testid="extra-code-make-main">
+                    Make main
+                  </Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRemoving(a)} data-testid="extra-code-remove">
+                    Remove
+                  </Button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        <p className="mt-4 text-sm font-medium text-white">Change main code</p>
+        <p className="text-xs text-slate-400">
+          Students, teacher assignments, the timetable and class history move to the new code in one step. {target.name} becomes an extra code. The display name stays {target.label}.
         </p>
         <form
-          className="mt-4 flex gap-2"
+          className="mt-2 flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             if (code.trim()) void send(false);
@@ -658,29 +796,59 @@ function ChangeCodeDialog({ target, onClose, onDone }: { target: CodeTarget; onC
               setCode(e.target.value);
               setPreview(null);
             }}
-            placeholder="New code"
+            placeholder="New main code"
             aria-label="New code"
           />
           <Button type="submit" variant="secondary" disabled={busy || !code.trim()}>
             Preview
           </Button>
         </form>
+        {preview && (
+          <div className="mt-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-200" data-testid="change-code-preview">
+            {preview.from} → {preview.to} moves {preview.summary}.
+            <div className="mt-2 flex justify-end">
+              <Button size="sm" disabled={busy} onClick={() => void send(true, preview.to)} data-testid="change-code-apply">
+                Change main code
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <p className="mt-4 text-sm font-medium text-white">Add extra code</p>
+        {full ? (
+          <p className="text-xs text-slate-400" data-testid="extra-code-full">
+            All {MAX_CODES} codes are in use. Remove an extra code to add another.
+          </p>
+        ) : (
+          <form
+            className="mt-1 flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (extra.trim()) void sendExtra('add', extra);
+            }}
+          >
+            <input
+              className="input flex-1"
+              value={extra}
+              maxLength={32}
+              onChange={(e) => setExtra(e.target.value)}
+              placeholder="e.g. a code the school app also sends"
+              aria-label="Extra code"
+            />
+            <Button type="submit" variant="secondary" disabled={busy || !extra.trim()} data-testid="extra-code-add">
+              Add
+            </Button>
+          </form>
+        )}
+
         {error && (
           <p className="mt-3 text-sm text-danger-fg" role="alert">
             {error}
           </p>
         )}
-        {preview && (
-          <p className="mt-3 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-200" data-testid="change-code-preview">
-            {preview.from} → {preview.to} moves {preview.summary}.
-          </p>
-        )}
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-4 flex justify-end">
           <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button disabled={busy || !preview} onClick={() => void send(true)} data-testid="change-code-apply">
-            Change code
+            Close
           </Button>
         </div>
       </div>

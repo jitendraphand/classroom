@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { requireAdminApi } from '@/lib/adminGuard';
 import { jsonError, jsonOk } from '@/lib/response';
-import { changeCode, forgetAliasSets } from '@/lib/codeChange';
+import { changeCode, forgetAliasSets, setExtraCode } from '@/lib/codeChange';
+import { codeStoredCount } from '@/lib/codeUsage';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -13,6 +14,8 @@ const schema = z.object({
   label: z.string().max(40).optional(),
   /** false (default): preview counts only, nothing changes. */
   apply: z.boolean().optional(),
+  /** Dec 6: add or remove an extra code instead (nothing moves). */
+  extra: z.enum(['add', 'remove']).optional(),
 });
 
 /**
@@ -29,6 +32,19 @@ export async function POST(req: Request) {
     body = schema.parse(await req.json());
   } catch {
     return jsonError('Invalid input');
+  }
+  if (body.extra) {
+    const x = await setExtraCode({
+      kind: body.kind,
+      id: body.id,
+      code: body.code,
+      remove: body.extra === 'remove',
+      adminId: g.admin.id,
+      usedAsCode: (code, grade) => codeStoredCount(body.kind, code, grade),
+    });
+    if (!x.ok) return jsonError(x.error, x.status);
+    forgetAliasSets();
+    return jsonOk(x);
   }
   const r = await changeCode({ ...body, apply: !!body.apply, adminId: g.admin.id });
   if (!r.ok) return jsonError(r.error, r.status);
