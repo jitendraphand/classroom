@@ -63,7 +63,9 @@ COPY cluster.js ./cluster.js
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 # /app/secrets: mount point for the admin bootstrap password file (see
 # scripts/create-admin.sh); container-only permissions.
-RUN chmod +x /docker-entrypoint.sh && mkdir -p /app/secrets && chmod 700 /app/secrets && chown -R nextjs:nodejs /app
+# /office-jobs: shared with the office-convert container (Office import, #123).
+RUN chmod +x /docker-entrypoint.sh && mkdir -p /app/secrets && chmod 700 /app/secrets && chown -R nextjs:nodejs /app \
+  && mkdir -p /office-jobs && chown nextjs:nodejs /office-jobs && chmod 700 /office-jobs
 
 USER nextjs
 EXPOSE 3000

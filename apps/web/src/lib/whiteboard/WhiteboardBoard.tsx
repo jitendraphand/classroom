@@ -24,6 +24,7 @@
  * pen still at the end of a stroke snaps a rough line / box / circle /
  * triangle into a clean shape.
  */
+import { isMacroFileName, OFFICE_ACCEPT, officeBusyText, officeExtOf } from '@/lib/officeImportLogic';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import {
   BACKGROUNDS,
@@ -70,6 +71,8 @@ type Props = {
   onLaser?: (pts: number[]) => void;
   /** Render a PDF on the server when this browser cannot (older iPads). */
   pdfOnServer?: (file: Blob) => Promise<{ pages: Array<{ src: string; w: number; h: number }>; total: number }>;
+  /** Word / PowerPoint / Excel converted on the server (Dec 6, #123). */
+  officeOnServer?: (file: File) => Promise<{ pages: Array<{ src: string; w: number; h: number }>; total: number }>;
   /** Live contents of this user's open text box (null when it closes), for everyone else's screen (Dec 3). */
   onTyping?: (t: { p: string; x: number; y: number; c: string; size: number; text: string } | null) => void;
   onClose?: () => void;
@@ -151,7 +154,7 @@ const VIEW_SEND_MS = 100;
 /** PDF pages are placed this wide on the 1920-wide page. */
 const PDF_PAGE_W = 1600;
 
-export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTyping, pdfOnServer, onClose, style, waitingLabel, hideStop, disableZoom = false, uploadImage }: Props) {
+export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTyping, pdfOnServer, officeOnServer, onClose, style, waitingLabel, hideStop, disableZoom = false, uploadImage }: Props) {
   const version = useSyncExternalStore(
     (fn) => session.subscribe(fn),
     () => session.version,
@@ -245,7 +248,19 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTy
   const editing = mode !== 'view';
   // Teacher's scroll position (page units from the top edge); students follow page.y.
   const [scrollY, setScrollY] = useState(() => pageBand(page).y);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusyState] = useState<string | null>(null);
+  /** A timed message clears only itself, never a newer one. */
+  const busySeq = useRef(0);
+  const setBusy = useCallback((msg: string | null) => {
+    busySeq.current++;
+    setBusyState(msg);
+  }, []);
+  const clearBusyLater = useCallback((ms: number) => {
+    const mine = busySeq.current;
+    window.setTimeout(() => {
+      if (busySeq.current === mine) setBusyState(null);
+    }, ms);
+  }, []);
   const canvasId = useId();
 
   const setTool = (t: Tool) => {
@@ -1019,11 +1034,11 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTy
     };
     const done = (shown: number, total: number) => {
       setBusy(total > shown ? `Added the first ${shown} of ${total} pages` : null);
-      if (total > shown) window.setTimeout(() => setBusy(null), 5000);
+      if (total > shown) clearBusyLater(5000);
     };
     const fail = (msg: string) => {
       setBusy(msg);
-      window.setTimeout(() => setBusy(null), 8000);
+      clearBusyLater(8000);
     };
     // 1. In this browser (as always), 2. once more in this browser at a lower
     // resolution (a dropped worker download on mobile data, low memory),
@@ -1075,8 +1090,45 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTy
     }
   };
 
+  /**
+   * Word / PowerPoint / Excel (Dec 6, #123): converted on the server, then
+   * placed like PDF pages. One undo removes the whole import.
+   */
+  const importOffice = async (file: File) => {
+    if (!officeOnServer) return;
+    const pg = currentPage(session.doc);
+    const startY = Math.max(40, contentBottom(pg) + 80);
+    const ops: Op[] = [];
+    let y = startY;
+    try {
+      setBusy(officeBusyText(file.name));
+      const out = await officeOnServer(file);
+      scrollTo(startY - 40);
+      for (const pic of out.pages) {
+        const w = PDF_PAGE_W, h = Math.round((pic.h * PDF_PAGE_W) / pic.w);
+        const op: Op = { k: 'add', p: pg.id, item: { k: 'img', id: newId('t'), by: identity, src: pic.src, x: Math.round((PAGE_W - w) / 2), y, w, h, bd: 1 } };
+        send([op]);
+        ops.push(op);
+        y += h + 40;
+      }
+      const shown = out.pages.length;
+      setBusy(out.total > shown ? `Added the first ${shown} of ${out.total} pages` : null);
+      if (out.total > shown) clearBusyLater(5000);
+    } catch (e) {
+      setBusy(`Could not import this file: ${e instanceof Error ? e.message : String(e)}`);
+      clearBusyLater(8000);
+    }
+    if (ops.length) {
+      const ids = ops.map((o) => (o as Extract<Op, { k: 'add' }>).item.id);
+      undoRef.current.push({ redo: ops, undo: [{ k: 'del', p: pg.id, ids }] });
+      redoRef.current = [];
+      setStackTick((n) => n + 1);
+    }
+  };
+
   const onFile = (f: File) => {
     if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) void importPdf(f);
+    else if (officeOnServer && (officeExtOf(f.name) || isMacroFileName(f.name))) void importOffice(f);
     else insertImage(f);
   };
 
@@ -1227,7 +1279,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTy
       icon: icon('image'),
       content: (
         <>
-          <button type="button" style={btn(false)} onClick={() => fileRef.current?.click()} aria-label={uploadImage ? 'Insert image or PDF' : 'Insert image'} title={uploadImage ? 'Insert a picture or a PDF (pages go down the board)' : 'Insert image'} data-testid="wb-insert">
+          <button type="button" style={btn(false)} onClick={() => fileRef.current?.click()} aria-label={uploadImage ? (officeOnServer ? 'Insert image, PDF, Word, PowerPoint or Excel' : 'Insert image or PDF') : 'Insert image'} title={uploadImage ? (officeOnServer ? 'Insert a picture, PDF, Word, PowerPoint or Excel file (pages go down the board)' : 'Insert a picture or a PDF (pages go down the board)') : 'Insert image'} data-testid="wb-insert">
             {icon('image')}
           </button>
           <button type="button" style={btn(false, { padding: '0 8px' })} onClick={() => void exportPng()} aria-label="Export PNG" title="Export what is on screen as PNG">
@@ -1352,7 +1404,7 @@ export function WhiteboardBoard({ session, mode, identity, onSend, onLaser, onTy
           }
         />
       )}
-      <input ref={fileRef} type="file" data-testid="wb-file" accept={uploadImage ? 'image/png,image/jpeg,image/webp,application/pdf,.pdf' : 'image/png,image/jpeg,image/webp'} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />
+      <input ref={fileRef} type="file" data-testid="wb-file" accept={uploadImage ? `image/png,image/jpeg,image/webp,application/pdf,.pdf${officeOnServer ? `,${OFFICE_ACCEPT}` : ''}` : 'image/png,image/jpeg,image/webp'} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />
     </div>
   );
 }

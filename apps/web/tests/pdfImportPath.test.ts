@@ -27,7 +27,7 @@ test('Dec 4: PDFs up to 40 MB reach the route (app and Caddy limits)', () => {
   assert.equal(bodyLimitFor('/api/rooms/ABC123/chat'), 1024 * 1024);
   for (const f of ['../../infra/Caddyfile', '../../scripts/configure-domain-tls.sh']) {
     const c = readFileSync(f, 'utf8');
-    assert.match(c, /\(chat-file\|whiteboard\/pdf\)/, f);
+    assert.match(c, /\(chat-file\|whiteboard\/pdf\|whiteboard\/office\)/, f);
     assert.match(c, /max_size 41MB/, f);
   }
 });

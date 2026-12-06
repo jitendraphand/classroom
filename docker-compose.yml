@@ -170,7 +170,10 @@ services:
     # container user 1001; prepared by scripts/create-admin.sh).
     volumes:
       - ./secrets:/app/secrets
+      # Office import (#123): hand-over folder shared with office-convert.
+      - office-jobs:/office-jobs
     environment:
+      OFFICE_JOBS_DIR: /office-jobs
       DATABASE_URL: postgresql://${POSTGRES_USER:-classroom}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@127.0.0.1:5432/${POSTGRES_DB:-classroom}
       REDIS_URL: redis://127.0.0.1:6379
       LIVEKIT_URL: ws://127.0.0.1:7880
@@ -224,6 +227,27 @@ services:
       retries: 18
       start_period: 45s
 
+  # Word / PowerPoint / Excel → PDF for the whiteboard import (Dec 6, #123).
+  # No network at all, read-only filesystem, unprivileged, capped; it only
+  # sees the office-jobs folder. See apps/office-convert/README.md.
+  office-convert:
+    build:
+      context: ./apps/office-convert
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${OFFICE_MEM_LIMIT:-1g}
+    pids_limit: 256
+    cpu_shares: 256
+    logging: *logging
+    volumes:
+      - office-jobs:/jobs
+
   # Optional HTTPS/WSS terminator (Let's Encrypt). Not started unless profile tls:
   #   docker compose --profile tls up -d
   # Needs DOMAIN in .env + DNS A/AAAA; see docs/DEPLOY-CADDY.md
@@ -251,3 +275,4 @@ volumes:
   redis_data:
   caddy_data:
   caddy_config:
+  office-jobs:

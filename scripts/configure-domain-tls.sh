@@ -114,11 +114,11 @@ ${DOMAIN} {
 	# Largest legitimate request is a whiteboard snapshot (~6 MB of base64),
 	# except chat files (up to 20 MB, Dec 1) and whiteboard PDFs (up to 40 MB); the app caps other routes at
 	# 1 MiB itself (apps/web/src/lib/bodyLimit.ts).
-	@chatfile path_regexp chatfile ^/api/rooms/[^/]+/(chat-file|whiteboard/pdf)/?$
+	@chatfile path_regexp chatfile ^/api/rooms/[^/]+/(chat-file|whiteboard/pdf|whiteboard/office)/?$
 	request_body @chatfile {
 		max_size 41MB
 	}
-	@notchatfile not path_regexp notchatfile ^/api/rooms/[^/]+/(chat-file|whiteboard/pdf)/?$
+	@notchatfile not path_regexp notchatfile ^/api/rooms/[^/]+/(chat-file|whiteboard/pdf|whiteboard/office)/?$
 	request_body @notchatfile {
 		max_size 8MB
 	}

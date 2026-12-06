@@ -114,6 +114,16 @@ export function WhiteboardHost({
     },
     [code]
   );
+  // Word / PowerPoint / Excel: converted on the server (Dec 6, #123).
+  const officeOnServer = useCallback(
+    async (file: File) => {
+      const res = await roomFetch(code, `/whiteboard/office?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      const j = (await res.json().catch(() => null)) as { pages?: Array<{ id: string; w: number; h: number }>; total?: number; error?: string } | null;
+      if (!res.ok || !j?.pages?.length) throw new Error(j?.error || `The server could not convert this file (${res.status})`);
+      return { pages: j.pages.map((p) => ({ src: `asset:${p.id}`, w: p.w, h: p.h })), total: j.total ?? j.pages.length };
+    },
+    [code]
+  );
   const session = useMemo(() => {
     // Survive a reload / rejoin of the teacher tab (the board lives here).
     try {
@@ -275,7 +285,7 @@ export function WhiteboardHost({
   return (
     <div className="fixed bottom-0 left-0 top-0 z-40 flex bg-[#0b0f14]" style={{ right: MEETING_BAR_PX, top: 0 }} data-testid="wb-host">
       <div className="relative min-w-0 flex-1">
-        <WhiteboardBoard session={session} mode="edit" identity={identity} onSend={(ops) => void publish(opsPackets(ops))} onLaser={publishLaser} onTyping={publishTyping} onClose={stop} hideStop uploadImage={uploadImage} pdfOnServer={pdfOnServer} />
+        <WhiteboardBoard session={session} mode="edit" identity={identity} onSend={(ops) => void publish(opsPackets(ops))} onLaser={publishLaser} onTyping={publishTyping} onClose={stop} hideStop uploadImage={uploadImage} pdfOnServer={pdfOnServer} officeOnServer={officeOnServer} />
       </div>
     </div>
   );

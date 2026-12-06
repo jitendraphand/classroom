@@ -74,7 +74,11 @@ export const IMAGE_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/whiteboard\/as
  * application/octet-stream, which is not CORS-safelisted either (a preflight
  * is needed), so the same Origin rule as images applies.
  */
-export const FILE_POST_PATHS: RegExp[] = [/^\/api\/rooms\/[^/]+\/chat-file$/];
+export const FILE_POST_PATHS: RegExp[] = [
+  /^\/api\/rooms\/[^/]+\/chat-file$/,
+  // Whiteboard Word / PowerPoint / Excel import (Dec 6, #123).
+  /^\/api\/rooms\/[^/]+\/whiteboard\/office$/,
+];
 
 /**
  * Whiteboard PDFs the teacher's browser could not open (Dec 3, #108): raw

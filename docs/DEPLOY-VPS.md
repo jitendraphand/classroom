@@ -200,6 +200,57 @@ docker compose down -v
 - [ ] Join links show the public IP, not localhost
 
 
+## Upgrading an existing server (2026-12-06)
+
+This release brings the admin mic in the live observe view (speak to the
+class, or privately to the teacher), Word / PowerPoint / Excel import on the
+whiteboard, the Today tab by campus, sortable admin lists, the timetable week
+grid and one-day swaps.
+
+- Database migrations (applied by the web container when it starts; new
+  columns only, nothing changed or deleted): `20261206100000_override_swap_group`
+  and `20261206120000_admin_speak_in_class`. Sub-admins get the new
+  **Speak in class** privilege switched off; turn it on in System Control →
+  Admins for those who should talk in classes.
+- **New container `office-convert`** (Word / PowerPoint / Excel → PDF for the
+  whiteboard). It runs LibreOffice with **no network** (`network_mode: none`),
+  a read-only filesystem, an unprivileged user, no capabilities, macros
+  disabled, a 90-second time limit, one file at a time, and a 1 GB memory cap
+  (`OFFICE_MEM_LIMIT` in `.env`). It shares only the `office-jobs` volume
+  with the web container. See `apps/office-convert/README.md`.
+  - **Disk:** the new image is about **775 MB** (LibreOffice and fonts, including
+    Indian scripts).
+    The web image is unchanged. Check free space first (`df -h /`); you
+    need at least 2 GB free for the build.
+  - **Memory:** idle it uses almost nothing; a conversion takes up to about
+    300–600 MB for a few seconds.
+  - Without this container (for example, if you do not rebuild), Office
+    import answers "not set up on this server"; pictures and PDFs keep working.
+- Caddy (HTTPS servers): Office files may be up to 40 MB, so
+  `/whiteboard/office` joins the 41 MB upload rule. Re-run
+  `DOMAIN=… PUBLIC_IP=… ./scripts/configure-domain-tls.sh`, or in
+  `infra/Caddyfile` change both patterns to
+  `(chat-file|whiteboard/pdf|whiteboard/office)`, then
+  `docker compose --profile tls restart caddy`.
+
+```bash
+cd classroom
+git pull
+docker compose --profile tls up --build -d   # HTTPS servers
+# or, bare-IP servers:
+docker compose up --build -d
+```
+
+Checks after the upgrade:
+- `docker compose ps office-convert` shows it running, and
+  `docker compose logs office-convert` ends with `office-convert: ready`.
+- `docker compose exec office-convert sh -c 'getent hosts example.com || echo no network'`
+  prints `no network`.
+- In a class, open the whiteboard, tap Insert and pick a .docx or .pptx: the
+  pages go down the board within a few seconds, and students see them.
+- Observe a live class as an admin: **Speak to class** and **Talk privately
+  with teacher** appear next to Audio.
+
 ## Upgrading an existing server (2026-12-04)
 
 This release brings ask-to-unmute from the roster, live text typing on the
