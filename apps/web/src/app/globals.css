@@ -647,6 +647,47 @@ input[type='time'].input {
   .chat-search-count {
     @apply shrink-0 text-[10px] tabular-nums text-slate-500;
   }
+  /* Chat window (Dec 6, #124): one-line "To:" picker, unread divider, "N new". */
+  .chat-to-btn {
+    @apply flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-white/10 bg-black/30 px-2 py-1.5 text-sm font-normal text-slate-100 hover:border-white/20;
+  }
+  .chat-to-btn.is-direct {
+    border-color: rgba(56, 189, 248, 0.5);
+  }
+  .chat-to-pop {
+    @apply absolute bottom-full left-0 right-0 z-[30] mb-1 flex flex-col gap-1 rounded-xl border border-white/15 bg-surface-1 p-1.5 shadow-lift;
+    max-height: min(320px, 60vh);
+  }
+  .chat-to-search {
+    @apply rounded-lg border border-white/10 bg-black/30 px-2 py-1.5 text-xs text-slate-100 outline-none placeholder:text-slate-500;
+  }
+  .chat-to-search:focus {
+    border-color: rgba(56, 189, 248, 0.5);
+  }
+  .chat-to-scroll {
+    @apply min-h-0 flex-1 overflow-y-auto;
+  }
+  .chat-to-row {
+    @apply flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs text-slate-100;
+    min-height: 32px;
+  }
+  .chat-to-row.is-active {
+    @apply bg-white/[0.08];
+  }
+  .chat-to-row.is-chosen {
+    @apply text-sky-200;
+  }
+  .chat-unread-divider {
+    @apply mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-sky-300;
+  }
+  .chat-unread-divider::before,
+  .chat-unread-divider::after {
+    content: '';
+    @apply h-px flex-1 bg-sky-400/40;
+  }
+  .chat-new-btn {
+    @apply absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-sky-600 px-3 py-1 text-xs font-semibold text-white shadow-lift hover:bg-sky-500;
+  }
   .chat-reply-btn {
     @apply inline-flex h-5 w-5 items-center justify-center rounded text-sky-300 hover:bg-sky-400/10 hover:text-sky-200;
   }

@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Avatar } from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { IconChat, IconHand, IconHandDown, IconPaperclip, IconReply, IconSearch, IconSend } from '@/components/ui/Icons';
-import { filterMessages, filterPeople, normalizeQuery } from '@/lib/peopleSearch';
+import { IconChat, IconHand, IconHandDown, IconPaperclip, IconReply, IconSend } from '@/components/ui/Icons';
+import { isAtBottom, onNewMessages } from '@/lib/chatView';
+import { RecipientPicker } from './ChatRecipientPicker';
 import { cn } from '@/lib/cn';
 import { pendingPrivateQuestion, replyTargetFor, resolveChatRecipient } from '@/lib/chatReply';
 import { chatPlaceholder } from '@/hooks/useStudentLayout';
@@ -98,11 +99,6 @@ export function ChatView({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const el = listRef.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messages.length]);
 
   const studentOptions = useMemo(
     () => students.filter((s) => s.id !== myParticipantId),
@@ -143,21 +139,66 @@ export function ChatView({
   const askedPrivately = isTeacher && to === 'all' ? pendingPrivateQuestion(messages, myParticipantId) : null;
   const hands = isTeacher ? raisedHands ?? [] : [];
 
-  // Teacher search: narrows the "To" list (name / SID) and the messages.
-  const [query, setQuery] = useState('');
-  const searching = isTeacher && !!normalizeQuery(query);
-  const matchedStudents = useMemo(() => filterPeople(studentOptions, query), [studentOptions, query]);
-  // The current recipient always stays in the list so the select never lies.
-  const toOptions = useMemo(() => {
-    if (!searching || to === 'all' || matchedStudents.some((s) => s.id === to)) return matchedStudents;
-    const cur = studentOptions.find((s) => s.id === to);
-    return cur ? [cur, ...matchedStudents] : matchedStudents;
-  }, [searching, to, matchedStudents, studentOptions]);
-  const sidById = useMemo(() => new Map(studentOptions.map((s) => [s.id, s.sid])), [studentOptions]);
-  const shownMessages = useMemo(
-    () => (searching ? filterMessages(messages, query, sidById) : messages),
-    [searching, messages, query, sidById]
-  );
+  const shownMessages = messages;
+
+  // Dec 6 (#124): open at the first unread message; new messages follow
+  // only while the reader is at the latest one (or sent it themselves).
+  const { openMark } = thread;
+  const [unreadFrom, setUnreadFrom] = useState<string | null>(null);
+  const [newFrom, setNewFrom] = useState<string | null>(null);
+  const [newCount, setNewCount] = useState(0);
+  const atBottomRef = useRef(true);
+  const seenLen = useRef(0);
+  const scrollToId = (id: string | null) => {
+    const el = listRef.current;
+    if (!el) return;
+    const node = id ? el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(id)}"]`) : null;
+    if (node) {
+      // The "Unread messages" divider sits just above it.
+      el.scrollTop = Math.max(0, node.offsetTop - 4);
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+    atBottomRef.current = isAtBottom(el);
+  };
+  useLayoutEffect(() => {
+    const first = openMark.firstUnreadId && messages.some((m) => m.id === openMark.firstUnreadId) ? openMark.firstUnreadId : null;
+    setUnreadFrom(first);
+    setNewFrom(null);
+    setNewCount(0);
+    seenLen.current = messages.length;
+    scrollToId(first);
+    // Once per open (and when this view mounts).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openMark.seq]);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const added = messages.length - seenLen.current;
+    seenLen.current = messages.length;
+    if (added <= 0) return;
+    const last = messages[messages.length - 1];
+    const action = onNewMessages({ wasAtBottom: atBottomRef.current, lastIsMine: !!last && last.senderParticipantId === myParticipantId });
+    if (action === 'bottom') {
+      el.scrollTop = el.scrollHeight;
+      atBottomRef.current = true;
+      setNewFrom(null);
+      setNewCount(0);
+    } else {
+      const firstNew = messages[messages.length - added];
+      setNewFrom((cur) => cur ?? firstNew?.id ?? null);
+      setNewCount((n) => n + added);
+    }
+  }, [messages, myParticipantId]);
+  const onListScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    atBottomRef.current = isAtBottom(el);
+    if (atBottomRef.current && newCount) {
+      setNewCount(0);
+      setNewFrom(null);
+    }
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -205,39 +246,13 @@ export function ChatView({
           </div>
         </div>
       )}
-      {isTeacher && (
-        <div className="chat-search mb-2 shrink-0" data-no-drag>
-          <IconSearch size={13} aria-hidden />
-          <input
-            type="search"
-            className="chat-search-input"
-            placeholder="Search students (name / SID) or messages…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // Enter with exactly one matching student: message them.
-              if (e.key === 'Enter' && matchedStudents.length === 1) {
-                e.preventDefault();
-                replyTo(matchedStudents[0].id);
-              }
-              if (e.key === 'Escape') setQuery('');
-            }}
-            aria-label="Search students or messages"
-          />
-          {searching && (
-            <span className="chat-search-count" aria-live="polite">
-              {matchedStudents.length} student{matchedStudents.length === 1 ? '' : 's'} · {shownMessages.length} msg
-            </span>
-          )}
-        </div>
-      )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div
         ref={listRef}
-        className={cn('min-h-0 flex-1 overflow-y-auto pr-1', compact ? 'space-y-1.5' : 'space-y-2.5')}
+        onScroll={onListScroll}
+        data-testid="chat-list"
+        className={cn('relative min-h-0 flex-1 overflow-y-auto pr-1', compact ? 'space-y-1.5' : 'space-y-2.5')}
       >
-        {searching && shownMessages.length === 0 && messages.length > 0 && (
-          <p className="py-4 text-center text-2xs text-slate-400">No messages match “{query.trim()}”.</p>
-        )}
         {messages.length === 0 && (
           <EmptyState
             icon={<IconChat size={24} />}
@@ -258,8 +273,13 @@ export function ChatView({
           const canReply = !!replyId && studentIds.has(replyId) && !ended;
           const replyName = replyId === m.senderParticipantId ? m.senderName : m.recipientName;
           return (
+            <div key={m.id} data-msg-id={m.id}>
+            {m.id === unreadFrom && (
+              <div className="chat-unread-divider" data-testid="chat-unread-divider" role="separator">
+                Unread messages
+              </div>
+            )}
             <div
-              key={m.id}
               className={cn(
                 'rounded-xl',
                 compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2.5 text-sm',
@@ -317,8 +337,25 @@ export function ChatView({
                 );
               })()}
             </div>
+            </div>
           );
         })}
+      </div>
+      {newCount > 0 && (
+        <button
+          type="button"
+          className="chat-new-btn"
+          data-testid="chat-new"
+          data-no-drag
+          onClick={() => {
+            scrollToId(newFrom);
+            setNewCount(0);
+            setNewFrom(null);
+          }}
+        >
+          {newCount} new ↓
+        </button>
+      )}
       </div>
 
       <form
@@ -328,39 +365,16 @@ export function ChatView({
         {ended ? (
           <p className="text-2xs text-slate-400">Class ended — chat closed.</p>
         ) : isTeacher ? (
-          <label className="block text-2xs font-medium text-slate-400">
-            <span className="flex items-center gap-2">
-              To
-              {toName && (
-                <button
-                  type="button"
-                  className="ml-auto text-2xs font-semibold text-sky-300 hover:underline"
-                  onClick={() => setTo('all')}
-                  title="Send the next message to everyone"
-                >
-                  Back to Everyone
-                </button>
-              )}
-            </span>
-            <select
-              className={cn('input mt-1 py-1.5 text-sm', toName && 'border-sky-400/50')}
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              aria-label="Send to"
-            >
-              <option value="all">Everyone</option>
-              {toOptions.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.gradeDivision ? `${s.displayName} · ${s.gradeDivision}` : s.displayName}
-                </option>
-              ))}
-              {searching && toOptions.length === 0 && (
-                <option value="" disabled>
-                  No student matches
-                </option>
-              )}
-            </select>
-          </label>
+          <RecipientPicker
+            to={to}
+            onChange={(next) => {
+              setTo(next);
+              window.setTimeout(() => inputRef.current?.focus(), 0);
+            }}
+            students={studentOptions}
+            hands={hands}
+            messages={messages}
+          />
         ) : compact ? null : (
           <p className="text-2xs text-slate-400">
             To <span className="font-medium text-slate-200">teacher</span>

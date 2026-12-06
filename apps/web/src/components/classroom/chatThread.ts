@@ -50,6 +50,12 @@ export type ChatThread = {
   sendFile: (file: File, destination: string) => Promise<boolean>;
   /** Download (or inline picture) URL of a chat file. */
   fileUrl: (id: string, inline?: boolean) => string;
+  /**
+   * Dec 6 (#124): where to open the chat. `seq` grows each time a chat
+   * surface opens; `firstUnreadId` = the oldest message not read before
+   * this open (null: nothing unread, open at the latest).
+   */
+  openMark: { seq: number; firstUnreadId: string | null };
 };
 
 const decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
@@ -190,15 +196,29 @@ export function useChatThread({
 
   // Baseline only after the first fetch. History from before this client
   // joined stays read; anything newer counts while every chat surface is closed.
+  const [openMark, setOpenMark] = useState<{ seq: number; firstUnreadId: string | null }>({ seq: 0, firstUnreadId: null });
+  const wasActive = useRef(false);
   useEffect(() => {
     if (!onUnreadChange) return;
     if (!hydrated) return;
     if (active) {
+      if (!wasActive.current) {
+        // Opening: the first message after the last one read is where to start.
+        wasActive.current = true;
+        let firstUnread: string | null = null;
+        if (baselineDone.current) {
+          const idx = lastSeenId.current ? messages.findIndex((m) => m.id === lastSeenId.current) : -1;
+          const cand = lastSeenId.current && idx < 0 ? null : messages[idx + 1];
+          firstUnread = cand && cand.senderParticipantId !== myParticipantId ? cand.id : null;
+        }
+        setOpenMark((cur) => ({ seq: cur.seq + 1, firstUnreadId: firstUnread }));
+      }
       lastSeenId.current = messages[messages.length - 1]?.id ?? null;
       baselineDone.current = true;
       onUnreadChange(0);
       return;
     }
+    wasActive.current = false;
     if (!baselineDone.current) {
       let lastPrior: string | null = null;
       for (const m of messages) {
@@ -215,7 +235,7 @@ export function useChatThread({
     const idx = messages.findIndex((m) => m.id === lastSeenId.current);
     const unread = idx < 0 ? messages.length : messages.length - idx - 1;
     onUnreadChange(Math.max(0, unread));
-  }, [messages, active, hydrated, onUnreadChange]);
+  }, [messages, active, hydrated, onUnreadChange, myParticipantId]);
 
   useEffect(() => {
     if (!room) return;
@@ -346,6 +366,6 @@ export function useChatThread({
     (id: string, inline = false) => roomApiUrl(code, `/chat-file/${id}${inline ? '?inline=1' : ''}`),
     [code]
   );
-  return { messages, ended, sending: sending || uploading, error, send, sendFile, fileUrl };
+  return { messages, ended, sending: sending || uploading, error, send, sendFile, fileUrl, openMark };
 }
 

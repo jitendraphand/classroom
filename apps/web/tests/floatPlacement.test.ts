@@ -38,6 +38,7 @@ test('floats: fit check, free spot and bring-to-front are wired; whiteboard pane
   assert.match(fp, /el\.addEventListener\('pointerdown', front, true\)/);
   assert.doesNotMatch(fp, /floatStack\.splice\(i, 1\);\n\s+\};\n\s+\}\);/); // a re-render must not drop the pane
   const room = readFileSync('src/components/classroom/ClassroomRoom.tsx', 'utf8');
-  assert.equal((room.match(/extraInsets=\{wbOpen \? wbFloatInsets : undefined\}/g) || []).length, 2);
+  // Dec 6 (#125): chat and roster float over the whiteboard toolbars too (no side margins).
+  assert.doesNotMatch(room, /wbFloatInsets/);
   assert.match(room, /y: wbOpen \? 72 : Math\.max\(8, window\.innerHeight - 540\)/);
 });

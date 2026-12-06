@@ -6,6 +6,7 @@
  * the mic with the new chain (SelectivePublisher). The same choices exist in
  * the Windows app; the Android app uses the phone's own processing.
  */
+import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { NOISE_MODES, type NoiseMode } from '@/lib/audio/voiceSettings';
 import {
@@ -59,7 +60,8 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (box.current && !box.current.contains(t) && !panel.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
@@ -90,7 +92,7 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
         size: { width: p.offsetWidth, height: p.scrollHeight },
         viewport: { width: window.innerWidth, height: window.innerHeight },
       });
-      setPos({ left: r.left - host.left, top: r.top - host.top, maxHeight: r.maxHeight ?? undefined });
+      setPos({ left: r.left, top: r.top, maxHeight: r.maxHeight ?? undefined });
     };
     place();
     window.addEventListener('resize', place);
@@ -126,7 +128,7 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
           <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>
-      {open && s && (
+      {open && s && typeof document !== 'undefined' && createPortal(
         <div
           ref={panel}
           role="dialog"
@@ -134,7 +136,8 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
           data-testid="mic-options-panel"
           // Hidden for the first layout pass, then placed inside the viewport.
           style={pos ?? { left: 0, top: 0, visibility: 'hidden' }}
-          className="absolute z-[90] w-[min(18rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-white/15 bg-surface-1/95 p-3 text-left text-xs text-slate-100 shadow-lift backdrop-blur"
+          // Top layer (Dec 6, #122): above the whiteboard, imported pages and panels.
+          className="fixed z-[1000] w-[min(18rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border border-white/15 bg-surface-1/95 p-3 text-left text-xs text-slate-100 shadow-lift backdrop-blur"
         >
           <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Noise removal</p>
           <div role="radiogroup" aria-label="Noise removal" className="space-y-1">
@@ -240,7 +243,8 @@ export function MicOptions({ isTeacher, small }: { isTeacher: boolean; small?: b
                 ? `Now: ${status.label}.${status.note ? ` ${status.note}` : ''}`
                 : 'Applies when your microphone is on.'}
           </p>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
