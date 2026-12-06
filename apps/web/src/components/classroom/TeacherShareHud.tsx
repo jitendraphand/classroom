@@ -173,6 +173,8 @@ export type ShareControlSurface = {
 };
 
 let preparedWindow: Window | null = null;
+/** Browsers without PiP no longer share (Dec 6, #113): no popup on pointer-down. */
+const SHARE_POPUP_PREOPEN = false;
 
 function pictureInPictureApi(): PictureInPictureApi | null {
   if (typeof window === 'undefined' || !window.isSecureContext) return null;
@@ -187,9 +189,13 @@ export function supportsDocumentPip(): boolean {
 }
 
 
-/** Open the popup on pointer-down so Firefox and Safari still have a gesture for getDisplayMedia on click. */
+/**
+ * Used to open the popup on pointer-down for Firefox and Safari. Since Dec 6
+ * (#113) those browsers cannot share (no always-on-top toolbar), so nothing
+ * is pre-opened; the popup stays only as a fallback if Chrome refuses PiP.
+ */
 export function preopenShareControls() {
-  if (typeof window === 'undefined' || supportsDocumentPip()) return;
+  if (typeof window === 'undefined' || supportsDocumentPip() || !SHARE_POPUP_PREOPEN) return;
   if (preparedWindow && !preparedWindow.closed) return;
   const opened = window.open(controlUrl(), 'classroom-share-controls', POPUP_FEATURES);
   preparedWindow = opened;

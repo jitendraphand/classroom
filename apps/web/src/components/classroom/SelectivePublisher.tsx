@@ -36,7 +36,8 @@ import { delayedVideoTrack } from '@/lib/videoDelay';
 export const AV_STREAM = 'av';
 import { cameraProfile, studentCamera, teacherCamera } from '@/lib/videoQuality';
 import { withNegotiationRetry } from '@/lib/joinPacingLogic';
-import { enqueueLocalPublish, safeStop, unpublishThenStop } from './localPublish';
+import { enqueueLocalPublish, micLeaking, resumeMic, safeStop, silenceMutedMic, unpublishThenStop } from './localPublish';
+import { waitForVisibleNow } from '@/lib/mediaVisibility';
 import { micPublishAllowed, ownMicCurrent } from '@/lib/audioPolicy';
 import {
   buildMediaIssue,
@@ -139,8 +140,20 @@ export function SelectivePublisher({
   mutedRef.current = mutedByTeacher;
   const localCamRef = useRef(localCamStream);
   localCamRef.current = localCamStream;
-  const onCameraIssueRef = useRef(onCameraIssue);
-  onCameraIssueRef.current = onCameraIssue;
+  // Remember whether the camera reported a problem (blocked, missing): the
+  // self-check below does not keep retrying a camera the browser refuses.
+  const camIssueOpenRef = useRef(false);
+  /** The camera step is running (device opening, permission prompt): no self-check kick. */
+  const camOpeningRef = useRef(false);
+  const camGenRef = useRef(0);
+  const onCameraIssueRef = useRef((issue: MediaAccessIssue | null) => {
+    camIssueOpenRef.current = !!issue;
+    onCameraIssue?.(issue);
+  });
+  onCameraIssueRef.current = (issue: MediaAccessIssue | null) => {
+    camIssueOpenRef.current = !!issue;
+    onCameraIssue?.(issue);
+  };
   const onMicIssueRef = useRef(onMicIssue);
   onMicIssueRef.current = onMicIssue;
   const onCameraErrorRef = useRef(onCameraError);
@@ -226,8 +239,9 @@ export function SelectivePublisher({
         return;
       }
 
-      // On iOS Safari, calling getUserMedia while backgrounded rejects; wait until visible.
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      // iPhone / iPad Safari rejects getUserMedia in the background: wait until visible.
+      // Computers open it at once (share toolbar while the class tab is hidden, #113).
+      if (waitForVisibleNow()) return;
 
       const secure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
       const hasDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
@@ -295,7 +309,7 @@ export function SelectivePublisher({
           'ended',
           () => {
             if (cancelled || !camDesiredRef.current || !camNeededRef.current) return;
-            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+            if (waitForVisibleNow()) return;
             if (recoverTimer) window.clearTimeout(recoverTimer);
             recoverTimer = window.setTimeout(() => {
               if (!cancelled && camDesiredRef.current && camNeededRef.current) setCamRecoveryTick((n) => n + 1);
@@ -306,7 +320,11 @@ export function SelectivePublisher({
       }
     }
 
-    void setupLocal();
+    const gen = ++camGenRef.current;
+    camOpeningRef.current = true;
+    void setupLocal().finally(() => {
+      if (camGenRef.current === gen) camOpeningRef.current = false;
+    });
     return () => {
       cancelled = true;
       if (recoverTimer) window.clearTimeout(recoverTimer);
@@ -468,6 +486,38 @@ export function SelectivePublisher({
     };
   }, []);
 
+  // Dec 6 (#113): self-check. The real mic and camera follow the buttons in
+  // every mode (class home, whiteboard, share toolbar), even if a step was
+  // missed while the class tab was hidden:
+  // - mic off: nothing may leave (muted and the sender carries no track);
+  // - mic on but still muted / paused: run the mic step again;
+  // - camera on but no live camera: open it again (not while the browser
+  //   reports a problem, which the camera notice explains).
+  useEffect(() => {
+    if (!localParticipant) return;
+    let lastCamKick = 0;
+    const iv = window.setInterval(() => {
+      const mic = micTrackRef.current;
+      const wantMic = micDesiredRef.current && !mutedRef.current;
+      if (mic && !wantMic && micLeaking(mic)) {
+        void enqueueLocalPublish(async () => {
+          if (micTrackRef.current === mic && !(micDesiredRef.current && !mutedRef.current)) await silenceMutedMic(mic);
+        });
+      } else if (mic && wantMic && (mic.isMuted || mic.isUpstreamPaused)) {
+        setPermTick((n) => n + 1);
+      }
+      if (camDesiredRef.current && camNeededRef.current && !camIssueOpenRef.current && !camOpeningRef.current && !waitForVisibleNow()) {
+        const live = localCamRef.current?.getVideoTracks().some((t) => t.readyState === 'live');
+        const now = Date.now();
+        if (!live && now - lastCamKick > 5000) {
+          lastCamKick = now;
+          setCamRecoveryTick((n) => n + 1);
+        }
+      }
+    }, 1500);
+    return () => window.clearInterval(iv);
+  }, [localParticipant]);
+
   // Noise-removal settings: a change republishes the mic with the new chain.
   const [voiceKey, setVoiceKey] = useState(() => currentVoiceKey(isTeacher));
   useEffect(() => onVoiceSettings(() => setVoiceKey(currentVoiceKey(isTeacher))), [isTeacher]);
@@ -510,12 +560,8 @@ export function SelectivePublisher({
             maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0,
           })
         ) {
-          try {
-            if (!warm.isMuted) await warm.mute();
-            return;
-          } catch (e) {
-            console.warn('mic mute', e);
-          }
+          await silenceMutedMic(warm);
+          if (warm.isMuted) return;
         }
         const track = micTrackRef.current;
         micTrackRef.current = null;
@@ -537,8 +583,8 @@ export function SelectivePublisher({
       if (!micTrackRef.current && !micPublishAllowed(participant.permissions)) return;
 
       if (!micTrackRef.current) {
-        // Wait until tab is visible before opening mic on iOS Safari.
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        // Wait until visible before opening the mic on iPhone / iPad only (#113).
+        if (waitForVisibleNow()) return;
         const secure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
         const hasDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
         const pre = await queryMediaPermission('microphone');
@@ -603,7 +649,7 @@ export function SelectivePublisher({
           track.mediaStreamTrack?.addEventListener(
             'ended',
             () => {
-              if (!cancelled && micDesiredRef.current && !mutedRef.current && typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
+              if (!cancelled && micDesiredRef.current && !mutedRef.current && !waitForVisibleNow()) {
                 setPermTick((n) => n + 1);
               }
             },
@@ -633,7 +679,7 @@ export function SelectivePublisher({
         // publication it would open a second, untracked mic). A server-side
         // mute (teacher muted, then allowed again) is undone here.
         const mine = micTrackRef.current;
-        if (mine?.isMuted) await mine.unmute();
+        if (mine) await resumeMic(mine);
         // "Connecting…" on the mic until packets really leave.
         if (mine && !cancelled) watchMicSend(mine, unmuteAtRef.current || performance.now());
       } catch (e) {

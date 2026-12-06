@@ -76,11 +76,64 @@ export async function unpublishThenStop(
  */
 export let localPublishChain: Promise<void> = Promise.resolve();
 
+/**
+ * Longest one step may hold the queue (Dec 6, #113). A step that never
+ * settles (a device or negotiation that hangs while the class tab is hidden)
+ * used to block every later mic / camera change: the toolbar said "muted"
+ * while the old state stayed live. After this the next step runs anyway; the
+ * slow one still finishes (its own checks drop stale work).
+ */
+export const PUBLISH_STEP_MAX_MS = 15_000;
+
 export function enqueueLocalPublish(task: () => Promise<void>): Promise<void> {
   const run = localPublishChain.catch(() => undefined).then(task);
-  localPublishChain = run.then(
-    () => undefined,
-    () => undefined
-  );
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const watchdog = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn('local publish step is slow; letting the next one run');
+      resolve();
+    }, PUBLISH_STEP_MAX_MS);
+  });
+  localPublishChain = Promise.race([
+    run.then(
+      () => undefined,
+      () => undefined
+    ),
+    watchdog,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
   return run;
+}
+
+/**
+ * A muted microphone sends nothing at all (Dec 6, #113): besides LiveKit's
+ * mute (the device track disabled, the server told), the sender stops
+ * carrying the track. Audio processors (noise removal, the share sound duck)
+ * produce their own output track; this makes sure none of it leaves.
+ */
+export async function silenceMutedMic(track: LocalAudioTrack | null | undefined): Promise<void> {
+  if (!track) return;
+  try {
+    if (!track.isMuted) await track.mute();
+    // A processor change re-attaches its output to the sender even while
+    // paused, so pause again from scratch.
+    if (track.isUpstreamPaused && track.sender?.track) await track.resumeUpstream();
+    if (!track.isUpstreamPaused) await track.pauseUpstream();
+  } catch (e) {
+    console.warn('mic silence', e);
+  }
+}
+
+/** Is a muted mic really silent on the wire? (for the self-check). */
+export function micLeaking(track: LocalAudioTrack | null | undefined): boolean {
+  if (!track) return false;
+  if (!track.isMuted || !track.isUpstreamPaused) return true;
+  return !!track.sender?.track;
+}
+
+/** Undo silenceMutedMic: send the (processed) mic again and unmute. */
+export async function resumeMic(track: LocalAudioTrack): Promise<void> {
+  if (track.isUpstreamPaused) await track.resumeUpstream();
+  if (track.isMuted) await track.unmute();
 }

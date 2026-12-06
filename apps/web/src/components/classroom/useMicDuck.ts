@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { Track, type LocalAudioTrack, type LocalParticipant } from 'livekit-client';
 import { DUCK_IDLE, HEADPHONES_HINT, MicDuckProcessor, duckStep, trackLevelMeter } from '@/lib/micDuck';
 import { requestVoiceRepublish } from '@/lib/audio/voiceProcessor';
+import { silenceMutedMic } from './localPublish';
 
 export function useMicDuck(enabled: boolean, participant: LocalParticipant | undefined, shareAudio: () => LocalAudioTrack | null, onHint: (text: string) => void) {
   const hintRef = useRef(onHint);
@@ -27,6 +28,9 @@ export function useMicDuck(enabled: boolean, participant: LocalParticipant | und
       a.stopMeter();
       await a.mic.stopProcessor().catch(() => undefined);
       await a.ctx.close().catch(() => undefined);
+      // Removing a processor puts the mic back on the sender: a muted mic
+      // must stay silent (Dec 6, #113).
+      if (a.mic.isMuted) await silenceMutedMic(a.mic);
       // The duck replaced the voice chain (noise removal, voice focus) on the
       // live mic; stopping it leaves the raw mic, captured without the
       // browser's suppression when a denoiser was planned. Still published:
@@ -39,7 +43,9 @@ export function useMicDuck(enabled: boolean, participant: LocalParticipant | und
       try {
         const mic = (participant.getTrackPublication(Track.Source.Microphone)?.track as LocalAudioTrack | undefined) ?? null;
         const share = shareRef.current();
-        const want = !!mic && !!share && share.mediaStreamTrack?.readyState === 'live';
+        // Only while the teacher talks: a muted mic is never processed (a new
+        // processor would put it back on the sender, Dec 6 #113).
+        const want = !!mic && !mic.isMuted && !!share && share.mediaStreamTrack?.readyState === 'live';
         if (active && (!want || active.mic !== mic || active.share !== share)) await detach();
         if (want && !active && mic && share) {
           const ctx = new AudioContext({ latencyHint: 'interactive' });

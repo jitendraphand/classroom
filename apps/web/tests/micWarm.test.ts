@@ -21,7 +21,7 @@ test('teacher mutes and phones / tablets still release the mic', () => {
 test('SelectivePublisher mutes the warm track instead of unpublishing it', () => {
   const src = readFileSync('src/components/classroom/SelectivePublisher.tsx', 'utf8');
   assert.match(src, /keepMicWarmOnMute\(\{/);
-  assert.match(src, /if \(!warm\.isMuted\) await warm\.mute\(\);/);
+  assert.match(src, /await silenceMutedMic\(warm\);/);
   // Unmute of the warm track is the existing unmute() at the end of the effect.
-  assert.match(src, /if \(mine\?\.isMuted\) await mine\.unmute\(\);/);
+  assert.match(src, /if \(mine\) await resumeMic\(mine\);/);
 });

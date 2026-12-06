@@ -89,6 +89,7 @@ import {
   TeacherShareHud,
   beginShareControls,
   preopenShareControls,
+  supportsDocumentPip,
   type ShareControlSurface,
   type TeacherShareHudProps,
 } from './TeacherShareHud';
@@ -190,6 +191,7 @@ import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './par
 import { shareLog, shareOrderAfter, watchShareFocus } from '@/lib/shareDebug';
 import { ASK_MS, ASK_TITLE, decodeUnmutePacket, unmuteAnswerNote, type UnmuteAnswer } from '@/lib/unmuteAsk';
 import { SIGNAL_TOPIC, senderKind } from '@/lib/realtimePackets';
+import { SHARE_NEEDS_PIP } from '@/lib/mediaVisibility';
 import { CAMERA_ASK_TITLE, cameraAnswerNote, decodeCameraPacket, type CameraAnswer } from '@/lib/cameraAsk';
 import { rosterMicState } from '@/lib/speakingRules';
 import { TOOLBAR_CLOSED_INPAGE, askNotifyPermissionOnce, showToolbarClosedNotice } from '@/lib/shareToolbarNotice';
@@ -1822,6 +1824,13 @@ function RoomInner({
 
     if (!canShareScreen()) {
       setHudNotice(screenShareErrorMessage(null));
+      return;
+    }
+    // Dec 6 (#113): the share toolbar must stay on top of the shared tab or
+    // window. Only Document Picture-in-Picture (Chrome, Edge) does that; other
+    // browsers cannot share a tab, window or screen here (whiteboard still works).
+    if (!supportsDocumentPip()) {
+      setHudNotice(SHARE_NEEDS_PIP);
       return;
     }
 
