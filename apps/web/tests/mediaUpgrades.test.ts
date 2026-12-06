@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { camWanted, effectiveCamWanted, panelShown } from '../src/lib/camOnDemand';
-import { nextDataSaver, parseDataSaver, teacherVideoDemand } from '../src/lib/dataSaver';
+import { teacherVideoDemand } from '../src/lib/dataSaver';
 import { mergeAudience } from '../src/lib/pollPolicy';
 import { classroomViewSource } from './helpers/classroomSource';
 
@@ -36,19 +36,14 @@ test('cameras on demand: state, route and client wiring', () => {
   assert.match(room, /'\/video-panel'/);
 });
 
-test('data saver cycles and maps to subscriptions', () => {
-  assert.equal(parseDataSaver('x'), 'off');
-  assert.equal(nextDataSaver('off'), 'low');
-  assert.equal(nextDataSaver('low'), 'share-only');
-  assert.equal(nextDataSaver('share-only'), 'audio-only');
-  assert.equal(nextDataSaver('audio-only'), 'off');
-  assert.equal(parseDataSaver('audio-only'), 'audio-only');
+test('data saver maps to subscriptions; no student button (Dec 6)', () => {
   assert.deepEqual(teacherVideoDemand({ mode: 'off', camPaneMinimized: false }), { cameraEnabled: true, cameraLow: false, shareEnabled: true, shareLow: false });
   assert.deepEqual(teacherVideoDemand({ mode: 'low', camPaneMinimized: false }), { cameraEnabled: true, cameraLow: true, shareEnabled: true, shareLow: true });
   assert.equal(teacherVideoDemand({ mode: 'share-only', camPaneMinimized: false }).cameraEnabled, false);
   assert.equal(teacherVideoDemand({ mode: 'share-only', camPaneMinimized: false }).shareEnabled, true);
   assert.equal(teacherVideoDemand({ mode: 'off', camPaneMinimized: true }).cameraEnabled, false);
-  assert.match(src('components/classroom/Controls.tsx'), /onCycleDataSaver/);
+  assert.doesNotMatch(src('components/classroom/Controls.tsx'), /onCycleDataSaver|caption="Quality"/);
+  assert.match(src('hooks/useDataSaver.ts'), /localStorage\.removeItem\(DATA_SAVER_KEY\)/);
 });
 
 test('targeted nudges merge; all wins', () => {

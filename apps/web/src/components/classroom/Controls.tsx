@@ -1,6 +1,5 @@
 'use client';
 
-import { dataSaverBadge, dataSaverLabel, type DataSaverMode } from '@/lib/dataSaver';
 import { IconButton } from '@/components/ui/IconButton';
 import { Button } from '@/components/ui/Button';
 import {
@@ -93,8 +92,6 @@ type Props = {
    */
   onPrepareScreenShare?: () => void;
   /** Student data saver (cycles off → Low quality → Audio + share only). */
-  dataSaver?: DataSaverMode;
-  onCycleDataSaver?: () => void;
   /** Student: cycles teacher+self / teacher / minimized. Shown only when set. */
   videoPanelLabel?: string;
   /** Rail: short word (Both / Teacher / Hidden). Full sentence stays in title. */
@@ -135,8 +132,6 @@ export function Controls({
   handRaised,
   onToggleHand,
   onPrepareScreenShare,
-  dataSaver,
-  onCycleDataSaver,
   videoPanelLabel,
   videoPanelShortLabel,
   onCycleVideoPanel,
@@ -302,21 +297,6 @@ export function Controls({
             onClick={onToggleHand}
           >
             <IconHand />
-          </IconButton>
-          </Tool>
-        )}
-
-        {!isTeacher && dataSaver && onCycleDataSaver && (
-          <Tool caption="Quality" show={captions} wide={wide}>
-          <IconButton
-            size={btn}
-            label={dataSaverLabel(dataSaver)}
-            active={dataSaver !== 'off'}
-            onClick={onCycleDataSaver}
-          >
-            <span className="text-[10px] font-bold leading-none tracking-tight" aria-hidden>
-              {dataSaverBadge(dataSaver)}
-            </span>
           </IconButton>
           </Tool>
         )}

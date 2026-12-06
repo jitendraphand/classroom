@@ -7,8 +7,6 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   BACKGROUND_VIDEO_PAUSE_MS,
-  dataSaverBadge,
-  dataSaverLabel,
   initialDataSaver,
   teacherCameraOff,
   teacherVideoDemand,
@@ -37,9 +35,6 @@ test('audio only turns off the teacher camera and the screen share', () => {
   assert.equal(teacherCameraOff('audio-only'), true);
   assert.equal(teacherCameraOff('share-only'), true);
   assert.equal(teacherCameraOff('low'), false);
-  assert.equal(dataSaverBadge('audio-only'), 'Audio');
-  assert.equal(dataSaverBadge('share-only'), 'Share');
-  assert.match(dataSaverLabel('audio-only'), /Audio only/);
 });
 
 test('a page hidden for 20 s receives no teacher video, whatever the mode', () => {

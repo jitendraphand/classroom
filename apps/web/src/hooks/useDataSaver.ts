@@ -1,39 +1,27 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { DATA_SAVER_KEY, initialDataSaver, parseDataSaver, type DataSaverMode } from '@/lib/dataSaver';
+import { useState } from 'react';
+import { DATA_SAVER_KEY, initialDataSaver, type DataSaverMode } from '@/lib/dataSaver';
 import { mediaProfile } from '@/lib/videoQuality';
 
-const EVT = 'classroom-data-saver';
-
-/** Shared (all components, persisted per device) data-saver mode. */
-export function useDataSaver(): [DataSaverMode, (m: DataSaverMode) => void] {
-  const [mode, setMode] = useState<DataSaverMode>(() => {
-    // No choice saved on this device: the deployment's media profile and the
-    // browser's network hints decide (lib/dataSaver initialDataSaver).
-    const conn = typeof navigator !== 'undefined'
-      ? (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
-      : undefined;
-    const fallback: DataSaverMode = initialDataSaver(mediaProfile(), conn);
+/**
+ * Data-saver mode for this page (Dec 6: no student button any more). It is
+ * chosen automatically: the deployment's media profile and the browser's
+ * network hints (Save-Data, 2G → audio only; 3G → low). A choice saved by the
+ * old Quality button is discarded so nobody stays stuck in Low or Audio.
+ * Video also adapts by itself to the connection (adaptive stream, simulcast).
+ */
+export function useDataSaver(): [DataSaverMode] {
+  const [mode] = useState<DataSaverMode>(() => {
     try {
-      const saved = localStorage.getItem(DATA_SAVER_KEY);
-      return saved == null ? fallback : parseDataSaver(saved);
-    } catch {
-      return fallback;
-    }
-  });
-  useEffect(() => {
-    const on = (e: Event) => setMode(parseDataSaver((e as CustomEvent).detail));
-    window.addEventListener(EVT, on);
-    return () => window.removeEventListener(EVT, on);
-  }, []);
-  const set = useCallback((m: DataSaverMode) => {
-    try {
-      localStorage.setItem(DATA_SAVER_KEY, m);
+      localStorage.removeItem(DATA_SAVER_KEY);
     } catch {
       /* ignore */
     }
-    window.dispatchEvent(new CustomEvent(EVT, { detail: m }));
-  }, []);
-  return [mode, set];
+    const conn = typeof navigator !== 'undefined'
+      ? (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+      : undefined;
+    return initialDataSaver(mediaProfile(), conn);
+  });
+  return [mode];
 }

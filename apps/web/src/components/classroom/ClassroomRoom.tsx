@@ -145,7 +145,7 @@ import { effectiveCamWanted } from '@/lib/camOnDemand';
 import { CAMERA_STANDBY_GRACE_MS, cameraDeviceNeeded, cameraReportedOn } from '@/lib/cameraStandby';
 import { useTrueWithGrace } from '@/hooks/useTrueWithGrace';
 import { usePageHidden } from '@/hooks/usePageHidden';
-import { BACKGROUND_VIDEO_PAUSE_MS, nextDataSaver, spotlightCameraWanted } from '@/lib/dataSaver';
+import { BACKGROUND_VIDEO_PAUSE_MS, spotlightCameraWanted } from '@/lib/dataSaver';
 import { useHiddenFor } from '@/hooks/useHiddenFor';
 import { useShareSnapshots } from './useShareSnapshots';
 import { nextOverlaySlots } from '@/lib/videoGrid';
@@ -979,7 +979,7 @@ function RoomInner({
     return () => window.clearTimeout(t);
   }, [hudNotice]);
   /** Share tuned for a playing video (30 fps, motion) instead of slides. Remembered in this tab. */
-  const [dataSaver, setDataSaver] = useDataSaver();
+  const [dataSaver] = useDataSaver();
   // Student: the spotlighted classmate's camera follows data saving like the
   // teacher's camera (Share / Audio mode, or a page hidden for 20 s).
   const pageLongHidden = useHiddenFor(BACKGROUND_VIDEO_PAUSE_MS);
@@ -2972,8 +2972,6 @@ function RoomInner({
     showScreenShare: isTeacher,
     handRaised,
     onToggleHand: isTeacher ? undefined : toggleHand,
-    dataSaver: isTeacher ? undefined : dataSaver,
-    onCycleDataSaver: isTeacher ? undefined : () => setDataSaver(nextDataSaver(dataSaver)),
   };
   // Dec 6 (#111 #112 #116): what each video tile's controls show and do.
   const myIdentity = localParticipant?.identity ?? null;
