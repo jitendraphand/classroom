@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
 import { VideoBackdrop } from './FitVideo';
-import { MicBadge } from './MicBadge';
+import { TileBar } from './TileControls';
 import { RoomEvent, Track } from 'livekit-client';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
 
@@ -112,9 +112,9 @@ function SpotlightTile({
         </div>
       )}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-2 pb-1 pt-4">
-        <span className="block truncate text-2xs font-semibold text-white" title={label}>{label}</span>
+        <span className="tile-name-room block truncate text-2xs font-semibold text-white" title={label}>{label}</span>
       </div>
-      <MicBadge identity={identity} />
+      <TileBar identity={identity} />
     </div>
   );
 }

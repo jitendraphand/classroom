@@ -6,7 +6,7 @@
  */
 import { useRoomContext } from '@livekit/components-react';
 import { VideoBackdrop } from './FitVideo';
-import { MicBadge } from './MicBadge';
+import { TileBar } from './TileControls';
 import { cn } from '@/lib/cn';
 import { useCameraChoice } from './CameraPicker';
 import { mirrorSelfView } from '@/lib/cameraChoice';
@@ -139,9 +139,9 @@ export function TeacherCameraFloat({
                   </div>
                 )}
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-2 pb-1 pt-4">
-                  <span className="block truncate text-2xs font-semibold tracking-wide text-white" title={teacherName}>{teacherName}</span>
+                  <span className="tile-name-room block truncate text-2xs font-semibold tracking-wide text-white" title={teacherName}>{teacherName}</span>
                 </div>
-                <MicBadge identity={teacherIdentity} />
+                <TileBar identity={teacherIdentity} />
               </div>
             )}
             {showSelf && (
@@ -160,9 +160,9 @@ export function TeacherCameraFloat({
                   </div>
                 )}
                 <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1.5 pb-1 pt-4">
-                  <span className="block truncate text-2xs font-semibold text-white">{selfName || 'Me'}</span>
+                  <span className="tile-name-room block truncate text-2xs font-semibold text-white">{selfName || 'Me'}</span>
                 </div>
-                <MicBadge identity={room?.localParticipant?.identity} />
+                <TileBar identity={room?.localParticipant?.identity} />
               </div>
             )}
           </div>
@@ -296,7 +296,7 @@ export function TeacherStageCamera({ teacherIdentities, fallback }: { teacherIde
       {/* No name overlay: the floats and controls cover the stage's edges. */}
       <VideoBackdrop mediaTrack={live} />
       <video ref={videoRef} className="fit-video-fg pointer-events-none" autoPlay playsInline muted />
-      <MicBadge identity={teacherIdentity} className="mic-badge-lg" />
+      <TileBar identity={teacherIdentity} large />
     </div>
   );
 }

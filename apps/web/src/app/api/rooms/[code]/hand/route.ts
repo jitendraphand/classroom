@@ -5,6 +5,7 @@ import { resolveRoomAccess, getTeacherSession } from '@/lib/auth';
 import { jsonError, jsonOk } from '@/lib/response';
 import { studentActionLimited } from '@/lib/rateLimit';
 import { ensureRedis, keys } from '@/lib/redis';
+import { rotateVisibleSample } from '@/lib/sample';
 
 /**
  * A student raises/lowers their own hand by sending only `raised`; the teacher
@@ -31,6 +32,8 @@ async function setHand(redis: Awaited<ReturnType<typeof ensureRedis>>, code: str
   } else {
     await redis.multi().srem(keys.hands(code), id).hdel(keys.handsAt(code), id).exec();
   }
+  // Dec 6 (#117): a raised hand gets a camera slot on the teacher's panel.
+  void rotateVisibleSample(code).catch((e) => console.warn('video page refresh (hand)', code, e instanceof Error ? e.message : e));
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ code: string }> }) {

@@ -108,7 +108,7 @@ test('no speaking pop-up (Dec 1): speaking students get a tile first in the vide
   assert.doesNotMatch(room, /SpeakingStudentsFloat/);
   assert.match(room, /micLive\.has\(p\.livekitIdentity\)/);
   assert.match(room, /keepIdentities=\{speakers\.map/);
-  assert.match(src('components/classroom/TeacherPeersFloat.tsx'), /return \[\.\.\.speaking, \.\.\.rest\]\.slice\(0, studentSlots\);/);
+  assert.match(src('components/classroom/TeacherPeersFloat.tsx'), /return teacherTileOrder\(\{\s*speaking,\s*hands,/);
 });
 
 // Item 1

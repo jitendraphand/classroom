@@ -179,7 +179,7 @@ import { TrackBackdrop } from './FitVideo';
 import { reportMediaBlock } from '@/lib/mediaBlockClient';
 import { CameraPicker, listCameraOptions } from './CameraPicker';
 import { setCameraChoice, type CameraChoice } from '@/lib/cameraChoice';
-import { MicBadge } from './MicBadge';
+import { TileBar, TileControlsProvider, type TileView } from './TileControls';
 import type { MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
@@ -190,6 +190,8 @@ import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './par
 import { shareLog, shareOrderAfter, watchShareFocus } from '@/lib/shareDebug';
 import { ASK_MS, ASK_TITLE, decodeUnmutePacket, unmuteAnswerNote, type UnmuteAnswer } from '@/lib/unmuteAsk';
 import { SIGNAL_TOPIC, senderKind } from '@/lib/realtimePackets';
+import { CAMERA_ASK_TITLE, cameraAnswerNote, decodeCameraPacket, type CameraAnswer } from '@/lib/cameraAsk';
+import { rosterMicState } from '@/lib/speakingRules';
 import { TOOLBAR_CLOSED_INPAGE, askNotifyPermissionOnce, showToolbarClosedNotice } from '@/lib/shareToolbarNotice';
 
 function sleepConnectDelay(body: unknown): Promise<void> {
@@ -360,19 +362,18 @@ function ParticipantGrid({
                 <>
                   <TrackBackdrop trackRef={t} />
                   <VideoTrack trackRef={t} className="fit-video-fg" />
-                  <MicBadge identity={t.participant.identity} />
                 </>
               ) : (
                 <div className="flex h-full items-center justify-center bg-gradient-to-br from-surface-3 to-ink-950">
                   <Avatar name={t.participant.name || t.participant.identity} size="lg" />
                 </div>
               )}
-              <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-1 bg-gradient-to-t from-black/70 to-transparent p-2.5">
-                <span className="truncate text-xs font-medium">
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-1 bg-gradient-to-t from-black/70 to-transparent p-2.5">
+                <span className="tile-name-room truncate text-xs font-medium">
                   {t.participant.name || t.participant.identity}
                 </span>
-
               </div>
+              <TileBar identity={t.participant.identity} />
             </div>
           );
         })}
@@ -961,6 +962,11 @@ function RoomInner({
   const [askingIds, setAskingIds] = useState<ReadonlySet<string>>(() => new Set());
   /** Student: the teacher's open unmute request (until = when it lapses). */
   const [unmuteAsk, setUnmuteAsk] = useState<{ until: number } | null>(null);
+  // Dec 6 (#116): camera requests from the camera sign on a student's tile.
+  const [cameraAsk, setCameraAsk] = useState<{ until: number } | null>(null);
+  const [cameraAskingIds, setCameraAskingIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** Bumped to focus the chat box (tile chat button, #112). */
+  const [chatFocusSeq, setChatFocusSeq] = useState(0);
   // Share-control notices (pop-up blocked, no computer sound, ...) fade on their own.
   useEffect(() => {
     if (!hudNotice) return;
@@ -2218,6 +2224,39 @@ function RoomInner({
     }, ASK_MS + 5000);
   }
 
+  /** Ask a student to turn their camera on (Dec 6, #116). Never switched on remotely. */
+  async function askCamera(participantId: string) {
+    const who = (state?.admitted ?? []).find((p) => p.id === participantId);
+    if (cameraAskingIds.has(participantId)) return;
+    const res = await roomFetch(code, '/camera-ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ participantId }),
+    }).catch(() => null);
+    if (!res?.ok) {
+      const err = res ? await res.json().then((d: { error?: string }) => d?.error, () => undefined) : undefined;
+      setHudNotice(`${who?.displayName ? `${who.displayName}: ` : ''}${err || 'Could not ask them to turn the camera on'}`);
+      return;
+    }
+    setHudNotice(`Asked ${who?.displayName || 'the student'} to turn their camera on.`);
+    setCameraAskingIds((cur) => new Set(cur).add(participantId));
+    window.setTimeout(() => {
+      setCameraAskingIds((cur) => {
+        if (!cur.has(participantId)) return cur;
+        const next = new Set(cur);
+        next.delete(participantId);
+        return next;
+      });
+    }, ASK_MS + 5000);
+  }
+
+  /** Tile chat button (#112): private chat with that student, cursor in the box. */
+  function openChatWith(participantId: string) {
+    setChatTo(participantId);
+    setChatOpen(true);
+    setChatFocusSeq((n) => n + 1);
+  }
+
   /**
    * Mute / unmute one student, one click each (several can be unmuted
    * together). Dec 1: camera on or off; the class mic rule may also let
@@ -2703,6 +2742,21 @@ function RoomInner({
       } catch {
         return;
       }
+      const cam = decodeCameraPacket(raw);
+      if (cam) {
+        if (cam.type === 'camera-ask' && !isTeacher && cam.participantId === meIdRef.current) {
+          setCameraAsk({ until: Math.min(cam.until, Date.now() + ASK_MS) });
+        } else if (cam.type === 'camera-answer' && isTeacher) {
+          setCameraAskingIds((cur) => {
+            if (!cur.has(cam.participantId)) return cur;
+            const next = new Set(cur);
+            next.delete(cam.participantId);
+            return next;
+          });
+          setHudNotice(cameraAnswerNote(namesRef.current.get(cam.participantId) || 'The student', cam.answer));
+        }
+        return;
+      }
       const pkt = decodeUnmutePacket(raw);
       if (!pkt) return;
       if (pkt.type === 'unmute-ask' && !isTeacher && pkt.participantId === meIdRef.current) {
@@ -2733,6 +2787,26 @@ function RoomInner({
     },
     [code]
   );
+  const answerCamera = useCallback(
+    (answer: CameraAnswer) => {
+      setCameraAsk(null);
+      void roomFetch(code, '/camera-ask/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ answer }),
+      }).catch(() => undefined);
+    },
+    [code]
+  );
+  useEffect(() => {
+    if (!cameraAsk) return;
+    const t = window.setTimeout(() => answerCamera('timeout'), Math.max(0, cameraAsk.until - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [cameraAsk, answerCamera]);
+  // The camera came on by itself while the pop-up is up: that is a yes.
+  useEffect(() => {
+    if (cameraAsk && camOn) answerCamera('on');
+  }, [cameraAsk, camOn, answerCamera]);
   // The pop-up lapses after 30 s: the student stays muted and the teacher is told.
   useEffect(() => {
     if (!unmuteAsk) return;
@@ -2839,7 +2913,92 @@ function RoomInner({
     dataSaver: isTeacher ? undefined : dataSaver,
     onCycleDataSaver: isTeacher ? undefined : () => setDataSaver(nextDataSaver(dataSaver)),
   };
-  const withDrawing = (node: ReactNode) => node;
+  // Dec 6 (#111 #112 #116): what each video tile's controls show and do.
+  const myIdentity = localParticipant?.identity ?? null;
+  const studentsByIdentity = new Map(rosterStudents.map((p) => [p.livekitIdentity, p]));
+  const tileView = (identity: string): TileView | null => {
+    if (identity === myIdentity) {
+      const locked = !isTeacher && (effectiveMuted || micLockedNoTeacher);
+      return {
+        mic: locked
+          ? { label: 'your teacher controls your mic', disabled: true, tone: 'locked', onClick: () => undefined }
+          : { label: controlsProps.micOn ? 'Tap to mute' : 'Tap to unmute', onClick: controlsProps.onToggleMic, tone: controlsProps.micOn ? 'live' : 'allowed' },
+        cam: { on: camOn, label: camOn ? 'Your camera is on' : 'Your camera is off' },
+        hand: !isTeacher && handRaised ? { label: 'Your hand is raised' } : undefined,
+      };
+    }
+    const st = studentsByIdentity.get(identity);
+    if (!st) return null;
+    const camOnNow = !!st.camOn;
+    if (!isTeacher) {
+      return {
+        cam: { on: camOnNow, label: camOnNow ? `${st.displayName}: camera on` : `${st.displayName}: camera off` },
+        hand: st.handRaised ? { label: `${st.displayName} raised a hand` } : undefined,
+      };
+    }
+    const mic = rosterMicState({
+      name: st.displayName,
+      mutedByTeacher: !!st.mutedByTeacher,
+      micLive: micLive.has(st.livekitIdentity),
+      camOn: st.camOn,
+      rule: state?.micRule,
+      asking: askingIds.has(st.id),
+    });
+    const camAsking = cameraAskingIds.has(st.id);
+    return {
+      mic: {
+        label: mic.label,
+        disabled: mic.disabled,
+        tone: mic.state,
+        onClick: () => void (mic.action === 'ask' ? askUnmute(st.id) : muteStudent(st.id, mic.action === 'mute')),
+      },
+      chat: { label: `Private chat with ${st.displayName}`, onClick: () => openChatWith(st.id) },
+      hand: st.handRaised ? { label: `${st.displayName} raised a hand. Tap to lower it`, onClick: () => void lowerHand(st.id) } : undefined,
+      cam: camOnNow
+        ? { on: true, label: `${st.displayName}: camera on` }
+        : camAsking
+          ? { on: false, label: `Asked ${st.displayName} to turn the camera on. Waiting for their answer`, pending: true, disabled: true, onClick: () => undefined }
+          : { on: false, label: `${st.displayName}: camera off. Tap to ask them to turn it on`, onClick: () => void askCamera(st.id) },
+    };
+  };
+  const withDrawing = (node: ReactNode) => <TileControlsProvider value={tileView}>{node}</TileControlsProvider>;
+
+  const cameraAskEl = !isTeacher && cameraAsk ? (
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/50 px-4" role="presentation">
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="camera-ask-title"
+        data-testid="camera-ask"
+        className="w-full max-w-sm rounded-2xl border border-white/15 bg-ink-900 p-5 text-center shadow-2xl"
+      >
+        <p id="camera-ask-title" className="text-base font-semibold text-white">
+          {CAMERA_ASK_TITLE}
+        </p>
+        <p className="mt-1 text-sm text-slate-300">Your camera stays off unless you choose Turn on.</p>
+        <div className="mt-4 flex justify-center gap-3">
+          <button
+            type="button"
+            className="btn-primary px-4 py-2"
+            data-testid="camera-ask-yes"
+            onClick={() => {
+              // In the tap itself, so the browser can show its permission prompt.
+              if (!camOn) toggleCameraWithChoice();
+              const perms = (navigator as Navigator & { permissions?: Permissions }).permissions;
+              void (perms?.query({ name: 'camera' as PermissionName }) ?? Promise.resolve(null))
+                .catch(() => null)
+                .then((st) => answerCamera(st?.state === 'denied' ? 'blocked' : 'on'));
+            }}
+          >
+            Turn on
+          </button>
+          <button type="button" className="btn-secondary px-4 py-2" data-testid="camera-ask-no" onClick={() => answerCamera('stayed')}>
+            Not now
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   const unmuteAskEl = !isTeacher && unmuteAsk ? (
 
@@ -3142,7 +3301,7 @@ function RoomInner({
             ) : null
           }
         >
-          <ChatView
+          <ChatView focusSeq={isTeacher ? chatFocusSeq : 0}
             thread={chatThread}
             isTeacher={false}
             myParticipantId={myParticipantId}
@@ -3151,6 +3310,7 @@ function RoomInner({
           />
         </FloatingPanel>
         {unmuteAskEl}
+        {cameraAskEl}
       </div>
     );
   }
@@ -3255,7 +3415,7 @@ function RoomInner({
             chatUnread={chatUnread}
             onChatOpenChange={setHudChatOpen}
             chat={
-              <ChatView
+              <ChatView focusSeq={isTeacher ? chatFocusSeq : 0}
                 thread={chatThread}
                 isTeacher
                 myParticipantId={myParticipantId}
@@ -3605,7 +3765,7 @@ function RoomInner({
             ) : null
           }
         >
-          <ChatView
+          <ChatView focusSeq={isTeacher ? chatFocusSeq : 0}
             thread={chatThread}
             isTeacher
             myParticipantId={myParticipantId}
@@ -3627,6 +3787,7 @@ function RoomInner({
         droppedStudents={droppedStudents}
         liveRoster={liveRoster}
         keepIdentities={speakers.map((s) => s.identity)}
+        handIdentities={rosterStudents.filter((p) => p.handRaised).map((p) => p.livekitIdentity)}
         spotlightIdentities={(state?.spotlights ?? [])
           .map((s) => s.identity)
           .filter((id) => !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster }))}

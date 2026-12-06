@@ -145,14 +145,22 @@ export async function rotateVisibleSample(roomCode: string, maxVisible?: number,
 
   const n = clampMaxVisible(maxVisible ?? room.maxVisibleVideos ?? DEFAULT_MAX);
 
-  const [admitted, cams, storedPage] = await Promise.all([
+  const [admitted, cams, storedPage, handIds, handsAt] = await Promise.all([
     prisma.participant.findMany({
       where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED' },
-      select: { livekitIdentity: true, pinnedAt: true, displayName: true },
+      select: { id: true, livekitIdentity: true, pinnedAt: true, displayName: true },
     }),
     studentCamMap(roomCode),
     page === undefined ? redis.get(keys.videoPage(roomCode)) : Promise.resolve(null),
+    redis.smembers(keys.hands(roomCode)),
+    redis.hgetall(keys.handsAt(roomCode)),
   ]);
+  // Raised hands, earliest first (Dec 6, #117): they get a camera slot first.
+  const identityById = new Map(admitted.map((p) => [p.id, p.livekitIdentity]));
+  const hands = [...handIds]
+    .filter((id) => identityById.has(id))
+    .sort((a, b) => Number(handsAt[a] ?? Infinity) - Number(handsAt[b] ?? Infinity) || a.localeCompare(b))
+    .map((id) => identityById.get(id)!);
   const teacherPins: PinnedStudent[] = admitted
     .filter((p) => p.pinnedAt)
     .map((p) => ({ identity: p.livekitIdentity, pinnedAt: p.pinnedAt!.getTime() }));
@@ -162,6 +170,7 @@ export async function rotateVisibleSample(roomCode: string, maxVisible?: number,
     teacherPins,
     max: n,
     page: page ?? Number(storedPage || 0),
+    hands,
   });
   const sample = layout.visible;
   const info: VideoPageInfo = { page: layout.page, pages: layout.pages, pageSize: layout.pageSize, total: layout.total, order: layout.order };

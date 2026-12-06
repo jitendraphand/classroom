@@ -1289,6 +1289,66 @@ body {
   .mic-badge-lg {
     @apply bottom-3 right-3 h-8 min-w-8;
   }
+  .mic-badge.is-locked {
+    @apply text-amber-300;
+  }
+  /* Dec 6 (#111 #112 #116): one row of tile controls in the bottom-right corner. */
+  .tile-bar {
+    @apply absolute bottom-1.5 right-1.5 z-[3] flex items-center gap-1;
+  }
+  .tile-bar-tl {
+    @apply bottom-auto left-1.5 right-auto top-1.5;
+  }
+  .tile-bar-lg {
+    @apply bottom-3 right-3 gap-1.5;
+  }
+  .tile-bar-lg.tile-bar-tl {
+    @apply bottom-auto left-3 right-auto top-3;
+  }
+  /* The name strip leaves room for camera + mic on the right. */
+  .tile-name-room {
+    max-width: calc(100% - 3.75rem);
+  }
+  .tile-bar .mic-badge.mic-badge-inline {
+    @apply static;
+  }
+  .tile-btn {
+    @apply pointer-events-none inline-grid h-6 min-w-6 place-items-center rounded-full px-1 text-slate-200;
+    background: rgba(2, 6, 23, 0.72);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+  }
+  .tile-bar-lg .tile-btn {
+    @apply h-8 min-w-8;
+  }
+  .tile-btn.tile-btn-off {
+    @apply text-slate-400;
+  }
+  .tile-btn.tile-btn-hand {
+    @apply text-amber-300;
+    background: rgba(120, 53, 15, 0.85);
+  }
+  .tile-btn.is-pending {
+    @apply animate-pulse;
+  }
+  .tile-btn.is-action,
+  .mic-badge.is-action {
+    @apply pointer-events-auto cursor-pointer;
+  }
+  .tile-btn.is-action:hover,
+  .mic-badge.is-action:hover {
+    box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.7);
+  }
+  .tile-btn.is-action:disabled,
+  .mic-badge.is-action:disabled {
+    @apply cursor-not-allowed opacity-60;
+  }
+  /* Bigger touch targets on phones and tablets (aim ≥32px). */
+  @media (pointer: coarse) {
+    .tile-btn.is-action,
+    .mic-badge.is-action {
+      @apply h-8 min-w-8;
+    }
+  }
   .mic-badge-bars {
     @apply inline-flex h-3 items-end gap-[2px];
   }

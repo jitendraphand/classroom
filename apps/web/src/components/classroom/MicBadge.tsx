@@ -9,17 +9,19 @@
 import { useEffect, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
 import { ParticipantEvent, RoomEvent, Track, type Participant } from 'livekit-client';
-import { IconMicOff } from '@/components/ui/Icons';
+import { IconMicLock, IconMicOff } from '@/components/ui/Icons';
 import { cn } from '@/lib/cn';
 
-export type MicView = { on: boolean; speaking: boolean; level: number };
+export type MicView = { on: boolean; speaking: boolean; level: number; cam: boolean };
 
 /** Mic on = a published, unmuted microphone. */
 export function micViewOf(p: Pick<Participant, 'getTrackPublication' | 'isSpeaking' | 'audioLevel'> | null | undefined): MicView {
-  if (!p) return { on: false, speaking: false, level: 0 };
+  if (!p) return { on: false, speaking: false, level: 0, cam: false };
   const pub = p.getTrackPublication(Track.Source.Microphone);
   const on = !!pub && !pub.isMuted;
-  return { on, speaking: on && p.isSpeaking, level: on ? Math.max(0, Math.min(1, p.audioLevel || 0)) : 0 };
+  const camPub = p.getTrackPublication(Track.Source.Camera);
+  const cam = !!camPub && !camPub.isMuted;
+  return { on, speaking: on && p.isSpeaking, level: on ? Math.max(0, Math.min(1, p.audioLevel || 0)) : 0, cam };
 }
 
 function useParticipant(identity: string | null | undefined): Participant | null {
@@ -52,7 +54,7 @@ export function useMicView(identity: string | null | undefined): MicView {
   const [view, setView] = useState<MicView>(() => micViewOf(p));
   useEffect(() => {
     if (!p) {
-      setView({ on: false, speaking: false, level: 0 });
+      setView({ on: false, speaking: false, level: 0, cam: false });
       return;
     }
     let timer: number | null = null;
@@ -60,7 +62,7 @@ export function useMicView(identity: string | null | undefined): MicView {
       setView((cur) => {
         const next = micViewOf(p);
         const level = Math.round(next.level * 10) / 10;
-        return cur.on === next.on && cur.speaking === next.speaking && cur.level === level ? cur : { ...next, level };
+        return cur.on === next.on && cur.speaking === next.speaking && cur.level === level && cur.cam === next.cam ? cur : { ...next, level };
       });
     // Levels change while speaking: sample them a few times a second, only then.
     const onSpeaking = (speaking: boolean) => {
@@ -85,31 +87,66 @@ export function useMicView(identity: string | null | undefined): MicView {
   return view;
 }
 
-/** Corner badge for a video tile. `identity` null hides it. */
-export function MicBadge({ identity, className }: { identity: string | null | undefined; className?: string }) {
+/**
+ * Corner badge for a video tile. `identity` null hides it.
+ * With `onClick` it is a button (Dec 6, #111: mute / unmute / unlock from the
+ * tile); `label` then says what a tap does, `tone` 'locked' shows a lock.
+ */
+export function MicBadge({
+  identity,
+  className,
+  onClick,
+  label: actionLabel,
+  disabled,
+  tone,
+}: {
+  identity: string | null | undefined;
+  className?: string;
+  onClick?: () => void;
+  label?: string;
+  disabled?: boolean;
+  tone?: 'locked' | 'allowed' | 'live';
+}) {
   const v = useMicView(identity);
   if (!identity) return null;
-  const label = !v.on ? 'Mic off' : v.speaking ? 'Speaking' : 'Mic on';
+  const state = !v.on ? 'Mic off' : v.speaking ? 'Speaking' : 'Mic on';
+  const label = actionLabel ? `${tone === 'locked' ? 'Mic locked' : state} · ${actionLabel}` : state;
   // Three bars that grow with the voice level while speaking.
   const bars = [0.55, 1, 0.7].map((k) => (v.speaking ? Math.max(0.25, Math.min(1, 0.25 + v.level * 2.2 * k)) : 0.25));
+  const cls = cn('mic-badge', v.on ? 'is-on' : 'is-off', v.speaking && 'is-speaking', tone === 'locked' && 'is-locked', onClick && 'is-action', className);
+  const inner = v.on ? (
+    <span className="mic-badge-bars" aria-hidden>
+      {bars.map((h, i) => (
+        <span key={i} style={{ transform: `scaleY(${h})` }} />
+      ))}
+    </span>
+  ) : tone === 'locked' ? (
+    <IconMicLock size={12} />
+  ) : (
+    <IconMicOff size={12} />
+  );
+  const data = { 'data-testid': 'mic-badge', 'data-mic': v.speaking ? 'speaking' : v.on ? 'on' : 'off', 'data-tone': tone };
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={cls}
+        aria-label={label}
+        title={label}
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+        {...data}
+      >
+        {inner}
+      </button>
+    );
+  }
   return (
-    <span
-      className={cn('mic-badge', v.on ? 'is-on' : 'is-off', v.speaking && 'is-speaking', className)}
-      role="img"
-      aria-label={label}
-      title={label}
-      data-testid="mic-badge"
-      data-mic={v.speaking ? 'speaking' : v.on ? 'on' : 'off'}
-    >
-      {v.on ? (
-        <span className="mic-badge-bars" aria-hidden>
-          {bars.map((h, i) => (
-            <span key={i} style={{ transform: `scaleY(${h})` }} />
-          ))}
-        </span>
-      ) : (
-        <IconMicOff size={12} />
-      )}
+    <span className={cls} role="img" aria-label={label} title={label} {...data}>
+      {inner}
     </span>
   );
 }

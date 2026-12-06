@@ -35,11 +35,11 @@ import {
 import { selectTeacherVideos, videoHidden } from '@/lib/droppedVideos';
 import { Avatar } from '@/components/ui/Avatar';
 import { IconPin } from '@/components/ui/Icons';
-import { pickTiles, type PanelSlots } from '@/lib/classSlots';
+import { teacherTileOrder, type PanelSlots } from '@/lib/classSlots';
 import { naturalCompare } from '@/lib/naturalSort';
 import { FILL_GRID_HEADER, fillGridLayout } from '@/lib/videoGrid';
 import { VideoBackdrop } from './FitVideo';
-import { MicBadge } from './MicBadge';
+import { TileBar } from './TileControls';
 import { useCameraChoice } from './CameraPicker';
 import { mirrorSelfView } from '@/lib/cameraChoice';
 import { cn } from '@/lib/cn';
@@ -157,6 +157,7 @@ export function TeacherPeersFloat({
   liveRoster = null,
   spotlightIdentities = NO_IDS,
   keepIdentities,
+  handIdentities,
 }: {
   /** Panel visibility to the teacher (drives student cameras on demand). */
   onShownChange?: (shown: boolean) => void;
@@ -200,6 +201,8 @@ export function TeacherPeersFloat({
   spotlightIdentities?: readonly string[];
   /** Also keep these cameras subscribed (teacher-unmuted students in the speaking pop-up, Nov 25). */
   keepIdentities?: readonly string[];
+  /** Students with a raised hand, earliest first: tiles right after the speakers (Dec 6, #117). */
+  handIdentities?: readonly string[];
   /**
    * Share / whiteboard window size (tiles, the teacher included), chosen by
    * the room and synced with the server's student-camera cap. Ignored in fill.
@@ -572,17 +575,23 @@ export function TeacherPeersFloat({
     const speaking = (keepIdentities ?? []).filter(
       (id) => id.startsWith('student_') && !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })
     );
-    const rest = pickTiles({
-      pool: pool.filter((id) => !speaking.includes(id)),
-      teacherPins: pins.filter((id) => !speaking.includes(id)),
-      rotation: [...serverOrder, ...unordered].filter((id) => !speaking.includes(id)),
+    // Dec 6 (#117): raised hands next, earliest first, camera or not.
+    const hands = (handIdentities ?? []).filter(
+      (id) => id.startsWith('student_') && !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })
+    );
+    return teacherTileOrder({
+      speaking,
+      hands,
+      pins,
+      rotation: [...serverOrder, ...unordered],
+      pool,
       studentSlots,
     });
-    return [...speaking, ...rest].slice(0, studentSlots);
     // `tick` is a recompute trigger (cameras appearing / going away).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     keepIdentities,
+    handIdentities,
     visibleIdentities,
     teacherIdentities,
     room,
@@ -1142,8 +1151,8 @@ export function PeerCamTile({
           <Avatar name={name} size="sm" />
         </div>
       )}
-      <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/75 to-transparent px-1.5 pb-1 pt-4">
-        <span className={cn('flex min-w-0 items-center gap-1 truncate font-medium text-white', tileW >= 360 ? 'text-sm' : 'text-[10px]')}>
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/75 to-transparent px-1.5 pb-1 pt-4">
+        <span className={cn('tile-name-room flex min-w-0 items-center gap-1 truncate font-medium text-white', tileW >= 360 ? 'text-sm' : 'text-[10px]')} data-testid="tile-name">
           {teacherPinned && (
             <span className="shrink-0 text-amber-300" aria-label="Pinned" title="Pinned: stays in the panel">
               <IconPin size={10} />
@@ -1152,7 +1161,7 @@ export function PeerCamTile({
           <span className="truncate">{name}</span>
         </span>
       </div>
-      <MicBadge identity={identity} />
+      <TileBar identity={identity} large={tileW >= 360} />
       {onTogglePin && (
         <button
           type="button"
@@ -1169,7 +1178,7 @@ export function PeerCamTile({
         // A dot, not a text badge: with several students away the labels
         // covered the faces. The header chip and roster still name them.
         <span
-          className="absolute left-1 top-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-black/60"
+          className="absolute left-1/2 top-1 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-amber-400 ring-2 ring-black/60"
           title={alert}
           role="img"
           aria-label={alert}

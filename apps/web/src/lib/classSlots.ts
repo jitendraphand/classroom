@@ -83,6 +83,38 @@ export function pickTiles(input: {
   return out;
 }
 
+/**
+ * Teacher tile order (Dec 6, #117), after the teacher's own tile:
+ * speaking students → raised hands (earliest first) → pinned (oldest pin
+ * first) → everyone else in the server's page order. Speakers and raised
+ * hands get a tile with or without a camera (a blank tile with their name,
+ * hand and mic); the rest only when their camera is live (`pool`).
+ * With fewer slots, tiles are cut from the end.
+ */
+export function teacherTileOrder(input: {
+  speaking: readonly string[];
+  hands: readonly string[];
+  pins: readonly string[];
+  rotation: readonly string[];
+  pool: readonly string[];
+  studentSlots: number;
+}): string[] {
+  const slots = Math.max(0, input.studentSlots);
+  const out: string[] = [];
+  const add = (id: string) => {
+    if (out.length < slots && !out.includes(id)) out.push(id);
+  };
+  input.speaking.forEach(add);
+  input.hands.forEach(add);
+  const rest = pickTiles({
+    pool: input.pool.filter((id) => !out.includes(id)),
+    teacherPins: input.pins.filter((id) => !out.includes(id)),
+    rotation: input.rotation.filter((id) => !out.includes(id)),
+    studentSlots: slots - out.length,
+  });
+  return [...out, ...rest];
+}
+
 export type RosterPerson = {
   id: string;
   displayName: string;

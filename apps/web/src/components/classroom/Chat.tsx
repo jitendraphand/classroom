@@ -66,6 +66,7 @@ export function ChatView({
   raisedHands,
   onLowerHand,
   compact = false,
+  focusSeq = 0,
 }: {
   thread: ChatThread;
   isTeacher: boolean;
@@ -83,6 +84,8 @@ export function ChatView({
   onLowerHand?: (participantId: string) => void;
   /** Phone sheet: tighter rows so more of the stage stays visible. */
   compact?: boolean;
+  /** Bumped to put the cursor in the message box (tile chat button, Dec 6 #112). */
+  focusSeq?: number;
 }) {
   const { messages, ended, sending, error, send, sendFile, fileUrl } = thread;
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -98,6 +101,12 @@ export function ChatView({
   );
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusSeq) return;
+    // After the render that shows the new recipient (and the panel opening).
+    const t = window.setTimeout(() => inputRef.current?.focus(), 50);
+    return () => window.clearTimeout(t);
+  }, [focusSeq]);
 
 
   const studentOptions = useMemo(

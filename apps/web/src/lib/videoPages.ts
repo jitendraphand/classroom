@@ -17,7 +17,7 @@ import { orderedPins, type PinnedStudent } from './classSlots';
 export type PageCandidate = { identity: string; name: string; camOn: boolean };
 
 export type VideoPageLayout = {
-  /** Who may publish camera now: pins first, then this page, at most `max`. */
+  /** Who may publish camera now: raised hands, pins, then this page, at most `max`. */
   visible: string[];
   /** Display order for the teacher's tiles (same as `visible`). */
   order: string[];
@@ -44,17 +44,30 @@ export function videoPageLayout(input: {
   teacherPins: PinnedStudent[];
   max: number;
   page: number;
+  /**
+   * Dec 6 (#117): students with a raised hand, earliest first. Those with the
+   * camera on come before the pins and are not paged, so the teacher sees
+   * them on every page.
+   */
+  hands?: readonly string[];
 }): VideoPageLayout {
   const max = Math.max(0, Math.floor(input.max));
-  const pins = orderedPins(input.teacherPins, input.candidates.map((c) => c.identity), max);
-  const pinned = new Set(pins);
+  const camOn = new Set(input.candidates.filter((c) => c.camOn).map((c) => c.identity));
+  const hands = [...new Set(input.hands ?? [])].filter((id) => camOn.has(id)).slice(0, max);
+  const handSet = new Set(hands);
+  const pins = orderedPins(
+    input.teacherPins.filter((p) => !handSet.has(p.identity)),
+    input.candidates.map((c) => c.identity),
+    max - hands.length
+  );
+  const pinned = new Set([...hands, ...pins]);
   const rest = pagingOrder(input.candidates).filter((id) => !pinned.has(id));
-  const pageSize = Math.max(0, max - pins.length);
+  const pageSize = Math.max(0, max - hands.length - pins.length);
   const pages = pageSize > 0 ? Math.max(1, Math.ceil(rest.length / pageSize)) : 1;
   const want = Number.isFinite(input.page) ? Math.floor(input.page) : 0;
   const page = Math.min(Math.max(0, want), pages - 1);
   const slice = pageSize > 0 ? rest.slice(page * pageSize, page * pageSize + pageSize) : [];
-  const visible = [...pins, ...slice];
+  const visible = [...hands, ...pins, ...slice];
   return { visible, order: visible, page, pages, pageSize, total: rest.length };
 }
 
