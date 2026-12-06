@@ -148,6 +148,12 @@ export type RoomState = {
   videoPage?: { page: number; pages: number; pageSize: number; total: number; order: string[] } | null;
   /** Active hidden admin observers (for StudentMediaPrivacy SFU permissions only). */
   observerIdentities?: string[];
+  /** Teacher: a school admin talking in this class (Dec 6, #115). */
+  staffTalk?: import('@/lib/staffTalkLogic').TeacherTalkView | null;
+  /** Teacher, during a talk: hidden observers that keep the teacher's video. */
+  staffObservers?: string[];
+  /** Student: the teacher's mic state is not shown right now (private admin talk). */
+  teacherMicPrivate?: boolean;
 };
 
 /** `{v:1,type:'mute',muted}` from the server → muted flag; anything else → null. */

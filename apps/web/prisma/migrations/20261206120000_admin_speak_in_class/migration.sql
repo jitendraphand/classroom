@@ -1,0 +1,1 @@
+ALTER TABLE "Admin" ADD COLUMN "privSpeakInClass" BOOLEAN NOT NULL DEFAULT false;

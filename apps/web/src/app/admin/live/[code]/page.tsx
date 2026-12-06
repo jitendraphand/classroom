@@ -8,6 +8,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { EndClassDialog, requestAdminEndClass } from '@/components/admin/EndClassDialog';
+import { StaffTalkControls } from '@/components/admin/StaffTalkControls';
 import { Button } from '@/components/ui/Button';
 import { useNow } from '@/components/admin/OngoingClasses';
 import { isTeacherParticipant } from '@/components/classroom/participantRoles';
@@ -80,6 +81,8 @@ function Observer({ code }: { code: string }) {
   const [endedByAdmin, setEndedByAdmin] = useState(false);
   const [search, setSearch] = useState('');
   const [camerasOnly, setCamerasOnly] = useState(false);
+  /** Own talk voice (#115): never played back on this page. */
+  const [ownVoice, setOwnVoice] = useState<string | null>(null);
   const now = useNow();
   // Admin signed in elsewhere: leave the class (LiveKitRoom unmounts = disconnect).
   const sessionEnded = useSessionEnded();
@@ -378,7 +381,7 @@ function Observer({ code }: { code: string }) {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="violet">Observer · hidden · listen-only</Badge>
+          <Badge tone="violet">{ownVoice ? 'Observer · your mic is on' : 'Observer · hidden · listen-only'}</Badge>
           <button
             type="button"
             data-testid="observer-audio-toggle"
@@ -409,6 +412,18 @@ function Observer({ code }: { code: string }) {
           </Link>
         </div>
       </div>
+      {info && (
+        <StaffTalkControls
+          code={code}
+          observerIdentity={activeMedia ? conn?.identity ?? null : null}
+          active={activeMedia}
+          onNeedAudio={() => {
+            setAudioEnabled(true);
+            void roomRef.current?.startAudio().catch(() => undefined);
+          }}
+          onVoiceIdentity={setOwnVoice}
+        />
+      )}
 
       {error && (
         <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-danger-fg" role="alert">
@@ -432,7 +447,7 @@ function Observer({ code }: { code: string }) {
           className="space-y-4"
         >
           <RoomRefCapture roomRef={roomRef} />
-          <ObserverAudioController audioEnabled={audioEnabled} />
+          <ObserverAudioController audioEnabled={audioEnabled} ownVoice={ownVoice} />
           {audioEnabled && (
             <>
               <RoomAudioRenderer />
@@ -478,12 +493,19 @@ function RoomRefCapture({ roomRef }: { roomRef: React.MutableRefObject<Room | nu
  * Subscribe to unmuted student microphones ONLY when `audioEnabled` is true
  * (teacher audio is managed by StudentViewStage). Never publishes anything.
  */
-function ObserverAudioController({ audioEnabled }: { audioEnabled: boolean }) {
+function ObserverAudioController({ audioEnabled, ownVoice }: { audioEnabled: boolean; ownVoice: string | null }) {
   const room = useRoomContext();
   useEffect(() => {
     const sync = () => {
       room.remoteParticipants.forEach((p: RemoteParticipant) => {
         if (isTeacherParticipant(p, NO_TEACHERS)) return;
+        // Your own talk voice (#115) would echo back.
+        if (ownVoice && p.identity === ownVoice) {
+          p.trackPublications.forEach((pub) => {
+            if (pub.isDesired) pub.setSubscribed(false);
+          });
+          return;
+        }
         p.trackPublications.forEach((pub) => {
           if (pub.source !== Track.Source.Microphone) return;
           const want = audioEnabled && !pub.isMuted;
@@ -512,7 +534,7 @@ function ObserverAudioController({ audioEnabled }: { audioEnabled: boolean }) {
     return () => {
       events.forEach((e) => room.off(e, sync));
     };
-  }, [room, audioEnabled]);
+  }, [room, audioEnabled, ownVoice]);
   return null;
 }
 

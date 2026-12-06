@@ -14,7 +14,7 @@ export type CountedParticipant = {
   studentId?: string | null;
 };
 
-const OBSERVER_PREFIX = /^(adminpreview_|adminobserver_)/;
+const OBSERVER_PREFIX = /^(adminpreview_|adminobserver_|staffvoice_)/;
 
 export function parseMemberMeta(metadata?: string | null): { role?: string; studentId?: string } {
   if (!metadata) return {};

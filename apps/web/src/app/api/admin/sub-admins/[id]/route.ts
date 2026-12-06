@@ -24,6 +24,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     privMonitorLive?: boolean;
     privViewReports?: boolean;
     privManageSchool?: boolean;
+    privSpeakInClass?: boolean;
     sessionVersion?: { increment: number };
     passwordHash?: string;
     mustChangePassword?: boolean;
@@ -37,6 +38,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     data.privMonitorLive = privileges.monitorLive;
     data.privViewReports = privileges.viewReports;
     data.privManageSchool = privileges.manageSchool;
+    data.privSpeakInClass = privileges.speakInClass;
     data.sessionVersion = { increment: 1 };
   }
   let temporaryPassword: string | undefined;

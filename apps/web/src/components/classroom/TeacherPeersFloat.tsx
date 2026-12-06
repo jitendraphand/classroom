@@ -4,6 +4,7 @@
  * Teacher's floating student-video panel (sampled cameras, pins, speaker
  * priority) and its tiles. (Split out of ClassroomRoom.tsx.)
  */
+import { isStaffVoiceIdentity } from '@/lib/staffTalkLogic';
 import { selfTileLabel } from '@/lib/rosterLabels';
 import { useRoomContext } from '@livekit/components-react';
 import { Track, RoomEvent, VideoQuality, type Participant } from 'livekit-client';
@@ -456,6 +457,8 @@ export function TeacherPeersFloat({
       for (const s of speakers) {
         if (s.isLocal) continue;
         if (isTeacherParticipant(s, teacherSet)) continue;
+        // A school admin speaking (Dec 6, #115) is not a student tile.
+        if (isStaffVoiceIdentity(s.identity)) continue;
         if (isMicMuted(s)) {
           if (sticky.delete(s.identity)) changed = true;
           continue;

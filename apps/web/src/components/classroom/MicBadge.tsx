@@ -24,6 +24,44 @@ export function micViewOf(p: Pick<Participant, 'getTrackPublication' | 'isSpeaki
   return { on, speaking: on && p.isSpeaking, level: on ? Math.max(0, Math.min(1, p.audioLevel || 0)) : 0, cam };
 }
 
+/**
+ * Mic state shown as off for these identities (Dec 6, #115): while staff talk
+ * privately with the teacher, students must see no sign the teacher's mic is on
+ * or that they are speaking. Module-level so every tile and badge follows it.
+ */
+const hiddenMics = new Set<string>();
+const hiddenListeners = new Set<() => void>();
+
+export function isMicHidden(identity: string | null | undefined): boolean {
+  return !!identity && hiddenMics.has(identity);
+}
+
+/** While `on`, `identity`'s mic reads as off everywhere on this page. */
+export function useHideMic(identity: string | null | undefined, on: boolean) {
+  useEffect(() => {
+    if (!identity || !on) return;
+    hiddenMics.add(identity);
+    hiddenListeners.forEach((f) => f());
+    return () => {
+      hiddenMics.delete(identity);
+      hiddenListeners.forEach((f) => f());
+    };
+  }, [identity, on]);
+}
+
+function useMicHidden(identity: string | null | undefined): boolean {
+  const [hidden, setHidden] = useState(() => isMicHidden(identity));
+  useEffect(() => {
+    const read = () => setHidden(isMicHidden(identity));
+    read();
+    hiddenListeners.add(read);
+    return () => {
+      hiddenListeners.delete(read);
+    };
+  }, [identity]);
+  return hidden;
+}
+
 function useParticipant(identity: string | null | undefined): Participant | null {
   const room = useRoomContext();
   const [p, setP] = useState<Participant | null>(null);
@@ -84,7 +122,8 @@ export function useMicView(identity: string | null | undefined): MicView {
       if (timer !== null) window.clearInterval(timer);
     };
   }, [p]);
-  return view;
+  const hidden = useMicHidden(identity);
+  return hidden ? { on: false, speaking: false, level: 0, cam: view.cam } : view;
 }
 
 /**

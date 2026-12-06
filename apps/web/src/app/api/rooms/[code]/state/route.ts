@@ -27,6 +27,8 @@ import { listActiveObservers } from '@/lib/adminObservers';
 import { syncObserverCameras } from '@/lib/observerSync';
 import { admitIfDirectEntry } from '@/lib/admission';
 import { nudgeRoomState } from '@/lib/roomNudge';
+import { readStaffTalk } from '@/lib/staffTalk';
+import { teacherTalkView } from '@/lib/staffTalkLogic';
 
 function teacherGenderOf(g: string | null | undefined) {
   return g === 'male' || g === 'female' ? g : null;
@@ -331,6 +333,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // speaking pop-up), and an active admin observer lets all camera-on students
   // publish low-layer video without flooding the teacher.
   const observerActive = activeObservers.length > 0;
+  const staffTalk = await readStaffTalk(code).catch(() => null);
   const meUnmuted = !!me && me.role === 'STUDENT' && !me.mutedByTeacher && !mutedIds.includes(me.id);
   const meSpotlighted = !!me && spotlightIds.has(me.id);
   const camForTeacher =
@@ -476,5 +479,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     micRule,
     micQueue: isTeacher ? micQueue : undefined,
     observerIdentities: !isTeacher && activeObservers.length ? activeObservers : undefined,
+    // Admin talking in the class (Dec 6, #115). Teacher: who and how (plus
+    // the hidden observers that keep the teacher's video in a private talk).
+    // Students: only that the teacher's mic state is not shown (private talk).
+    ...(staffTalk
+      ? isTeacher
+        ? { staffTalk: teacherTalkView(staffTalk), staffObservers: activeObservers }
+        : staffTalk.mode === 'private'
+          ? { teacherMicPrivate: true }
+          : {}
+      : {}),
   });
 }

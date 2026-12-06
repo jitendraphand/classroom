@@ -61,6 +61,9 @@ import {
 } from '@/lib/rejoinPolicy';
 import { SESSION_CHECK_EVENT, SESSION_ENDED_EVENT, isEndedReason, loginHref } from '@/lib/sessionClient';
 import { useRoomState, type RosterInfo } from '@/hooks/useRoomState';
+import { StaffTalkTeacher, StudentTeacherMicPrivacy } from './StaffTalkTeacher';
+import { isMicHidden } from './MicBadge';
+import type { TeacherTalkView } from '@/lib/staffTalkLogic';
 import { compactViewport, studentChatBox, usePseudoFullscreen, useViewport } from '@/hooks/useStudentLayout';
 import { compactPersonLabel } from '@/lib/displayNames';
 import { Controls } from './Controls';
@@ -350,7 +353,7 @@ function ParticipantGrid({
         )}
       >
         {cameras.map((t) => {
-          const speaking = t.participant.isSpeaking;
+          const speaking = t.participant.isSpeaking && !isMicHidden(t.participant.identity);
           return (
             <div
               key={`${t.participant.identity}-${t.source}`}
@@ -1037,6 +1040,19 @@ function RoomInner({
   /** Share controls start as the compact pill on every share. */
   const [hudCompact, setHudCompact] = useState(true);
   const { state, refresh } = useRoomState(code, 2000, room);
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  /**
+   * Admin talk (Dec 6, #115): the pushed packet applies at once; /state
+   * confirms it (and is the only source after a reconnect). A newer /state
+   * answer replaces the push.
+   */
+  const [staffTalkPush, setStaffTalkPush] = useState<TeacherTalkView | null | undefined>(undefined);
+  const staffTalkKey = state?.staffTalk === undefined ? 'none' : `${state.staffTalk?.voiceIdentity ?? ''}|${state.staffTalk?.mode ?? ''}`;
+  useEffect(() => {
+    setStaffTalkPush(undefined);
+  }, [staffTalkKey]);
+  const staffTalk = isTeacher ? (staffTalkPush !== undefined ? staffTalkPush : state?.staffTalk ?? null) : null;
   /** Student layout: one design on every device; only sizes follow the viewport. */
   const viewport = useViewport();
   /** Student-camera cap chosen from the float, shown before the next poll confirms it. */
@@ -2751,6 +2767,15 @@ function RoomInner({
       } catch {
         return;
       }
+      // Admin started / ended a talk (server only, sent to the teacher only).
+      const st = raw as { type?: unknown; on?: unknown; mode?: unknown; adminName?: unknown; voiceIdentity?: unknown; observerIdentity?: unknown };
+      if (isTeacher && st && st.type === 'staff-talk') {
+        if (st.on === true && (st.mode === 'class' || st.mode === 'private') && typeof st.voiceIdentity === 'string' && typeof st.observerIdentity === 'string') {
+          setStaffTalkPush({ mode: st.mode, adminName: String(st.adminName || 'School admin'), voiceIdentity: st.voiceIdentity, observerIdentity: st.observerIdentity, since: Date.now() });
+        } else setStaffTalkPush(null);
+        void refreshRef.current?.();
+        return;
+      }
       const cam = decodeCameraPacket(raw);
       if (cam) {
         if (cam.type === 'camera-ask' && !isTeacher && cam.participantId === meIdRef.current) {
@@ -3117,6 +3142,7 @@ function RoomInner({
       <RoomAudioRenderer />
       <AudioRouting isTeacher={isTeacher} />
         <ClassAudioUnlock />
+        <StudentTeacherMicPrivacy on={!!state?.teacherMicPrivate} />
 
         {/* Status and class details: one row in the lower-left corner (Nov 22).
             The controls are on the right edge (or a bottom row on a portrait
@@ -3482,6 +3508,8 @@ function RoomInner({
       <RoomAudioRenderer />
       <AudioRouting isTeacher={isTeacher} />
       <ClassAudioUnlock />
+      {/* A school admin talking in the class (Dec 6, #115). */}
+      <StaffTalkTeacher talk={staffTalk} staffObservers={state?.staffObservers} micOn={micOn} setMicOn={setMicOn} />
       {(state?.spotlights ?? []).length > 0 && (
         <SpotlightFloat
           people={state?.spotlights ?? []}

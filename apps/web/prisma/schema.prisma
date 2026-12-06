@@ -30,6 +30,8 @@ model Admin {
   privMonitorLive    Boolean   @default(false)
   privViewReports    Boolean   @default(false)
   privManageSchool   Boolean   @default(false)
+  /// Dec 6 (#115): talk in a live class from the observe view.
+  privSpeakInClass   Boolean   @default(false)
   /// Set for a generated (bootstrap / reset) password: must change on first login.
   mustChangePassword Boolean   @default(true)
   /// Bumped on password change/reset; session JWTs carry it so old sessions die.

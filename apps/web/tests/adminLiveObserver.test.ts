@@ -18,6 +18,7 @@ const emptyPrivs = {
   manageTeachers: false,
   manageSchool: false,
   viewReports: false,
+  speakInClass: false,
 };
 
 test('privilege enforcement: monitorLive or SYSTEM required for live tab, observer page, and all live APIs', () => {

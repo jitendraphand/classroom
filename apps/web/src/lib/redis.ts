@@ -106,6 +106,8 @@ export const keys = {
   endedBy: (code: string, sessionId: string) => `ended-by:${code}:${sessionId}`,
   /** Append-only audit event list (JSON lines), newest first. */
   auditEvents: () => `audit:events`,
+  /** Admin talking in a live class (Dec 6, #115): one at a time per class (SET NX). */
+  staffTalk: (code: string) => `staff-talk:${code}`,
 };
 
 export type StageMode = 'idle' | 'screen';

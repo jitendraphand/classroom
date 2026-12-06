@@ -61,7 +61,12 @@ export async function kickReplacedTeacher(teacherId: string): Promise<void> {
 
 /** Identities minted for this admin's "Ongoing classes" viewers (see livekit.observerIdentity). */
 export function isAdminObserverOf(identity: string, adminId: string): boolean {
-  return identity.startsWith(`adminobserver_${adminId}_`) || identity.startsWith(`adminpreview_${adminId}_`);
+  return (
+    identity.startsWith(`adminobserver_${adminId}_`) ||
+    identity.startsWith(`adminpreview_${adminId}_`) ||
+    // Talking in a class (Dec 6, #115).
+    identity.startsWith(`staffvoice_${adminId}_`)
+  );
 }
 
 /** Stop the admin's open class viewers/previews in every live class. */

@@ -86,7 +86,7 @@ export async function mediaUrlForRoom(roomName: string, req?: Request): Promise<
   return s.url ?? resolvePublicLiveKitUrl(req);
 }
 
-async function signerFor(roomName: string): Promise<{ key: string; secret: string }> {
+export async function signerFor(roomName: string): Promise<{ key: string; secret: string }> {
   const s = await serverForRoom(roomName);
   return { key: s.apiKey || process.env.LIVEKIT_API_KEY!, secret: s.apiSecret || process.env.LIVEKIT_API_SECRET! };
 }

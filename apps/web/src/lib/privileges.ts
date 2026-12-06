@@ -11,6 +11,8 @@ export const PRIVILEGES = [
   'monitorLive',
   'viewReports',
   'manageSchool',
+  /** Dec 6, #115: speak in a live class from the observe view (with Monitor). */
+  'speakInClass',
 ] as const;
 
 export type Privilege = (typeof PRIVILEGES)[number];
@@ -23,6 +25,7 @@ export const PRIVILEGE_LABELS: Record<Privilege, string> = {
   monitorLive: 'Monitor and join live classes',
   viewReports: 'View data and reports',
   manageSchool: 'Manage campus, grade, division and students',
+  speakInClass: 'Speak in class (live observe view: talk to the class or privately to the teacher)',
 };
 
 export function allPrivileges(on: boolean): PrivilegeSet {
@@ -32,6 +35,7 @@ export function allPrivileges(on: boolean): PrivilegeSet {
     monitorLive: on,
     viewReports: on,
     manageSchool: on,
+    speakInClass: on,
   };
 }
 
@@ -42,6 +46,7 @@ export function privilegeSetFrom(row: {
   privMonitorLive?: boolean | null;
   privViewReports?: boolean | null;
   privManageSchool?: boolean | null;
+  privSpeakInClass?: boolean | null;
 }): PrivilegeSet {
   if (row.kind === 'SYSTEM') return allPrivileges(true);
   return {
@@ -50,6 +55,7 @@ export function privilegeSetFrom(row: {
     monitorLive: !!row.privMonitorLive,
     viewReports: !!row.privViewReports,
     manageSchool: !!row.privManageSchool,
+    speakInClass: !!row.privSpeakInClass,
   };
 }
 
@@ -67,6 +73,8 @@ export function parsePrivilegeBody(body: unknown): PrivilegeSet | null {
   const o = body as Record<string, unknown>;
   const out = allPrivileges(false);
   for (const key of PRIVILEGES) {
+    // Added later (Dec 6): an older form without it means off.
+    if (key === 'speakInClass' && o[key] === undefined) continue;
     if (typeof o[key] !== 'boolean') return null;
     out[key] = o[key];
   }

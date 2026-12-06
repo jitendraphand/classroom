@@ -10,6 +10,7 @@ import { useRoomContext } from '@livekit/components-react';
 import { Track, RoomEvent, ConnectionState, VideoQuality, type ParticipantTrackPermission } from 'livekit-client';
 import { useEffect, useRef } from 'react';
 import { isTeacherParticipant } from './participantRoles';
+import { isStaffVoiceIdentity } from '@/lib/staffTalkLogic';
 
 export function buildStudentTrackPermissions(opts: {
   teachers: Iterable<string>;
@@ -119,8 +120,11 @@ export function StudentMediaPrivacy({
       );
       for (const p of Array.from(room.remoteParticipants.values())) {
         const isTeacherP = isTeacherParticipant(p, teacherSet);
+        // A school admin speaking to the class (Dec 6, #115): hear them (their
+        // mic is subscribed below) but never let them receive this student.
+        const staff = isStaffVoiceIdentity(p.identity);
         if (isTeacherP) teachers.add(p.identity);
-        else classmates.add(p.identity);
+        else if (!staff) classmates.add(p.identity);
         if (isTeacherP) {
           const cam = p.getTrackPublication(Track.Source.Camera);
           if (cam) {

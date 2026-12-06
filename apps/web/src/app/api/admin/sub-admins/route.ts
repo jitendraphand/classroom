@@ -21,6 +21,7 @@ function view(row: {
   privMonitorLive: boolean;
   privViewReports: boolean;
   privManageSchool: boolean;
+  privSpeakInClass?: boolean;
   teacherId?: string | null;
   teacher?: { name: string; email: string } | null;
 }) {
@@ -86,6 +87,7 @@ export async function POST(req: Request) {
       privMonitorLive: privileges.monitorLive,
       privViewReports: privileges.viewReports,
       privManageSchool: privileges.manageSchool,
+      privSpeakInClass: privileges.speakInClass,
     },
   });
   return jsonOk(
@@ -122,6 +124,7 @@ async function createForTeacher(teacherId: string, rawPrivileges: unknown) {
       privMonitorLive: privileges.monitorLive,
       privViewReports: privileges.viewReports,
       privManageSchool: privileges.manageSchool,
+      privSpeakInClass: privileges.speakInClass,
     },
     include: { teacher: { select: { name: true, email: true } } },
   });

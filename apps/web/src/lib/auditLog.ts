@@ -12,7 +12,7 @@ export const ENDED_BY_TTL_S = 7 * 24 * 60 * 60;
 
 export type AuditEvent = {
   at: string;
-  action: 'end_class';
+  action: 'end_class' | 'staff_talk_start' | 'staff_talk_end';
   actorKind: 'admin';
   actorId: string;
   actorName: string;
@@ -21,13 +21,16 @@ export type AuditEvent = {
   roomId?: string;
   classSessionId?: string | null;
   sessionId?: string;
+  /** Extra detail, e.g. talk mode or why it ended. */
+  detail?: string;
 };
 
 /** Pure: one-line form used in tests and in the process log. */
 export function formatAuditLine(e: AuditEvent): string {
   const who = e.actorEmail ? `${e.actorName} <${e.actorEmail}>` : e.actorName;
   const session = e.classSessionId ? ` session=${e.classSessionId}` : '';
-  return `[audit] ${e.at} ${e.action} by ${e.actorKind} ${e.actorId} (${who}) room=${e.roomCode}${session}`;
+  const detail = e.detail ? ` ${e.detail}` : '';
+  return `[audit] ${e.at} ${e.action} by ${e.actorKind} ${e.actorId} (${who}) room=${e.roomCode}${session}${detail}`;
 }
 
 export async function recordAudit(event: AuditEvent): Promise<void> {
