@@ -2249,6 +2249,14 @@ function RoomInner({
     }, ASK_MS + 5000);
   }
 
+  /**
+   * Locked or muted mic (Dec 6): one click unlocks and asks the student to
+   * unmute, so the teacher never has to click twice. They still decide.
+   */
+  async function unlockAndAsk(participantId: string) {
+    if (await muteStudent(participantId, false)) await askUnmute(participantId);
+  }
+
   /** Ask a student to turn their camera on (Dec 6, #116). Never switched on remotely. */
   async function askCamera(participantId: string) {
     const who = (state?.admitted ?? []).find((p) => p.id === participantId);
@@ -2795,6 +2803,9 @@ function RoomInner({
       if (!pkt) return;
       if (pkt.type === 'unmute-ask' && !isTeacher && pkt.participantId === meIdRef.current) {
         setUnmuteAsk({ until: Math.min(pkt.until, Date.now() + ASK_MS) });
+        // The teacher may have unlocked the mic in the same click (Dec 6):
+        // read the new state now rather than at the next poll.
+        refreshRef.current();
       } else if (pkt.type === 'unmute-answer' && isTeacher) {
         setAskingIds((cur) => {
           if (!cur.has(pkt.participantId)) return cur;
@@ -2856,6 +2867,23 @@ function RoomInner({
     wasMutedRef.current = effectiveMuted;
     if (unmuteAsk && (lockedNow || micLockedNoTeacher)) setUnmuteAsk(null);
   }, [unmuteAsk, effectiveMuted, micLockedNoTeacher]);
+
+  /**
+   * "Unmute" tapped while this page still shows the mic locked: the request
+   * only comes once the server has unlocked it (Dec 6, one-click unlock), so
+   * the state poll is just behind. Remember the tap and switch the mic on as
+   * soon as the unlock shows (within a few seconds).
+   */
+  const pendingUnmuteRef = useRef(0);
+  useEffect(() => {
+    if (isTeacher || effectiveMuted || micLockedNoTeacher || !pendingUnmuteRef.current) return;
+    const fresh = Date.now() - pendingUnmuteRef.current < 10_000;
+    pendingUnmuteRef.current = 0;
+    if (!fresh) return;
+    setMicIssue(null);
+    setMicRetryTick((t) => t + 1);
+    setMicOn(true);
+  }, [isTeacher, effectiveMuted, micLockedNoTeacher]);
 
   const controlsProps = {
     micOn: micOn && !effectiveMuted,
@@ -2984,7 +3012,7 @@ function RoomInner({
         label: mic.label,
         disabled: mic.disabled,
         tone: mic.state,
-        onClick: () => void (mic.action === 'ask' ? askUnmute(st.id) : muteStudent(st.id, mic.action === 'mute')),
+        onClick: () => void (mic.action === 'ask' ? askUnmute(st.id) : mic.action === 'allow' ? unlockAndAsk(st.id) : muteStudent(st.id, true)),
       },
       chat: { label: `Private chat with ${st.displayName}`, onClick: () => openChatWith(st.id) },
       hand: st.handRaised ? { label: `${st.displayName} raised a hand. Tap to lower it`, onClick: () => void lowerHand(st.id) } : undefined,
@@ -3055,7 +3083,11 @@ function RoomInner({
                 data-testid="unmute-ask-yes"
                 onClick={() => {
                   // In the tap itself, so the browser can show its permission prompt.
-                  if (!micOn) controlsProps.onToggleMic();
+                  if (effectiveMuted && !micLockedNoTeacher) {
+                    primeVoiceAudio(false);
+                    pendingUnmuteRef.current = Date.now();
+                    refresh();
+                  } else if (!micOn) controlsProps.onToggleMic();
                   const perms = (navigator as Navigator & { permissions?: Permissions }).permissions;
                   void (perms?.query({ name: 'microphone' as PermissionName }) ?? Promise.resolve(null))
                     .catch(() => null)
@@ -3391,6 +3423,7 @@ function RoomInner({
       wbOpen={wbOpen}
       onMuteAll={() => void muteAllStudents()}
       onMute={(id, muted) => muteStudent(id, muted)}
+      onUnlockAsk={(id) => void unlockAndAsk(id)}
       onAskUnmute={(id) => void askUnmute(id)}
       askingIds={askingIds}
       onPin={(id, on) => togglePin(id, on)}

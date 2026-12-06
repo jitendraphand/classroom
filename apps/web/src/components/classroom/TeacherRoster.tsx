@@ -67,6 +67,8 @@ export type TeacherRosterProps = {
   onMute: (participantId: string, muted: boolean) => unknown;
   /** Ask an unlocked student to unmute (Dec 3): they get Unmute / Stay muted. */
   onAskUnmute?: (participantId: string) => unknown;
+  /** Locked mic: unlock and ask to unmute in one click (Dec 6). */
+  onUnlockAsk?: (participantId: string) => unknown;
   /** Students with an unanswered unmute request. */
   askingIds?: ReadonlySet<string>;
   onPin: (participantId: string, pinned: boolean) => unknown;
@@ -95,6 +97,7 @@ export function TeacherRoster({
   onMuteAll,
   onMute,
   onAskUnmute,
+  onUnlockAsk,
   askingIds,
   onPin,
   onLowerHand,
@@ -308,7 +311,7 @@ export function TeacherRoster({
                         pressed={mic.state !== 'locked'}
                         disabled={mic.disabled}
                         testId={`roster-mic-${mic.state}`}
-                        onClick={() => void (mic.action === 'ask' ? onAskUnmute?.(p.id) : onMute(p.id, mic.action === 'mute'))}
+                        onClick={() => void (mic.action === 'ask' ? onAskUnmute?.(p.id) : mic.action === 'allow' ? (onUnlockAsk ? onUnlockAsk(p.id) : onMute(p.id, false)) : onMute(p.id, true))}
                       >
                         {mic.state === 'locked' ? (
                           <IconMicLock size={ROSTER_ICON} />

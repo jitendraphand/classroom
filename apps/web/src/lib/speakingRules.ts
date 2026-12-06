@@ -60,8 +60,9 @@ export type RosterMicView = {
   /** Tooltip / aria-label. */
   label: string;
   /**
-   * What a click does: unlock the student's mic, ask them to unmute (Dec 3:
-   * the student decides; never switched on remotely), or mute them again.
+   * What a click does: unlock the student's mic and ask them to unmute in
+   * the same click (Dec 6), ask them to unmute (Dec 3: the student decides;
+   * never switched on remotely), or mute them again.
    */
   action: 'allow' | 'ask' | 'mute';
   /** Allow is blocked (camera off): greyed, tooltip says why. */
@@ -69,7 +70,7 @@ export type RosterMicView = {
 };
 
 /**
- * - locked: muted by the teacher, not allowed to unmute. Click allows (camera must be on).
+ * - locked: muted by the teacher, not allowed to unmute. One click unlocks and asks them to unmute (Dec 6).
  * - allowed: teacher allowed the mic, the student's mic is still off. Click mutes (revokes).
  * - live: allowed and the student's mic track is on. Click mutes.
  * `micLive` is the LiveKit microphone publication (present and not muted);
@@ -95,8 +96,8 @@ export function rosterMicState(p: {
     return { state: 'allowed', label: `${p.name}: mic unlocked (off). Click to ask them to unmute`, action: 'ask', disabled: false };
   }
   if (ruleAllowsMic(p.rule ?? DEFAULT_MIC_RULE, !!p.camOn)) {
-    // The class rule lets them unmute; one click unlocks so the next can ask (Dec 3).
-    return { state: 'allowed', label: `${p.name}: can unmute themselves (mic off). Click to unlock, then click again to ask`, action: 'allow', disabled: false };
+    // The class rule lets them unmute; one click unlocks and asks (Dec 6).
+    return { state: 'allowed', label: `${p.name}: can unmute themselves (mic off). Click to ask them to unmute`, action: 'allow', disabled: false };
   }
-  return { state: 'locked', label: `${p.name}: muted. Click to let them speak`, action: 'allow', disabled: false };
+  return { state: 'locked', label: `${p.name}: muted. Click to let them speak and ask them to unmute`, action: 'allow', disabled: false };
 }
