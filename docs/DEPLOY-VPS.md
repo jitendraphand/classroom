@@ -251,6 +251,12 @@ Checks after the upgrade:
 - Observe a live class as an admin: **Speak to class** and **Talk privately
   with teacher** appear next to Audio.
 
+YouTube "watch together" (same day) needs no server change: each student's
+device streams the video straight from YouTube (www.youtube.com and
+www.youtube-nocookie.com must be reachable on the school and home networks).
+Check: in a class, tap **YouTube**, paste a video link; students see it and
+it pauses, jumps and plays when the teacher does.
+
 ## Upgrading an existing server (2026-12-04)
 
 This release brings ask-to-unmute from the roster, live text typing on the

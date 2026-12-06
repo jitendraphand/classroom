@@ -197,6 +197,7 @@ import { SIGNAL_TOPIC, senderKind } from '@/lib/realtimePackets';
 import { SHARE_NEEDS_PIP } from '@/lib/mediaVisibility';
 import { CAMERA_ASK_TITLE, cameraAnswerNote, decodeCameraPacket, type CameraAnswer } from '@/lib/cameraAsk';
 import { rosterMicState } from '@/lib/speakingRules';
+import { YoutubeStage, YoutubeStartDialog, useYoutubeView } from './YoutubeStage';
 import { TOOLBAR_CLOSED_INPAGE, askNotifyPermissionOnce, showToolbarClosedNotice } from '@/lib/shareToolbarNotice';
 
 function sleepConnectDelay(body: unknown): Promise<void> {
@@ -2373,6 +2374,24 @@ function RoomInner({
   const [wbOpen, setWbOpen] = useState(false);
   /** Paused board (Dec 3): kept for this class; the Whiteboard button reopens it. */
   const [wbPaused, setWbPaused] = useState(false);
+  // YouTube watch together (Dec 6): the class's video and the teacher's controls.
+  const ytHeld = useYoutubeView(state?.youtube);
+  const [ytDialog, setYtDialog] = useState(false);
+  const [ytCompact, setYtCompact] = useState(false);
+  const ytPost = useCallback(
+    async (body: Record<string, unknown>): Promise<string | null> => {
+      const res = await roomFetch(code, '/youtube', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+      if (!res) return 'Could not reach the server.';
+      const j = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) return j.error || 'Could not show the video.';
+      return null;
+    },
+    [code]
+  );
+  const stopYoutube = useCallback(() => {
+    setYtCompact(false);
+    void ytPost({ action: 'stop' }).then(() => refresh());
+  }, [ytPost, refresh]);
   /** Student videos stay up when the board opens. The meeting bar can hide them. */
   const [wbVideosOn, setWbVideosOn] = useState(true);
   /** In-tab class panel while sharing without a separate videos window. */
@@ -2913,13 +2932,18 @@ function RoomInner({
     onToggleScreen: () => {
       // Screen share and whiteboard are exclusive: starting a share closes the board.
       if (!screenOn && wbOpen) closeWhiteboard({ keepParkedShare: true });
+      // A YouTube video closes when a share starts (one thing on the stage).
+      if (!screenOn && ytHeld) stopYoutube();
       void toggleScreen();
     },
     whiteboardOn: wbOpen,
     whiteboardPaused: wbPaused && !wbOpen,
+    onYoutube: isTeacher ? () => (ytHeld ? stopYoutube() : setYtDialog(true)) : undefined,
+    youtubeOn: !!ytHeld,
     onToggleWhiteboard: isTeacher
       ? () => {
           if (wbOpen) return closeWhiteboard();
+          if (ytHeld) stopYoutube();
           setWbPaused(false);
           void roomFetch(code, '/whiteboard', {
             method: 'POST',
@@ -3262,6 +3286,10 @@ function RoomInner({
         )}
 
         <div className="absolute inset-0 z-10">
+          {/* YouTube watch together (Dec 6): on top of everything else on the stage. */}
+          {ytHeld && !teacherGone && !covered && (
+            <YoutubeStage key="yt" held={ytHeld} isTeacher={false} askBeforeLoading={dataSaver === 'audio-only'} />
+          )}
           {/* The whiteboard stays mounted under the fullscreen cover (data only, no
               video), so it is there at once when the student re-enters. */}
           {state?.whiteboard && !teacherGone ? (
@@ -3547,6 +3575,16 @@ function RoomInner({
           isHidden={(identity) => videoHidden(identity, { dropped: droppedStudents, now: Date.now(), liveRoster })}
         />
       )}
+      {ytDialog && isTeacher && (
+        <YoutubeStartDialog
+          onClose={() => setYtDialog(false)}
+          onStart={async (url) => {
+            const err = await ytPost({ action: 'start', url });
+            if (!err) refresh();
+            return err;
+          }}
+        />
+      )}
       {wbOpen && (
         <WhiteboardHost
           code={code}
@@ -3726,6 +3764,17 @@ function RoomInner({
             : undefined
         }
       >
+          {isTeacher && ytHeld && (
+            <YoutubeStage
+              key="yt"
+              held={ytHeld}
+              isTeacher
+              compact={ytCompact}
+              onToggleCompact={() => setYtCompact((v) => !v)}
+              onStop={stopYoutube}
+              onSync={(s) => void ytPost({ action: 'sync', ...s })}
+            />
+          )}
           <section
             className={
               screenOn || stageMode === 'screen'

@@ -1,0 +1,55 @@
+import { z } from 'zod';
+import { prisma } from '@/lib/db';
+import { getTeacherSession } from '@/lib/auth';
+import { jsonError, jsonOk } from '@/lib/response';
+import { overRateLimit } from '@/lib/rateLimit';
+import { clearYt, readYt, writeYt } from '@/lib/youtubeServer';
+import { clampPos, clampRate, parseYoutubeUrl, ytViewAt } from '@/lib/youtubeLogic';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * YouTube "watch together" (Dec 6), teacher only. Students only receive.
+ * - `{ action: 'start', url }`: show a video to the class (from the link's start time)
+ * - `{ action: 'sync', playing, pos, rate }`: the teacher's player played, paused, seeked
+ * - `{ action: 'stop' }`: close it for everyone
+ * CSRF/Origin checks are applied by the middleware.
+ */
+const schema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('start'), url: z.string().min(1).max(500) }),
+  z.object({ action: z.literal('sync'), n: z.number().int(), playing: z.boolean(), pos: z.number(), rate: z.number().optional() }),
+  z.object({ action: z.literal('stop') }),
+]);
+
+export async function POST(req: Request, { params }: { params: Promise<{ code: string }> }) {
+  const teacher = await getTeacherSession();
+  if (!teacher) return jsonError('Unauthorized', 401);
+  const code = (await params).code.toUpperCase();
+  const room = await prisma.room.findUnique({ where: { code }, select: { code: true, teacherId: true, status: true, sessionId: true } });
+  if (!room || room.teacherId !== teacher.id) return jsonError('Room not found', 404);
+  if (room.status === 'ENDED') return jsonError('Class ended', 410, { ended: true });
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return jsonError('Invalid input');
+  const body = parsed.data;
+
+  if (body.action === 'stop') {
+    await clearYt(code);
+    return jsonOk({ video: null });
+  }
+  if (body.action === 'start') {
+    const link = parseYoutubeUrl(body.url);
+    if (!link) return jsonError('Paste a YouTube video link (youtube.com/watch?v=…, youtu.be/…, or a Shorts link).');
+    if (await overRateLimit(`ratelimit:yt:${code}`, 30, 300)) return jsonError('Too many videos at once. Wait a few minutes.', 429);
+    const prev = await readYt(code, room.sessionId);
+    const s = { id: link.id, session: room.sessionId, playing: true, pos: link.start, at: Date.now(), rate: 1, n: (prev?.n ?? 0) + 1 };
+    await writeYt(code, s);
+    return jsonOk({ video: ytViewAt(s, Date.now()) });
+  }
+  // sync: only for the video still showing (a late packet from an old one is ignored).
+  if (await overRateLimit(`ratelimit:ytsync:${code}`, 240, 60)) return jsonError('Too many updates', 429);
+  const cur = await readYt(code, room.sessionId);
+  if (!cur || cur.n !== body.n) return jsonOk({ video: ytViewAt(cur, Date.now()), stale: true });
+  const s = { ...cur, playing: body.playing, pos: clampPos(body.pos), rate: clampRate(body.rate ?? cur.rate), at: Date.now() };
+  await writeYt(code, s);
+  return jsonOk({ video: ytViewAt(s, Date.now()) });
+}

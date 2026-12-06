@@ -14,6 +14,7 @@ import {
   IconUsers,
   IconBoard,
   IconVideo,
+  IconFilm,
 } from '@/components/ui/Icons';
 import { cn } from '@/lib/cn';
 import { LeaveEndMenu } from './LeaveEndMenu';
@@ -44,6 +45,9 @@ type Props = {
   onToggleScreen: () => void;
   /** Teacher: open/close the whiteboard (shared with students over data channels). */
   onToggleWhiteboard?: () => void;
+  /** Teacher (Dec 6): show a YouTube video to the class, or stop it. */
+  onYoutube?: () => void;
+  youtubeOn?: boolean;
   whiteboardOn?: boolean;
   /** A paused board this class can reopen as it was (Dec 3). */
   whiteboardPaused?: boolean;
@@ -109,6 +113,8 @@ export function Controls({
   onToggleCam,
   onToggleScreen,
   onToggleWhiteboard,
+  onYoutube,
+  youtubeOn = false,
   whiteboardOn,
   whiteboardPaused = false,
   onLeave,
@@ -284,6 +290,19 @@ export function Controls({
               )}
             </span>
           </IconButton>
+          </Tool>
+        )}
+
+        {onYoutube && (
+          <Tool caption="YouTube" show={captions} wide={wide}>
+            <IconButton
+              label={youtubeOn ? 'Stop the YouTube video' : 'Show a YouTube video (students watch in step with you)'}
+              active={youtubeOn}
+              onClick={onYoutube}
+              data-testid="yt-button"
+            >
+              <IconFilm />
+            </IconButton>
           </Tool>
         )}
 

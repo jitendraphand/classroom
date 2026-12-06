@@ -1,4 +1,6 @@
 import { whiteboardOn } from '@/lib/whiteboardServer';
+import { readYt } from '@/lib/youtubeServer';
+import { ytViewAt } from '@/lib/youtubeLogic';
 import { camWanted } from '@/lib/camOnDemand';
 import { isStudentCamOn, studentCamMap } from '@/lib/studentCamera';
 import { getMicRule } from '@/lib/micRuleStore';
@@ -180,7 +182,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const loadShared = async () => {
   await ensureSampleFresh(code);
   // Independent reads, issued together (ioredis pipelines them on one socket).
-  const [[{ visible }, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw], [settings, spotlightId, micBook, obsRes], whiteboard] = await Promise.all([Promise.all([
+  const [[{ visible }, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw], [settings, spotlightId, micBook, obsRes], whiteboard, youtube] = await Promise.all([Promise.all([
     getVisibleSample(code),
     redis.smembers(keys.muted(code)),
     redis.smembers(keys.hands(code)),
@@ -197,12 +199,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     redis.get(keys.spotlight(code)),
     readMicBook(code),
     listActiveObservers(code).catch(() => ({ observers: [] as string[], transitionedToInactive: false })),
-  ]), whiteboardOn(code)]);
+  ]), whiteboardOn(code), readYt(code, room.sessionId)]);
   if (obsRes.transitionedToInactive) void syncObserverCameras(code, false);
-  return { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, activeObservers: obsRes.observers };
+  return { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, youtube, activeObservers: obsRes.observers };
   };
   // Students: one computation per room version per worker, shared by every request.
-  const { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, activeObservers } =
+  const { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, youtube, activeObservers } =
     isTeacher ? await loadShared() : await memo(`state-shared:${code}:${ver}`, cacheMs, loadShared);
   const drawingIds = new Set(drawHolders.map((h) => h.participantId));
   // Back-compat single holder: a drawing student sees their own allow (timer).
@@ -460,6 +462,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     /** The share already shows student ink (drawn on the teacher's desktop): skip the stroke overlay. */
     desktopInk: stageMode === 'screen' && desktopInkRaw === '1',
     whiteboard,
+    /** YouTube watch together (Dec 6): position as of this answer. */
+    youtube: ytViewAt(youtube, Date.now()),
     videoPanelOpen: panelRaw !== '0',
     /** Student allowed to draw on the share now (back-compat: first one, or me), for everyone. */
     drawHolder: drawHolder
