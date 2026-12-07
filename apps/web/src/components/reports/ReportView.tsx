@@ -371,7 +371,7 @@ export function ReportView({
         </dl>
       )}
 
-      <Card padding={false} className="overflow-x-auto">
+      <Card padding={false} className="relative overflow-x-auto">
         {loading && !rows ? (
           <p className="p-6 text-sm text-slate-400">Loading…</p>
         ) : !rows?.length ? (

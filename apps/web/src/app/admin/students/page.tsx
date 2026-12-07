@@ -311,7 +311,7 @@ function StudentsPanel() {
             {data.groups.map((g) => `${g.campus} ${g.grade}-${displayDivision(g.division)}: ${g.count}`).join(' · ')}
           </p>
         )}
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Students table">
+        <div className="relative overflow-x-auto" tabIndex={0} role="region" aria-label="Students table">
           <table className="w-full min-w-[760px] text-left text-sm">
             <thead className="text-2xs uppercase tracking-wider text-slate-500">
               <tr className="border-b border-white/5">

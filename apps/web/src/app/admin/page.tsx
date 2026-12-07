@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { api } from '@/lib/clientFetch';
 import { formatDate } from '@/lib/timeFormat';
-import { countsSummary, todaySections } from '@/lib/todayBoard';
+import { countsSummary, filterCount, TODAY_FILTERS, todaySections } from '@/lib/todayBoard';
 
 type Row = {
   key: string;
@@ -58,6 +58,8 @@ function TodayBoard() {
   const [campuses, setCampuses] = useState<CampusOpt[]>([]);
   /** Not remembered between visits; kept across the 30 s refresh (Dec 6, #118). */
   const [campus, setCampus] = useState('');
+  /** Status chip (Dec 7 audit: 100 classes a day needs a quick "what needs me now" view). */
+  const [status, setStatus] = useState('all');
 
   useEffect(() => {
     const qs = year ? `?year=${encodeURIComponent(year)}` : '';
@@ -80,7 +82,8 @@ function TodayBoard() {
     return () => clearInterval(t);
   }, [year]);
 
-  const board = useMemo(() => (rows ? todaySections(rows, campuses.map((c) => c.name), campus) : null), [rows, campuses, campus]);
+  const tags = TODAY_FILTERS.find((f) => f.id === status)?.tags ?? 'all';
+  const board = useMemo(() => (rows ? todaySections(rows, campuses.map((c) => c.name), campus, tags) : null), [rows, campuses, campus, tags]);
   const summary = board ? countsSummary(board.total) : '';
   const labelOf = (name: string) => campuses.find((c) => c.name === name)?.label || name || 'No campus';
 
@@ -116,13 +119,36 @@ function TodayBoard() {
         </div>
       </div>
       {error && <p className="text-sm text-red-300">{error}</p>}
+      {board && board.count > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Show classes" data-testid="today-filters">
+          {TODAY_FILTERS.map((f) => {
+            const n = filterCount(board.total, f.tags);
+            const on = status === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setStatus(f.id)}
+                disabled={!on && n === 0}
+                data-testid={`today-filter-${f.id}`}
+                className={`min-h-[36px] rounded-full border px-3.5 text-sm transition disabled:opacity-40 ${on ? 'border-brand-400 bg-brand-500/20 text-white' : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'}`}
+              >
+                {f.label} <span className="ml-1 tabular-nums text-slate-400">{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {!board ? (
         <Card>
           <p className="text-sm text-slate-400">Loading…</p>
         </Card>
       ) : board.sections.length === 0 ? (
         <Card>
-          <p className="text-sm text-slate-400">{campus ? 'Nothing is scheduled today on this campus.' : 'Nothing is scheduled today.'}</p>
+          <p className="text-sm text-slate-400">
+            {status !== 'all' && board.count > 0 ? 'No classes in this view right now.' : campus ? 'Nothing is scheduled today on this campus.' : 'Nothing is scheduled today.'}
+          </p>
         </Card>
       ) : (
         <>
@@ -135,7 +161,7 @@ function TodayBoard() {
                   const tag = TAG[r.tag];
                   const label = tagLabel(r);
                   return (
-                    <li key={r.key} className="flex flex-wrap items-center justify-between gap-3 py-3" data-testid="today-row">
+                    <li key={r.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2" data-testid="today-row">
                       <div>
                         <p className="font-medium text-white">
                           {r.subject} <span className="text-slate-400">· {r.audience}</span>

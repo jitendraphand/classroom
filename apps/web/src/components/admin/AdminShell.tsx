@@ -78,14 +78,15 @@ export function AdminShell({ children, title }: { children: ReactNode; title: st
           </>
         }
       />
-      <nav className="mb-6 flex gap-1 overflow-x-auto border-b border-white/10 pb-px" aria-label="Admin sections">
+      {/* Tabs wrap on narrow screens (Dec 7 audit: on an iPhone four tabs were hidden off the right edge with no cue). */}
+      <nav className="mb-6 flex flex-wrap gap-x-1 border-b border-white/10 pb-px sm:flex-nowrap sm:overflow-x-auto" aria-label="Admin sections">
         {ADMIN_SECTIONS.filter((s) => me.sections.includes(s.id)).map((s) => (
           <Link
             key={s.id}
             href={s.href}
             aria-current={active === s.id ? 'page' : undefined}
             className={cn(
-              '-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition',
+              '-mb-px whitespace-nowrap border-b-2 px-2.5 py-2.5 text-sm font-medium transition sm:px-3',
               active === s.id ? 'border-brand-400 text-white' : 'border-transparent text-slate-400 hover:text-white'
             )}
           >

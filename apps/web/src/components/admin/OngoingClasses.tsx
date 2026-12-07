@@ -249,7 +249,7 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={`More actions for ${c.subject || c.title}`}
-          className="rounded-lg border border-white/10 bg-ink-950/80 px-2 py-0.5 text-sm leading-none text-slate-200 hover:bg-white/10"
+          className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg border border-white/10 bg-ink-950/80 px-2 text-sm leading-none text-slate-200 hover:bg-white/10"
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();

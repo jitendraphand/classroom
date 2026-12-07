@@ -156,7 +156,7 @@ export function TeacherInsights({ year, onYear }: { year: string; onYear: (year:
             <option value="skipped">Not taken / skipped</option>
           </select>
         </div>
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-slate-400">
               <tr>

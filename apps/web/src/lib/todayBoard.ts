@@ -42,7 +42,9 @@ export function compareTodayRows(a: TodayRowBase, b: TodayRowBase): number {
 export function todaySections<R extends TodayRowBase>(
   rows: readonly R[],
   campusOrder: readonly string[],
-  filter = ''
+  filter = '',
+  /** Only these states ('all'/empty = every state). Counts always cover every state, so chips keep their numbers. */
+  status: readonly TodayTagName[] | 'all' = 'all'
 ): { sections: TodaySection<R>[]; total: Record<TodayTagName, number>; count: number } {
   const by = new Map<string, (R & { sharedWith: string[] })[]>();
   const counted = new Set<string>();
@@ -53,6 +55,7 @@ export function todaySections<R extends TodayRowBase>(
     for (const c of list) {
       if (filter && c !== filter) continue;
       inView = true;
+      if (status !== 'all' && status.length && !status.includes(r.tag)) continue;
       by.set(c, [...(by.get(c) ?? []), { ...r, sharedWith: list.filter((x) => x !== c && x) }]);
     }
     if (inView && !counted.has(r.key)) {
@@ -89,4 +92,19 @@ export function countsSummary(c: Record<TodayTagName, number>): string {
     .filter(([n]) => n > 0)
     .map(([n, l]) => `${n} ${l}`)
     .join(' · ');
+}
+
+/** Status chips on the Today tab (100 classes a day, Dec 7 audit). */
+export const TODAY_FILTERS: { id: string; label: string; tags: TodayTagName[] | 'all' }[] = [
+  { id: 'all', label: 'All', tags: 'all' },
+  { id: 'attention', label: 'Needs attention', tags: ['late', 'not_taken'] },
+  { id: 'live', label: 'Live', tags: ['ongoing'] },
+  { id: 'late', label: 'Late', tags: ['late'] },
+  { id: 'next', label: 'Later today', tags: ['starts'] },
+  { id: 'not_taken', label: 'Not held', tags: ['not_taken'] },
+  { id: 'done', label: 'Done', tags: ['completed'] },
+];
+
+export function filterCount(total: Record<TodayTagName, number>, tags: TodayTagName[] | 'all'): number {
+  return tags === 'all' ? Object.values(total).reduce((a, b) => a + b, 0) : tags.reduce((a, t) => a + total[t], 0);
 }

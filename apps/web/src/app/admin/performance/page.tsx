@@ -116,7 +116,7 @@ function Performance() {
         </label>
         <p className="text-xs text-slate-400">
           Ranks update automatically every week.{' '}
-          <button type="button" className="text-brand-300 hover:underline disabled:opacity-50" disabled={busy || !year} onClick={() => void recompute()}>
+          <button type="button" className="-my-1.5 inline-flex min-h-[28px] items-center rounded px-1 text-brand-300 hover:underline disabled:opacity-50" disabled={busy || !year} onClick={() => void recompute()}>
             {busy ? 'Updating…' : 'Update now'}
           </button>
         </p>
@@ -127,7 +127,7 @@ function Performance() {
           title="Teachers"
           subtitle="Classes held this year, how many started late, attendance, stars and this week's rank. Open Attendance for classes that were not held."
         />
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="text-slate-400">
               <tr>

@@ -159,6 +159,9 @@ function changeSortValue(item: ChangeItem<Override>, key: ChangeKey) {
 
 function TimetableEditor() {
   const [mode, setMode] = useState<'school' | 'teacher' | 'grade'>('school');
+  /** Whole-school list filters (Dec 7 audit: 100 classes a day is ~600 rows a week). '' = all. */
+  const [schoolDay, setSchoolDay] = useState('');
+  const [schoolCampus, setSchoolCampus] = useState('');
   const [confirm, confirmDialog] = useConfirm();
   const [teacherId, setTeacherId] = useState('');
   const [campus, setCampus] = useState('');
@@ -237,6 +240,19 @@ function TimetableEditor() {
   useEffect(() => {
     if (all && !ov.date) setOv((o) => ({ ...o, date: all.today }));
   }, [all, ov.date]);
+
+  // "Give a substitute" from the Live tab's late list (Dec 7 audit): opens the
+  // one-off change form with that class picked. ?sub=slot:<slotId>:<date>&teacher=<id>
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const m = /^slot:([^:]+):(\d{4}-\d{2}-\d{2})$/.exec(q.get('sub') ?? '');
+    const from = q.get('teacher') ?? '';
+    if (!m || !from) return;
+    setOv((o) => ({ ...o, ...emptyOv, kind: 'SUBSTITUTE', date: m[2]!, fromTeacherId: from, slotId: m[1]! }));
+    requestAnimationFrame(() => document.getElementById('one-off')?.scrollIntoView({ block: 'start' }));
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const showGrid = mode === 'school' ? true : mode === 'teacher' ? !!teacherId : !!grade;
   const clashes = useMemo(() => slotClashes(view?.slots ?? []), [view]);
@@ -433,7 +449,14 @@ function TimetableEditor() {
   const t2Classes = teacherClassesOn(allSlots, ov.date, ov.teacher2Id);
   const changeItems = useMemo(() => groupChanges(all?.overrides ?? []), [all]);
   const changes = useSortedRows<ChangeItem<Override>, ChangeKey>(changeItems, changeSortValue, CHANGE_DEFAULT_SORT);
-  const slotRows = useSortedRows<Slot, SlotKey>(view?.slots ?? [], slotSortValue, SLOT_DEFAULT_SORT);
+  const listSlots = useMemo(() => {
+    const all = view?.slots ?? [];
+    if (mode !== 'school') return all;
+    return all.filter(
+      (s) => (!schoolDay || String(s.weekday) === schoolDay) && (!schoolCampus || (s.campuses?.length ? s.campuses : [s.campus]).includes(schoolCampus))
+    );
+  }, [view, mode, schoolDay, schoolCampus]);
+  const slotRows = useSortedRows<Slot, SlotKey>(listSlots, slotSortValue, SLOT_DEFAULT_SORT);
   const grid = useMemo(() => weekGrid(view?.slots ?? []), [view]);
   const gridAllowed = mode !== 'school';
   const showWeek = gridAllowed && layout === 'week';
@@ -490,7 +513,25 @@ function TimetableEditor() {
               ))}
             </select>
           </label>
-          {mode === 'school' ? null : mode === 'teacher' ? (
+          {mode === 'school' ? (
+            <>
+              <label className="block text-sm">
+                <span className="label">Day</span>
+                <select className="input" value={schoolDay} onChange={(e) => setSchoolDay(e.target.value)} data-testid="tt-school-day">
+                  <option value="">All days</option>
+                  {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+                    <option key={d} value={String(d)}>
+                      {DAYS[d]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <CampusSelect className="w-40" value={schoolCampus} onChange={setSchoolCampus} options={gradeOptions} emptyLabel="All campuses" />
+              <p className="self-center text-xs text-slate-400" data-testid="tt-count">
+                {listSlots.length} {listSlots.length === 1 ? 'class' : 'classes'}
+              </p>
+            </>
+          ) : mode === 'teacher' ? (
             <select className="input max-w-xs" value={teacherId} onChange={(e) => setTeacherId(e.target.value)} aria-label="Teacher">
               <option value="">Choose a teacher…</option>
               {teachers.map((t) => (
@@ -614,8 +655,8 @@ function TimetableEditor() {
               </table>
             </div>
           ) : (
-            <div className="tt-scroll mt-5" data-testid="tt-list">
-              <table className="w-full min-w-[640px] text-sm">
+            <div className="tt-scroll tt-list-box mt-5" data-testid="tt-list">
+              <table className="tt-stack w-full text-sm sm:min-w-[640px]">
                 <thead className="tt-sticky">
                   <tr>
                     <SortHeader label="Day" sortKey="day" sort={slotRows.sort} onSort={slotRows.onSort} />
@@ -839,7 +880,7 @@ function TimetableEditor() {
         </form>
       </Card>
 
-      <Card>
+      <Card id="one-off">
         <CardHeader
           title="One-off changes"
           subtitle="For one date: cancel a class, give it a substitute teacher, change its time, swap two teachers' classes, or add an extra class."

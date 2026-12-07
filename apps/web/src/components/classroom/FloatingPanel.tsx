@@ -508,7 +508,7 @@ function FloatingPanelInner({
           {onClose && (
             <button
               type="button"
-              className="rounded px-1.5 py-0.5 text-[10px] font-bold text-slate-300 hover:bg-white/10"
+              className="inline-flex h-7 w-7 items-center justify-center rounded text-xs font-bold text-slate-300 hover:bg-white/10"
               onClick={onClose}
               aria-label="Close panel"
             >

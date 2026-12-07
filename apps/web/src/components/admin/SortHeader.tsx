@@ -38,7 +38,7 @@ export function SortHeader<K extends string>({
     <th scope="col" aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'} className={cn('px-2 py-2 text-left font-semibold', className)}>
       <button
         type="button"
-        className={cn('sort-head inline-flex items-center gap-1 rounded hover:text-white', active ? 'text-white' : 'text-slate-400')}
+        className={cn('sort-head -my-1.5 inline-flex min-h-[28px] items-center gap-1 rounded hover:text-white', active ? 'text-white' : 'text-slate-400')}
         onClick={() => onSort(sortKey)}
         data-testid={`sort-${sortKey}`}
         title={`Sort by ${label.toLowerCase()}`}

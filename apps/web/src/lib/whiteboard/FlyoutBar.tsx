@@ -171,6 +171,58 @@ export function FlyoutBar({
   const vertical = orient === 'vertical';
   const active = groups.find((g) => g.id === f.open && g.content);
   const btnRefs = useRef(new Map<string, HTMLButtonElement>());
+  // Scroll cues (Dec 7 audit: on a phone in landscape the last tools sat below
+  // the fold with no sign the bar scrolls). Shown only while the list overflows.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useState({ before: false, after: false });
+  const measureMore = useCallback(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const pos = vertical ? el.scrollTop : el.scrollLeft;
+    const max = vertical ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
+    const next = { before: max > 2 && pos > 2, after: max > 2 && pos < max - 2 };
+    setMore((cur) => (cur.before === next.before && cur.after === next.after ? cur : next));
+  }, [vertical]);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measureMore);
+    ro.observe(el);
+    measureMore();
+    return () => ro.disconnect();
+  }, [measureMore, groups.length]);
+  const scrollList = (dir: 1 | -1) => {
+    const el = listRef.current;
+    if (!el) return;
+    const by = Math.max(40, (vertical ? el.clientHeight : el.clientWidth) * 0.7) * dir;
+    el.scrollBy(vertical ? { top: by, behavior: 'smooth' } : { left: by, behavior: 'smooth' });
+  };
+  const cue = (dir: 1 | -1) => (
+    <button
+      type="button"
+      aria-label={dir > 0 ? 'More tools' : 'Earlier tools'}
+      title={dir > 0 ? 'More tools' : 'Earlier tools'}
+      data-testid={dir > 0 ? 'flyout-more-after' : 'flyout-more-before'}
+      onClick={() => scrollList(dir)}
+      style={{
+        flex: '0 0 auto',
+        [vertical ? 'width' : 'height']: '100%',
+        [vertical ? 'height' : 'width']: 22,
+        minWidth: 22,
+        minHeight: 22,
+        border: 0,
+        borderRadius: 6,
+        background: 'rgba(255,255,255,0.08)',
+        color: '#cbd5e1',
+        fontSize: 12,
+        lineHeight: 1,
+        cursor: 'pointer',
+        padding: 0,
+      }}
+    >
+      {vertical ? (dir > 0 ? '▼' : '▲') : dir > 0 ? '▶' : '◀'}
+    </button>
+  );
   const anchor = active ? btnRefs.current.get(active.id) : null;
   // The group list scrolls when the bar is longer than the screen (a phone in
   // landscape); the flyout lines up with the button where it is on screen.
@@ -243,9 +295,14 @@ export function FlyoutBar({
       }}
     >
       {head}
+      {more.before && cue(-1)}
       <div
+        ref={listRef}
         data-flyout-list
-        onScroll={() => f.open && f.close()}
+        onScroll={() => {
+          if (f.open) f.close();
+          measureMore();
+        }}
         style={{
           display: 'flex',
           flexDirection: vertical ? 'column' : 'row',
@@ -291,6 +348,7 @@ export function FlyoutBar({
         </button>
       ))}
       </div>
+      {more.after && cue(1)}
       {tail}
       {active && (
         <div ref={flyRef} role="group" aria-label={active.label} data-flyout-open={active.id} style={flyStyle} {...f.optionProps} onClick={() => f.pick()}>

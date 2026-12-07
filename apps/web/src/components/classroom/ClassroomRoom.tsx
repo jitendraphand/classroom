@@ -3152,7 +3152,7 @@ function RoomInner({
           : 'Waiting for teacher…';
 
     return withDrawing(
-      <div className="stage-fullscreen">
+      <main className="stage-fullscreen">
         <SelectivePublisher
           isTeacher={false}
           canPublishVideo={effectiveCanPublish || !!state?.me?.spotlighted}
@@ -3278,8 +3278,9 @@ function RoomInner({
           </div>
         )}
 
-        {/* Small portrait screens (any device): a hint only, never blocks taps or audio. */}
-        {focus.portrait && viewport.w < 640 && showTeacherScreen && (
+        {/* Small portrait screens (any device): a hint only, never blocks taps or audio.
+            Not while the fullscreen hint is up: they sat on top of each other (Dec 7 audit). */}
+        {focus.portrait && viewport.w < 640 && showTeacherScreen && !(fsGate === 'hint' && !fsHintOff) && (
           <div className="pointer-events-none fixed inset-x-3 top-[6.5rem] z-[30] rounded-xl border border-white/15 bg-black/70 px-3 py-2 text-center text-xs font-semibold text-white backdrop-blur">
             Rotate your phone to landscape for a bigger view
           </div>
@@ -3404,7 +3405,7 @@ function RoomInner({
         </FloatingPanel>
         {unmuteAskEl}
         {cameraAskEl}
-      </div>
+      </main>
     );
   }
 
@@ -3527,11 +3528,12 @@ function RoomInner({
   );
 
   return withDrawing(
-    <div
+    <main
       className="h-dvh-safe max-h-dvh-safe flex flex-col overflow-hidden bg-surface-0/40"
       // Right inset for fixed toasts / banners: clear of the whiteboard meeting bar (Nov 25).
       style={{ ['--wb-bar-right' as string]: wbOpen ? `${MEETING_BAR_PX}px` : '0px' }}
     >
+      <h1 className="sr-only">{state?.name || 'Classroom'}</h1>
       <SelectivePublisher
         isTeacher
         canPublishVideo={effectiveCanPublish}
@@ -4101,7 +4103,7 @@ function RoomInner({
           </div>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 
