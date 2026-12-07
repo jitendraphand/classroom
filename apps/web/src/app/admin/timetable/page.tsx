@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { assignedChoices } from '@/lib/assignedAudience';
-import type { Assignment } from '@/lib/grades';
+import { normalizeGrade, type Assignment } from '@/lib/grades';
 import { CampusSelect, CampusesPicker, DivisionSelect, DivisionsPicker, GradeSelect, defaultCampus, useGradeOptions } from '@/components/admin/GradePickers';
 import { api } from '@/lib/clientFetch';
 import { cn } from '@/lib/cn';
@@ -439,7 +439,8 @@ function TimetableEditor() {
   // Weekly slots: only the chosen teacher's assigned campus / grade / divisions
   // (one-off extra classes below keep every option).
   const slotTeacher = teachers.find((t) => t.id === slotForm.teacherId);
-  const slotChoices = assignedChoices(slotTeacher?.assignments ?? [], slotForm.campuses, slotForm.grade);
+  const masterDivisionsOf = (g: string) => gradeOptions.grades.find((x) => x.name === normalizeGrade(g))?.divisions;
+  const slotChoices = assignedChoices(slotTeacher?.assignments ?? [], slotForm.campuses, slotForm.grade, masterDivisionsOf(slotForm.grade));
   const slotDefaultCampus = slotChoices.campuses.length === 1 ? slotChoices.campuses[0]! : '';
   const allSlots = all?.slots ?? [];
   const slotsForDate = slotsOnDate(allSlots, ov.date);
@@ -737,7 +738,7 @@ function TimetableEditor() {
                 const id = e.target.value;
                 const t = teachers.find((x) => x.id === id);
                 // A new teacher: keep only the audience they are assigned.
-                const keep = assignedChoices(t?.assignments ?? [], slotForm.campuses, slotForm.grade);
+                const keep = assignedChoices(t?.assignments ?? [], slotForm.campuses, slotForm.grade, masterDivisionsOf(slotForm.grade));
                 const campuses = slotForm.campuses.filter((c) => keep.campuses.includes(c));
                 const grade = keep.grades.includes(slotForm.grade) && campuses.length === slotForm.campuses.length ? slotForm.grade : '';
                 setSlotForm({ ...slotForm, teacherId: id, campuses, grade, divisions: grade ? slotForm.divisions : '' });

@@ -25,7 +25,7 @@ import {
   slotActiveOn,
 } from './schedule';
 import { loadSchedule, toSlotLike } from './scheduleService';
-import { audienceUnknownMessage } from './gradeMaster';
+import { audienceUnknownMessage, divisionCampusLookup } from './gradeMaster';
 import { appTimeZone } from './schoolConfig';
 import { effectiveFromForCreate } from './slotEffective';
 import { substituteProblem } from './overrideRules';
@@ -125,7 +125,7 @@ async function validateSlot(
   // Unchanged rows from before this rule are not re-checked.
   if (!existing || !sameAudience(existing, input) || existing.teacherId !== input.teacherId) {
     const assignments = await getTeacherAssignments(teacher.id);
-    if (!canTeachAudience(assignments, audienceCampuses(input), input.grade, input.divisions, input.allDivisions)) {
+    if (!canTeachAudience(assignments, audienceCampuses(input), input.grade, input.divisions, input.allDivisions, await divisionCampusLookup(input.grade))) {
       throw new TimetableError(
         `${teacher.name} is not assigned to ${formatAudienceOf(input)}. Pick from their assigned campus, grade and divisions (Teachers page), or add it as a one-off extra class.`,
         400,

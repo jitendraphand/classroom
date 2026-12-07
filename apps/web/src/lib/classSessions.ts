@@ -1,7 +1,7 @@
 import { academicYearForDate } from './academicYear';
 import type { ClassSession, Room } from '@prisma/client';
 import { prisma } from './db';
-import { audienceUnknownMessage } from './gradeMaster';
+import { audienceUnknownMessage, divisionCampusLookup } from './gradeMaster';
 import { audienceCampuses, audiencesOverlap, canTeachAudience, formatAudienceOf, normalizeGrade, parseCampusList, parseDivisionList } from './grades';
 import { campusUnknownMessage } from './campusMaster';
 import { findOccurrence, occurrencesForDate } from './scheduleService';
@@ -202,7 +202,7 @@ export async function startAdHocClass(
     ? { divisions: [], allDivisions: true }
     : parseDivisionList(input.divisions);
   const assignments = await getTeacherAssignments(teacher.id);
-  if (!canTeachAudience(assignments, campuses, grade, parsed.divisions, parsed.allDivisions)) {
+  if (!canTeachAudience(assignments, campuses, grade, parsed.divisions, parsed.allDivisions, await divisionCampusLookup(grade))) {
     throw new SessionError('You can only start classes for your assigned campus, grades and divisions.', 403);
   }
   for (const c of campuses) {

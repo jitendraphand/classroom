@@ -162,7 +162,7 @@ test('legacy single-campus rows still work (campuses empty)', () => {
   assert.match(mig, /ARRAY\["?campus"?\]/);
 });
 
-test('ad-hoc start: grade → any campuses → divisions offered in every campus', () => {
+test('ad-hoc start: grade → any campuses → each campus\'s own divisions (Dec 7)', () => {
   const choices: AdhocGradeChoice[] = [
     { campus: 'AIRPORTCAMPUS', grade: '7', label: 'Grade 7', whole: true, divisions: [{ name: 'A', label: 'A' }, { name: 'B', label: 'B' }] },
     { campus: 'CITYCAMPUS', grade: '7', label: 'Grade 7', whole: false, divisions: [{ name: 'B', label: 'B' }] },
@@ -171,7 +171,7 @@ test('ad-hoc start: grade → any campuses → divisions offered in every campus
   assert.deepEqual(adhocGrades(choices).map((g) => g.grade), ['7', '10']);
   assert.deepEqual(adhocCampuses(choices, '7').map((c) => c.campus), ['AIRPORTCAMPUS', 'CITYCAMPUS']);
   const both = adhocDivisions(choices, '7', ['AIRPORTCAMPUS', 'CITYCAMPUS']);
-  assert.deepEqual(both.divisions.map((d) => d.name), ['B']);
+  assert.deepEqual(both.divisions.map((d) => d.name), ['A', 'B']);
   assert.equal(both.whole, false);
   assert.equal(adhocDivisions(choices, '7', ['AIRPORTCAMPUS']).whole, true);
   assert.equal(adhocProblem({ campuses: [], grade: '7', all: true, divisions: [] }), 'Choose at least one campus.');

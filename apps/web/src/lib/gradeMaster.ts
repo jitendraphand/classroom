@@ -5,7 +5,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from './db';
 import { normalizeDivision, normalizeGrade } from './grades';
-import { audienceProblem, type MasterGrade, type Usage } from './gradeMasterLogic';
+import { audienceProblem, divisionOnCampuses, type MasterGrade, type Usage } from './gradeMasterLogic';
 import type { GradeStore } from './gradeMasterApi';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -40,6 +40,15 @@ export async function loadMaster(): Promise<MasterGrade[]> {
  * the master list (inactive entries still count, so editing an existing row
  * that uses a deactivated entry keeps working). Empty master list → null.
  */
+/** (campus, division) → does the grade's division exist on that campus? (Dec 7, for canTeachAudience) */
+export async function divisionCampusLookup(grade: string): Promise<(campus: string, division: string) => boolean> {
+  const g = (await loadMaster()).find((x) => x.name === normalizeGrade(grade));
+  return (campus, division) => {
+    const d = g?.divisions.find((x) => x.name === normalizeDivision(division));
+    return !d || divisionOnCampuses(d, [campus]);
+  };
+}
+
 export async function audienceUnknownMessage(grade: string, divisions: string[], allDivisions: boolean) {
   return audienceProblem(await loadMaster(), grade, divisions, allDivisions);
 }

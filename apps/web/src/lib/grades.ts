@@ -177,12 +177,29 @@ export function canTeachAudience(
   campus: string | string[],
   grade: string,
   divisions: string[],
-  allDivisions: boolean
+  allDivisions: boolean,
+  /**
+   * Dec 7: does this division exist on this campus (Grades & divisions)?
+   * Divisions belong to one campus, so with several campuses a division is
+   * only checked where it exists. Default: everywhere (the strict rule).
+   */
+  onCampus: (campus: string, division: string) => boolean = () => true
 ): boolean {
-  // Several campuses: the teacher must be assigned the audience in each one.
   if (Array.isArray(campus)) {
     const list = parseCampusList(campus);
-    return list.length > 0 && list.every((c) => canTeachAudience(assignments, c, grade, divisions, allDivisions));
+    if (!list.length) return false;
+    // All divisions: the whole grade must be assigned on each campus.
+    if (allDivisions || list.length === 1) return list.every((c) => canTeachAudience(assignments, c, grade, divisions, allDivisions));
+    // The grade must be assigned on each campus; each division must be taught
+    // on every chosen campus where it exists, and exist on at least one.
+    const g = normalizeGrade(grade);
+    const divs = [...new Set(divisions.map(normalizeDivision).filter(Boolean))];
+    if (!divs.length) return false;
+    if (!list.every((c) => assignments.some((a) => normalizeCampus(a.campus) === c && normalizeGrade(a.grade) === g))) return false;
+    return divs.every((d) => {
+      const where = list.filter((c) => onCampus(c, d));
+      return where.length > 0 && where.every((c) => canTeachAudience(assignments, c, grade, [d], false));
+    });
   }
   const g = normalizeGrade(grade);
   const c = normalizeCampus(campus);

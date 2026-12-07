@@ -3,8 +3,8 @@
  *
  * Nov 25: a teacher picks ONE grade and any combination of the campuses the
  * admin assigned for that grade, and any combination of its divisions.
- * The server checks the same rule (canTeachAudience over every
- * campus): each chosen division must be assigned in each chosen campus.
+ * The server checks the same rule (canTeachAudience): each chosen division
+ * must be assigned on every chosen campus where it exists (Dec 7).
  */
 export type AdhocGradeChoice = {
   campus: string;
@@ -42,8 +42,8 @@ export function adhocCampuses(choices: readonly AdhocGradeChoice[], grade: strin
 }
 
 /**
- * Divisions the teacher may pick for these campuses: those offered in EVERY
- * chosen campus; "All divisions" only when the whole grade is assigned in each.
+ * Divisions the teacher may pick for these campuses: each chosen campus's own
+ * divisions (Dec 7); "All divisions" only when the whole grade is assigned in each.
  */
 export function adhocDivisions(
   choices: readonly AdhocGradeChoice[],
@@ -52,7 +52,9 @@ export function adhocDivisions(
 ): { divisions: { name: string; label: string }[]; whole: boolean } {
   const rows = choices.filter((c) => c.grade === grade && campuses.includes(c.campus));
   if (!rows.length || rows.length < campuses.length) return { divisions: [], whole: false };
-  const [first, ...rest] = rows;
-  const divisions = first!.divisions.filter((d) => rest.every((r) => r.divisions.some((x) => x.name === d.name)));
+  // Dec 7: divisions belong to one campus, so offer each campus's own
+  // divisions (the server still checks every campus where a division exists).
+  const seen = new Set<string>();
+  const divisions = rows.flatMap((r) => r.divisions).filter((d) => (seen.has(d.name) ? false : (seen.add(d.name), true)));
   return { divisions, whole: rows.every((r) => r.whole) };
 }
