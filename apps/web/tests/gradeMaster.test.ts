@@ -192,18 +192,21 @@ test('delete is blocked (409 + usage + deactivate suggestion) while in use; allo
   assert.equal((await handleDeleteGrade('nope', deps)).status, 404);
 });
 
-test('rename: label always; canonical name only when unused; deactivate always allowed', async () => {
+test('rename: display name always; code only when unused; deactivate always allowed', async () => {
   const { store, grades } = fakeStore([seven(), eight()], { '7': 3, '7|A': 2 });
   const deps = { guard: asAdmin, store };
   assert.equal((await handleUpdateGrade('g7', { label: 'grade 7' }, deps)).status, 200); // same canonical "7"
   assert.equal(grades[0]!.label, 'grade 7');
-  const blocked = await handleUpdateGrade('g7', { label: 'VII' }, deps);
-  assert.equal(blocked.status, 409);
-  assert.match((await blocked.json()).error, /only its display label can change/);
+  // Dec 7: in use, Edit name changes only the display name (code stays "7").
+  assert.equal((await handleUpdateGrade('g7', { label: 'Seventh' }, deps)).status, 200);
+  assert.equal(grades[0]!.name, '7');
+  assert.equal(grades[0]!.label, 'Seventh');
   assert.equal((await handleUpdateGrade('g8', { label: 'VIII' }, deps)).status, 200);
   assert.equal(grades[1]!.name, 'VIII');
   assert.equal((await handleUpdateGrade('g8', { label: '7' }, deps)).status, 409); // clash
-  assert.equal((await handleUpdateDivision('d7a', { label: 'Z' }, deps)).status, 409);
+  assert.equal((await handleUpdateDivision('d7a', { label: 'Zeta' }, deps)).status, 200); // in use: display name only
+  assert.equal(grades[0]!.divisions[0]!.name, 'A');
+  assert.equal(grades[0]!.divisions[0]!.label, 'Zeta');
   assert.equal((await handleUpdateDivision('d7a', { label: 'a' }, deps)).status, 200);
   assert.equal(grades[0]!.divisions[0]!.label, 'a');
   assert.equal((await handleUpdateDivision('d7b', { label: 'Mahaveer' }, deps)).status, 200);

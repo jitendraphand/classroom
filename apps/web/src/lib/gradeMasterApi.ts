@@ -11,6 +11,7 @@ import {
   collectMasterData,
   compareGrades,
   describeUsage,
+  displayNameInput,
   divisionInput,
   gradeInput,
   newGradeSortOrder,
@@ -121,24 +122,22 @@ export async function handleUpdateGrade(id: string, body: unknown, deps: Deps) {
   const b = obj(body);
   const patch: Partial<GradeRow> = {};
   if (b.label !== undefined || b.name !== undefined) {
+    // Dec 7: "Edit name" on a code in use changes only the display name (the
+    // code stays; Change code moves records). An unused code follows the name.
     const input = gradeInput(b.label ?? b.name);
-    if (!input) return err('Enter a grade, e.g. 7 or KG.');
-    if (input.name !== cur.name) {
+    const shown = displayNameInput(b.label ?? b.name);
+    if (!input && !shown) return err('Enter a grade, e.g. 7 or KG.');
+    const usage = await deps.store.gradeUsage(cur.name);
+    if (input && input.name !== cur.name && !inUse(usage)) {
       const master = await deps.store.list();
       if (master.some((x) => x.name === input.name)) return err(`Grade ${input.name} already exists.`, 409);
-      const usage = await deps.store.gradeUsage(cur.name);
-      if (inUse(usage)) {
-        return err(
-          `Grade ${cur.name} is in use (${describeUsage(usage)}), so only its display label can change, not the grade itself ` +
-            `(students and timetable keep "${cur.name}"). To move everything to a new code, use Change code ` +
-            `(old school-app links keep working).`,
-          409,
-          { usage }
-        );
-      }
       patch.name = input.name;
     }
-    patch.label = input.label;
+    patch.label = input && (patch.name || input.name === cur.name) ? input.label : shown!;
+    // The join form also accepts display names: no clash with another grade.
+    const key = normalizeGrade(patch.label);
+    const other = (await deps.store.list()).find((x) => x.id !== id && (x.name === key || normalizeGrade(x.label) === key || (x.aliases ?? []).includes(key)));
+    if (other) return err(`"${patch.label}" is already grade ${other.name}'s code or name. Pick another display name.`, 409);
   }
   if (b.active !== undefined) patch.active = Boolean(b.active);
   if (b.sortOrder !== undefined) {
@@ -196,27 +195,27 @@ export async function handleUpdateDivision(id: string, body: unknown, deps: Deps
   const b = obj(body);
   const patch: Partial<DivisionRow> = {};
   if (b.label !== undefined || b.name !== undefined) {
+    // Dec 7: "Edit name" on a code in use changes only the display name (the
+    // code stays; Change code moves records). An unused code follows the name.
     const input = divisionInput(b.label ?? b.name);
-    if (!input) return err('Enter a division, e.g. A or Mahaveer.');
-    if (input.name !== cur.name) {
+    const shown = displayNameInput(b.label ?? b.name);
+    if (!input && !shown) return err('Enter a division, e.g. A or Mahaveer.');
+    const usage = await deps.store.divisionUsage(cur.gradeName, cur.name);
+    if (input && input.name !== cur.name && !inUse(usage)) {
       const master = await deps.store.list();
       const siblings = master.find((x) => x.id === cur.gradeId)?.divisions ?? [];
       if (siblings.some((d) => d.name === input.name)) {
         return err(`Division ${input.label} already exists in grade ${cur.gradeName}.`, 409);
       }
-      const usage = await deps.store.divisionUsage(cur.gradeName, cur.name);
-      if (inUse(usage)) {
-        return err(
-          `Division ${cur.gradeName}-${cur.label} is in use (${describeUsage(usage)}), so only its display form can change ` +
-            `(e.g. "MAHAVEER" → "Mahaveer"), not the name itself. To move everything to a new code, use Change code ` +
-            `(old school-app links keep working).`,
-          409,
-          { usage }
-        );
-      }
       patch.name = input.name;
     }
-    patch.label = input.label;
+    patch.label = input && (patch.name || input.name === cur.name) ? input.label : shown!;
+    // The join form also accepts display names: no clash with a sibling division.
+    const key = normalizeDivision(patch.label);
+    const sib = ((await deps.store.list()).find((x) => x.id === cur.gradeId)?.divisions ?? []).find(
+      (d) => d.id !== id && (d.name === key || normalizeDivision(d.label) === key || (d.aliases ?? []).includes(key))
+    );
+    if (sib) return err(`"${patch.label}" is already division ${displayDivision(sib.name)}'s code or name in grade ${cur.gradeName}. Pick another display name.`, 409);
   }
   if (b.active !== undefined) patch.active = Boolean(b.active);
   if (b.campuses !== undefined) {

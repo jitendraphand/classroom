@@ -112,6 +112,15 @@ export function gradeInput(raw: unknown): { name: string; label: string } | null
   return { name, label: /^\d+$/.test(label) ? `Grade ${label}` : label };
 }
 
+/**
+ * Dec 7: "Edit name" changes only the display name; the code stays (use
+ * Change code to move records). Any readable text, spaces collapsed.
+ */
+export function displayNameInput(raw: unknown, max = 40): string | null {
+  const s = String(raw ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '').trim().replace(/\s+/g, ' ').slice(0, max);
+  return s ? s : null;
+}
+
 /** Sort position for a new grade: numeric grades go to their number (7 → 70). */
 export function newGradeSortOrder(name: string, existing: { sortOrder: number }[]): number {
   if (/^\d+$/.test(name)) return Number(name) * 10;

@@ -113,9 +113,12 @@ test('campus admin API: add, rename only while unused, delete only while unused'
   assert.equal((await handleCreateCampus({ label: 'North' }, deps)).status, 201);
   assert.equal((await handleCreateCampus({ label: 'north' }, deps)).status, 409, 'duplicate (case-insensitive)');
   assert.equal((await handleCreateCampus({ label: 'all' }, deps)).status, 400);
-  // CC is in use: label may change, code may not; delete refused; deactivate allowed.
+  // CC is in use: display name may change, code may not; delete refused; deactivate allowed.
   assert.equal((await handleUpdateCampus('1', { label: 'Cc ' }, deps)).status, 200);
-  assert.equal((await handleUpdateCampus('1', { label: 'City Centre' }, deps)).status, 409);
+  // Dec 7: in use, Edit name changes only the display name; the code stays CC.
+  assert.equal((await handleUpdateCampus('1', { label: 'City Centre' }, deps)).status, 200);
+  assert.equal(rows[0]!.name, 'CC');
+  assert.equal(rows[0]!.label, 'City Centre');
   assert.equal((await handleDeleteCampus('1', deps)).status, 409);
   assert.equal((await handleUpdateCampus('1', { active: false }, deps)).status, 200);
   assert.equal(rows[0]!.active, false);

@@ -1,3 +1,4 @@
+import { normalizeCampus } from './grades';
 /**
  * Request handling for Admin → Grades & divisions → Campuses, with the store
  * and guard injected so the rules are unit-tested (tests/campus.test.ts).
@@ -5,7 +6,7 @@
  * itself or delete it only while unused, deactivate to hide it from new picks.
  */
 import { campusInput, type MasterCampus } from './campusLogic';
-import { describeUsage, inUse, type Usage } from './gradeMasterLogic';
+import { describeUsage, displayNameInput, inUse, type Usage } from './gradeMasterLogic';
 import type { AdminGuard } from './adminLiveApi';
 
 export interface CampusStore {
@@ -57,23 +58,21 @@ export async function handleUpdateCampus(id: string, body: unknown, deps: Deps) 
   const b = obj(body);
   const patch: Partial<MasterCampus> = {};
   if (b.label !== undefined || b.name !== undefined) {
+    // Dec 7: "Edit name" on a code in use changes only the display name (the
+    // code stays; Change code moves records). An unused code follows the name.
     const input = campusInput(b.label ?? b.name);
-    if (!input) return err('Enter a campus, e.g. CC or North.');
-    if (input.name !== cur.name) {
+    const shown = displayNameInput(b.label ?? b.name);
+    if (!input && !shown) return err('Enter a campus, e.g. CC or North.');
+    const usage = await deps.store.usage(cur.name);
+    if (input && input.name !== cur.name && !inUse(usage)) {
       if (list.some((c) => c.name === input.name)) return err(`Campus ${input.name} already exists.`, 409);
-      const usage = await deps.store.usage(cur.name);
-      if (inUse(usage)) {
-        return err(
-          `Campus ${cur.name} is in use (${describeUsage(usage)}), so only its display label can change, not the campus code ` +
-            `(students and timetable keep "${cur.name}"). To move everything to a new code, use Change code ` +
-            `(old school-app links keep working).`,
-          409,
-          { usage }
-        );
-      }
       patch.name = input.name;
     }
-    patch.label = input.label;
+    patch.label = input && (patch.name || input.name === cur.name) ? input.label : shown!;
+    // The join form also accepts display names: no clash with another campus.
+    const key = normalizeCampus(patch.label);
+    const other = list.find((c) => c.id !== id && (c.name === key || normalizeCampus(c.label) === key || (c.aliases ?? []).includes(key)));
+    if (other) return err(`"${patch.label}" is already campus ${other.name}'s code or name. Pick another display name.`, 409);
   }
   if (b.active !== undefined) patch.active = Boolean(b.active);
   await deps.store.update(id, patch);
