@@ -36,9 +36,25 @@ function Tool({ caption, show, wide, children }: { caption: string; show: boolea
   );
 }
 
+/** Small amber "!" on a mic or camera button the browser blocked (Dec 7). */
+export function BlockedBadge() {
+  return (
+    <span
+      className="pointer-events-none absolute -right-1 -top-1 z-[2] grid h-[18px] w-[18px] place-items-center rounded-full bg-amber-400 text-[11px] font-bold leading-none text-slate-900 ring-2 ring-slate-900"
+      aria-hidden
+      data-testid="media-blocked-badge"
+    >
+      !
+    </span>
+  );
+}
+
 type Props = {
   micOn: boolean;
   camOn: boolean;
+  /** Dec 7: wanted on, but the browser or device blocked it (the button shows off with a "!"; a tap retries). */
+  micBlocked?: boolean;
+  camBlocked?: boolean;
   screenOn: boolean;
   onToggleMic: () => void;
   onToggleCam: () => void;
@@ -108,6 +124,8 @@ type Props = {
 export function Controls({
   micOn,
   camOn,
+  micBlocked = false,
+  camBlocked = false,
   screenOn,
   onToggleMic,
   onToggleCam,
@@ -174,12 +192,14 @@ export function Controls({
           !rail && (isFloat ? 'gap-1' : 'gap-2')
         )}
       >
-        <Tool caption={micLocked ? 'Muted' : micConnecting ? 'Connecting' : 'Mic'} show={captions} wide={wide || !micLocked}>
+        <Tool caption={micLocked ? 'Muted' : micBlocked ? 'Blocked' : micConnecting ? 'Connecting' : 'Mic'} show={captions} wide={wide || !micLocked}>
         <span className="relative inline-flex items-center gap-1" data-mic-send={micOn && !micLocked ? micSend : 'off'}>
-        {micConnecting && (
+        {micConnecting && !micBlocked && (
           // #109: the mic is on but no audio has left yet: wait for the ring to stop.
           <span className="pointer-events-none absolute left-0 top-0 z-[1] h-full aspect-square animate-ping rounded-full border-2 border-amber-300/80" aria-hidden />
         )}
+        <span className="relative inline-flex">
+        {micBlocked && !micLocked && <BlockedBadge />}
         <IconButton
           size={btn}
           data-no-auto-fullscreen
@@ -188,35 +208,41 @@ export function Controls({
               ? mutedNote || 'Muted by teacher'
               : lockReason
                 ? lockReason
+              : micBlocked
+                ? 'Microphone blocked: tap to fix'
               : micOn
                 ? 'Mute microphone'
                 : 'Unmute microphone'
           }
-          active={micOn && !micLocked}
-          danger={!micOn || micLocked}
+          active={micOn && !micLocked && !micBlocked}
+          danger={!micOn || micLocked || micBlocked}
           disabled={micLocked}
           onClick={() => {
             if (micLocked) return;
             onToggleMic();
           }}
         >
-          {micOn && !micLocked ? <IconMic /> : <IconMicOff />}
+          {micOn && !micLocked && !micBlocked ? <IconMic /> : <IconMicOff />}
         </IconButton>
+        </span>
         {!micLocked && <MicOptions isTeacher={!!isTeacher} small={rail} />}
         </span>
         </Tool>
 
-        <Tool caption="Camera" show={captions} wide={wide}>
+        <Tool caption={camBlocked ? 'Blocked' : 'Camera'} show={captions} wide={wide}>
+        <span className="relative inline-flex">
+        {camBlocked && <BlockedBadge />}
         <IconButton
           size={btn}
           data-no-auto-fullscreen
-          label={camOn ? 'Turn camera off' : 'Turn camera on'}
-          active={camOn}
-          danger={!camOn}
+          label={camBlocked ? 'Camera blocked: tap to fix' : camOn ? 'Turn camera off' : 'Turn camera on'}
+          active={camOn && !camBlocked}
+          danger={!camOn || camBlocked}
           onClick={onToggleCam}
         >
-          {camOn ? <IconCam /> : <IconCamOff />}
+          {camOn && !camBlocked ? <IconCam /> : <IconCamOff />}
         </IconButton>
+        </span>
         </Tool>
 
         {onCycleVideoPanel && (

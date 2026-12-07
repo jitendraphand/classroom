@@ -73,6 +73,9 @@ export type TeacherShareHudProps = {
   hostWindow: Window | null;
   admitted: RosterEntry[];
   teacherMicOn: boolean;
+  /** Dec 7: blocked by the browser or device: shows off with a "!", a click retries. */
+  teacherMicBlocked?: boolean;
+  teacherCamBlocked?: boolean;
   onToggleTeacherMic: () => void;
   onStopSharing: () => void;
   chatUnread: number;
@@ -403,6 +406,8 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
     hostWindow,
     admitted,
     teacherMicOn,
+    teacherMicBlocked = false,
+    teacherCamBlocked = false,
     onToggleTeacherMic,
     onStopSharing,
     chatUnread,
@@ -608,12 +613,14 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             type="button"
             className="tsh-btn"
             data-testid="hud-mic"
-            aria-pressed={!teacherMicOn}
+            aria-pressed={!teacherMicOn || teacherMicBlocked}
             onClick={onToggleTeacherMic}
-            aria-label={teacherMicOn ? 'Mute mic' : 'Unmute mic'}
-            title={teacherMicOn ? 'Mute mic' : 'Unmute mic'}
+            aria-label={teacherMicBlocked ? 'Microphone blocked: click to fix' : teacherMicOn ? 'Mute mic' : 'Unmute mic'}
+            title={teacherMicBlocked ? 'Microphone blocked: click to fix' : teacherMicOn ? 'Mute mic' : 'Unmute mic'}
+            style={teacherMicBlocked ? { position: 'relative' } : undefined}
           >
-            {teacherMicOn ? <IconMic size={15} /> : <IconMicOff size={15} />}
+            {teacherMicOn && !teacherMicBlocked ? <IconMic size={15} /> : <IconMicOff size={15} />}
+            {teacherMicBlocked && <HudBlockedBadge />}
           </button>
         );
       case 'cam':
@@ -622,12 +629,14 @@ export function TeacherShareHud(props: TeacherShareHudProps) {
             type="button"
             className="tsh-btn"
             data-testid="hud-cam"
-            aria-pressed={!teacherCamOn}
+            aria-pressed={!teacherCamOn || teacherCamBlocked}
             onClick={onToggleTeacherCam}
-            aria-label={teacherCamOn ? 'Turn your camera off' : 'Turn your camera on'}
-            title={teacherCamOn ? 'Your camera is on. Click to turn it off' : 'Your camera is off. Click to turn it on'}
+            aria-label={teacherCamBlocked ? 'Camera blocked: click to fix' : teacherCamOn ? 'Turn your camera off' : 'Turn your camera on'}
+            title={teacherCamBlocked ? 'Camera blocked: click to fix' : teacherCamOn ? 'Your camera is on. Click to turn it off' : 'Your camera is off. Click to turn it on'}
+            style={teacherCamBlocked ? { position: 'relative' } : undefined}
           >
-            {teacherCamOn ? <IconCam size={15} /> : <IconCamOff size={15} />}
+            {teacherCamOn && !teacherCamBlocked ? <IconCam size={15} /> : <IconCamOff size={15} />}
+            {teacherCamBlocked && <HudBlockedBadge />}
           </button>
         ) : null;
       case 'video':
@@ -856,4 +865,15 @@ export function InlineShareDock({
   );
 }
 
-
+/** Blocked "!" for the share toolbar (inline styles: it can render in its own window). */
+function HudBlockedBadge() {
+  return (
+    <span
+      aria-hidden
+      data-testid="media-blocked-badge"
+      style={{ position: 'absolute', right: -3, top: -3, width: 14, height: 14, borderRadius: 7, background: '#fbbf24', color: '#0f172a', font: '700 10px/14px system-ui, sans-serif', textAlign: 'center', pointerEvents: 'none' }}
+    >
+      !
+    </span>
+  );
+}

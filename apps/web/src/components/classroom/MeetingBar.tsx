@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { notifyFloatBounds } from './FloatingPanel';
 import { IconCam, IconCamOff, IconChat, IconMic, IconMicOff, IconScreen, IconUsers, IconVideo } from '@/components/ui/Icons';
 import { FlyoutBar, barBtn, type FlyoutGroup } from '@/lib/whiteboard/FlyoutBar';
+import { BlockedBadge } from './Controls';
 import { MEETING_BAR_PX, focusAlertDanger, peopleBadgeCount } from '@/lib/shareChrome';
 
 export type MeetingPerson = { id: string; displayName: string };
@@ -20,6 +21,8 @@ export function WhiteboardMeetingBar({
   onToggleMic,
   camOn,
   onToggleCam,
+  micBlocked = false,
+  camBlocked = false,
   chatUnread,
   chatOpen,
   onToggleChat,
@@ -37,6 +40,9 @@ export function WhiteboardMeetingBar({
   onToggleMic: () => void;
   camOn: boolean;
   onToggleCam: () => void;
+  /** Dec 7: blocked by the browser or device: shows off, a tap retries. */
+  micBlocked?: boolean;
+  camBlocked?: boolean;
   chatUnread: number;
   chatOpen: boolean;
   onToggleChat: () => void;
@@ -64,16 +70,17 @@ export function WhiteboardMeetingBar({
   const groups: FlyoutGroup[] = [
     {
       id: 'mic',
-      label: micOn ? 'Mute microphone' : 'Unmute microphone',
-      icon: ic(micOn ? <IconMic size={18} /> : <IconMicOff size={18} />),
-      danger: !micOn,
+      label: micBlocked ? 'Microphone blocked: tap to fix' : micOn ? 'Mute microphone' : 'Unmute microphone',
+      icon: ic(micBlocked ? <span className="relative inline-flex"><IconMicOff size={18} /><BlockedBadge /></span> : micOn ? <IconMic size={18} /> : <IconMicOff size={18} />),
+      danger: !micOn || micBlocked,
       onClick: onToggleMic,
       testId: 'wbm-mic',
     },
     {
       id: 'cam',
-      label: camOn ? 'Turn camera off' : 'Turn camera on',
-      icon: ic(camOn ? <IconCam size={18} /> : <IconCamOff size={18} />),
+      label: camBlocked ? 'Camera blocked: tap to fix' : camOn ? 'Turn camera off' : 'Turn camera on',
+      icon: ic(camBlocked ? <span className="relative inline-flex"><IconCamOff size={18} /><BlockedBadge /></span> : camOn ? <IconCam size={18} /> : <IconCamOff size={18} />),
+      danger: camBlocked,
       onClick: onToggleCam,
       testId: 'wbm-cam',
     },

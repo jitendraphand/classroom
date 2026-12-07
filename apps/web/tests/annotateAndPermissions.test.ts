@@ -39,8 +39,13 @@ test('permission retry asks the browser straight from the tap', () => {
   assert.ok(body.indexOf('getUserMedia') > 0 && body.indexOf('getUserMedia') < body.indexOf('await'));
   assert.match(body, /afterTap: true/);
   const room = classroomViewSource();
-  assert.equal((room.match(/requestPermissionFromTap\('camera'\)/g) || []).length, 2);
-  assert.equal((room.match(/requestPermissionFromTap\('microphone'\)/g) || []).length, 2);
+  // Dec 7: one shared retry per device, used by both banners and by tapping a blocked button.
+  assert.equal((room.match(/requestPermissionFromTap\('camera'\)/g) || []).length, 1);
+  assert.equal((room.match(/requestPermissionFromTap\('microphone'\)/g) || []).length, 1);
+  assert.equal((room.match(/onRetryCamera=\{retryCamera\}/g) || []).length, 2);
+  assert.equal((room.match(/onRetryMic=\{retryMic\}/g) || []).length, 2);
+  assert.match(room, /if \(camBlocked\) \{\s*retryCamera\(\);/);
+  assert.match(room, /if \(micBlocked\) return retryMic\(\);/);
 });
 
 test('in-app browsers (school app, WhatsApp, Instagram…) get "open in Chrome/Safari", not browser settings', async () => {

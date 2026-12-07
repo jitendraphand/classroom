@@ -19,6 +19,8 @@ export type MediaErrorKind =
 export type PermissionBrowserKind =
   | 'chrome-android'
   | 'ios-safari'
+  /** Chrome (or Edge) on iPhone / iPad (Dec 7: Chrome is the recommended browser; its steps differ from Safari's). */
+  | 'ios-chrome'
   | 'desktop-chromium'
   | 'firefox'
   | 'safari-mac'
@@ -57,7 +59,7 @@ export function detectPermissionBrowser(ua: string, maxTouchPoints = 0): Permiss
   if (isInAppBrowser(ua)) return 'in-app';
   const isIOS =
     /iPhone|iPad|iPod|CriOS|FxiOS/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1);
-  if (isIOS) return 'ios-safari';
+  if (isIOS) return /CriOS|EdgiOS/i.test(ua) ? 'ios-chrome' : 'ios-safari';
   if (/Android/i.test(ua) && /Chrome|Chromium|EdgA|SamsungBrowser/i.test(ua)) return 'chrome-android';
   if (/Firefox|FxiOS/i.test(ua)) return 'firefox';
   if (/Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua)) return 'safari-mac';
@@ -72,9 +74,11 @@ export function permissionDeniedHint(media: MediaKind, browser: PermissionBrowse
   // the device settings never shows a popup either).
   switch (browser) {
     case 'in-app':
-      return `This app's built-in browser cannot use the ${label.toLowerCase()}. Open the class link in Chrome (Android) or Safari (iPhone/iPad): use the app's ⋮ or share menu → "Open in browser".`;
+      return `This app's built-in browser cannot use the ${label.toLowerCase()}. Open the class link in Chrome (on iPhone/iPad, Chrome or Safari): use the app's ⋮ or share menu → "Open in Chrome" or "Open in browser".`;
     case 'chrome-android':
       return `Tap the tune/lock icon to the left of the address bar → Permissions → ${label} → Allow (or "Reset permissions"). If it is already allowed: Android Settings → Apps → Chrome → Permissions → ${label} → Allow. Then tap Try again.`;
+    case 'ios-chrome':
+      return `Open the Settings app → Chrome (newer iOS: Apps → Chrome; for Edge: Edge) → turn on ${label}. Then reload this page and tap Try again. If Chrome asks again, tap Allow.`;
     case 'ios-safari':
       return `Tap "aA" in the address bar → Website Settings → ${label} → Allow. Also check Settings → Safari → ${label} → Allow (or Settings → Chrome → ${label} for Chrome). Then tap Try again.`;
     case 'desktop-chromium':
@@ -174,7 +178,7 @@ function buildMediaIssueInner(opts: {
           ? 'Your teacher unmuted you. Tap below to allow your microphone without leaving class.'
           : `Tap below to allow ${lower} access. You stay in the class either way.`,
       hint:
-        kind === 'denied' || browser === 'ios-safari'
+        kind === 'denied' || browser === 'ios-safari' || browser === 'ios-chrome'
           ? permissionDeniedHint(opts.media, browser)
           : `Tap Allow when your browser asks for ${lower} access.`,
       canRetry: true,

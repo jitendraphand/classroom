@@ -2765,7 +2765,34 @@ function RoomInner({
     setCamRetryTick((t) => t + 1);
     setCamOn(true);
   }, []);
+  // Dec 7: wanted on but blocked (browser, device or another app): the buttons
+  // show it as off with a "!", and a tap asks again from that tap instead of
+  // silently switching it off.
+  const camBlocked = camOn && !!camIssue;
+  const micBlocked = micOn && !!micIssue;
+  const retryCamera = useCallback(() => {
+    // Ask straight from this tap (lib/permissions requestPermissionFromTap).
+    void requestPermissionFromTap('camera').then((r) => {
+      if (!r.ok) return setCamIssue(r.issue);
+      setCamIssue(null);
+      setCamOn(true);
+      setCamRetryTick((t) => t + 1);
+    });
+  }, []);
+  const retryMic = useCallback(() => {
+    primeVoiceAudio(isTeacher);
+    void requestPermissionFromTap('microphone').then((r) => {
+      if (!r.ok) return setMicIssue(r.issue);
+      setMicIssue(null);
+      setMicOn(true);
+      setMicRetryTick((t) => t + 1);
+    });
+  }, [isTeacher]);
   const toggleCameraWithChoice = useCallback(() => {
+    if (camBlocked) {
+      retryCamera();
+      return;
+    }
     if (camOn) {
       setCamIssue(null);
       setCamOn(false);
@@ -2778,7 +2805,7 @@ function RoomInner({
         turnCameraOn();
       }
     });
-  }, [camOn, turnCameraOn]);
+  }, [camOn, camBlocked, retryCamera, turnCameraOn]);
   // Unmute requests (Dec 3, #105): server-originated packets only.
   const meIdRef = useRef<string | null>(null);
   meIdRef.current = state?.me?.id ?? null;
@@ -2907,9 +2934,12 @@ function RoomInner({
   const controlsProps = {
     micOn: micOn && !effectiveMuted,
     camOn,
+    micBlocked: micBlocked && !effectiveMuted,
+    camBlocked,
     screenOn,
     onToggleMic: () => {
       if ((effectiveMuted || micLockedNoTeacher) && !isTeacher) return;
+      if (micBlocked) return retryMic();
       const turningOff = micOn;
       // In the click itself: Safari starts audio processing only from a tap.
       if (!turningOff) {
@@ -3222,24 +3252,8 @@ function RoomInner({
             camOn ? camIssue : null,
             micOn || micIssue?.kind === 'denied' ? micIssue : null,
           ].filter((x): x is MediaAccessIssue => !!x)}
-          onRetryCamera={() => {
-            // Ask straight from this tap (lib/permissions requestPermissionFromTap).
-            void requestPermissionFromTap('camera').then((r) => {
-              if (!r.ok) return setCamIssue(r.issue);
-              setCamIssue(null);
-              setCamOn(true);
-              setCamRetryTick((t) => t + 1);
-            });
-          }}
-          onRetryMic={() => {
-            primeVoiceAudio(false);
-            void requestPermissionFromTap('microphone').then((r) => {
-              if (!r.ok) return setMicIssue(r.issue);
-              setMicIssue(null);
-              setMicOn(true);
-              setMicRetryTick((t) => t + 1);
-            });
-          }}
+          onRetryCamera={retryCamera}
+          onRetryMic={retryMic}
           onDismissCamera={() => setCamIssue(null)}
           onDismissMic={() => setMicIssue(null)}
         />
@@ -3482,7 +3496,10 @@ function RoomInner({
               reconnecting: !!p.reconnecting || reconnectingIds.has(p.livekitIdentity),
             }))}
             teacherMicOn={micOn && !effectiveMuted}
+            teacherMicBlocked={micBlocked && !effectiveMuted}
+            teacherCamBlocked={camBlocked}
             onToggleTeacherMic={() => {
+              if (micBlocked) return retryMic();
               if (!micOn) {
                 primeVoiceAudio(true);
                 setMicIssue(null);
@@ -3494,6 +3511,7 @@ function RoomInner({
             }}
             teacherCamOn={camOn}
             onToggleTeacherCam={() => {
+              if (camBlocked) return retryCamera();
               if (!camOn) {
                 setCamIssue(null);
                 setCamRetryTick((t) => t + 1);
@@ -3731,24 +3749,8 @@ function RoomInner({
           camOn ? camIssue : null,
           micOn ? micIssue : null,
         ].filter((x): x is MediaAccessIssue => !!x)}
-        onRetryCamera={() => {
-          // Ask straight from this tap (lib/permissions requestPermissionFromTap).
-          void requestPermissionFromTap('camera').then((r) => {
-            if (!r.ok) return setCamIssue(r.issue);
-            setCamIssue(null);
-            setCamOn(true);
-            setCamRetryTick((t) => t + 1);
-          });
-        }}
-        onRetryMic={() => {
-          primeVoiceAudio(true);
-          void requestPermissionFromTap('microphone').then((r) => {
-            if (!r.ok) return setMicIssue(r.issue);
-            setMicIssue(null);
-            setMicOn(true);
-            setMicRetryTick((t) => t + 1);
-          });
-        }}
+        onRetryCamera={retryCamera}
+        onRetryMic={retryMic}
         onDismissCamera={() => setCamIssue(null)}
         onDismissMic={() => setMicIssue(null)}
       />
@@ -3979,7 +3981,10 @@ function RoomInner({
       {isTeacher && wbOpen && (
         <WhiteboardMeetingBar
           micOn={micOn && !effectiveMuted}
+          micBlocked={micBlocked && !effectiveMuted}
+          camBlocked={camBlocked}
           onToggleMic={() => {
+            if (micBlocked) return retryMic();
             if (!micOn) {
               primeVoiceAudio(isTeacher);
               setMicIssue(null);
