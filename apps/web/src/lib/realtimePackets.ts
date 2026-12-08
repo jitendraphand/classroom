@@ -123,12 +123,15 @@ export function applyDrawAllowPush<
 export function applyHandPush<
   T extends {
     me: { id: string; handRaised?: boolean } | null;
-    admitted: { id: string; handRaised?: boolean }[];
+    admitted?: { id: string; handRaised?: boolean }[];
     raisedHands?: string[];
   },
 >(state: T, participantId: string, raised: boolean): T {
   const me = state.me?.id === participantId ? { ...state.me, handRaised: raised } : state.me;
-  const admitted = state.admitted.map((p) => (p.id === participantId ? { ...p, handRaised: raised } : p));
+  // Dec 8 class night: 5 crash reports ("e.admitted.map") came from a hand
+  // signal arriving while the page held a state without the roster (a
+  // partial or error /state). Never assume the list is there.
+  const admitted = (state.admitted ?? []).map((p) => (p.id === participantId ? { ...p, handRaised: raised } : p));
   const set = new Set(state.raisedHands ?? admitted.filter((p) => p.handRaised).map((p) => p.id));
   if (raised) set.add(participantId);
   else set.delete(participantId);
@@ -138,12 +141,12 @@ export function applyHandPush<
 export function applyDrawReqPush<
   T extends {
     me: { id: string; drawRequested?: boolean } | null;
-    admitted: { id: string; drawRequested?: boolean }[];
+    admitted?: { id: string; drawRequested?: boolean }[];
     drawRequestCount?: number;
   },
 >(state: T, participantId: string, on: boolean): T {
   const me = state.me?.id === participantId ? { ...state.me, drawRequested: on } : state.me;
-  const admitted = state.admitted.map((p) => (p.id === participantId ? { ...p, drawRequested: on } : p));
+  const admitted = (state.admitted ?? []).map((p) => (p.id === participantId ? { ...p, drawRequested: on } : p));
   return { ...state, me, admitted, drawRequestCount: admitted.filter((p) => p.drawRequested).length };
 }
 
