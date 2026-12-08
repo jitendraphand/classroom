@@ -100,7 +100,8 @@ test('unmuted students may publish camera for the teacher pop-up; others need sa
   const open = classroomGrant({ roomName: 'r', role: 'STUDENT', mutedByTeacher: false, micLocked: false, allowCamera: false } as Parameters<typeof classroomGrant>[0]);
   assert.ok((open.canPublishSources ?? []).length >= 2, 'unmuted: mic + camera');
   const muted = classroomGrant({ roomName: 'r', role: 'STUDENT', mutedByTeacher: true, micLocked: false, allowCamera: false } as Parameters<typeof classroomGrant>[0]);
-  assert.equal(muted.canPublish, false);
+  // Dec 9 (Part G): camera stays in the grant; a server mute holds it off the page.
+  assert.equal(muted.canPublishSources?.length, 1, 'muted: camera source only, no mic');
 });
 
 test('no speaking pop-up (Dec 1): speaking students get a tile first in the videos panel', () => {

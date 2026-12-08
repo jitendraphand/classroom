@@ -36,7 +36,7 @@ import { delayedVideoTrack } from '@/lib/videoDelay';
 export const AV_STREAM = 'av';
 import { cameraProfile, studentCamera, teacherCamera } from '@/lib/videoQuality';
 import { withNegotiationRetry } from '@/lib/joinPacingLogic';
-import { enqueueLocalPublish, micLeaking, resumeMic, safeStop, silenceMutedMic, unpublishThenStop } from './localPublish';
+import { enqueueLocalPublish, micLeaking, micStillPublished, releaseMutedMic, releasedMics, resumeMic, safeStop, silenceMutedMic, unpublishThenStop } from './localPublish';
 import { waitForVisibleNow } from '@/lib/mediaVisibility';
 import { micPublishAllowed, ownMicCurrent } from '@/lib/audioPolicy';
 import {
@@ -381,41 +381,92 @@ export function SelectivePublisher({
     };
   }, [room, isTeacher]);
 
+  // Dec 9 (Part G): a student's camera publication is KEPT across page turns,
+  // sample changes and camera standby. It is paused (nothing sent) or its
+  // picture swapped in place (replaceTrack), never unpublished and published
+  // again. Each new publication adds lines to every subscriber's session
+  // description, and on Dec 8 that churn grew the teacher's resume message past
+  // LiveKit's 2 MiB limit, so resumes failed and the teacher dropped. Only
+  // turning the camera off (or the SFU dropping it) ends the publication.
+  const canSendRef = useRef(canPublishVideo);
+  canSendRef.current = canPublishVideo;
   useEffect(() => {
     if (!localParticipant || !room) return;
     void permTick;
     const gen = ++videoGen.current;
-    const source = camDesired && canPublishVideo ? previewTrack : null;
     const participant = localParticipant;
+    const live = previewTrack && previewTrack.readyState === 'live' ? previewTrack : null;
 
     void enqueueLocalPublish(async () => {
       if (gen !== videoGen.current) return;
 
-      const current = camTrackRef.current;
-      const published = participant.getTrackPublication(Track.Source.Camera);
-      if (
-        source &&
-        current &&
-        camSourceRef.current === source &&
-        published?.track === current
-      ) {
-        return; // Already publishing a clone of this preview.
-      }
-
-      // Anything else: drop the old clone first (the preview keeps running).
-      if (current) {
+      let current = camTrackRef.current;
+      // The SFU dropped our publication (reconnect, revoked grant): start over.
+      if (current && participant.getTrackPublication(Track.Source.Camera)?.track !== current) {
         camTrackRef.current = null;
         camSourceRef.current = null;
-        await unpublishThenStop(participant, current);
+        safeStop(current);
+        current = null;
       }
-      if (!source || source.readyState !== 'live') return;
-      if (gen !== videoGen.current) return;
 
-      const clone = source.clone();
-      // Desktops: hold the camera back as long as noise removal holds the
-      // microphone back, so they reach students in step (lib/videoDelay).
-      const delayed = isMobileOs(navigator.userAgent || '', navigator.maxTouchPoints || 0) ? null : delayedVideoTrack(clone, voiceDelayMs);
-      const track = new LocalVideoTrack(delayed ?? clone, undefined, true);
+      if (!camDesired) {
+        if (current) {
+          camTrackRef.current = null;
+          camSourceRef.current = null;
+          await unpublishThenStop(participant, current);
+        }
+        return;
+      }
+
+      const wrap = (src: MediaStreamTrack) => {
+        const clone = src.clone();
+        // Desktops: hold the camera back as long as noise removal holds the
+        // microphone back, so they reach students in step (lib/videoDelay).
+        const delayed = isMobileOs(navigator.userAgent || '', navigator.maxTouchPoints || 0) ? null : delayedVideoTrack(clone, voiceDelayMs);
+        return delayed ?? clone;
+      };
+
+      if (current) {
+        if (!live) {
+          // Camera standby (device closed): keep the publication, muted.
+          if (camSourceRef.current) {
+            camSourceRef.current = null;
+            try {
+              current.mediaStreamTrack.stop();
+            } catch {
+              /* already stopped */
+            }
+            await current.mute().catch(() => undefined);
+          }
+          return;
+        }
+        if (camSourceRef.current !== live) {
+          const old = current.mediaStreamTrack;
+          try {
+            await current.replaceTrack(wrap(live), true);
+          } catch (e) {
+            console.warn('camera swap', e);
+            camTrackRef.current = null;
+            camSourceRef.current = null;
+            await unpublishThenStop(participant, current);
+            if (gen === videoGen.current) setPermTick((n) => n + 1);
+            return;
+          }
+          try {
+            old.stop();
+          } catch {
+            /* already stopped */
+          }
+          camSourceRef.current = live;
+        }
+        if (gen !== videoGen.current) return;
+        await applyCamSend(current, isTeacher || canSendRef.current);
+        return;
+      }
+
+      // First publication: only once the camera is live and allowed now.
+      if (!live || !canPublishVideo) return;
+      const track = new LocalVideoTrack(wrap(live), undefined, true);
       try {
         // Retry a negotiation timeout (join waves) instead of giving up the camera.
         const camOpts =
@@ -451,30 +502,38 @@ export function SelectivePublisher({
         return;
       }
       camTrackRef.current = track;
-      camSourceRef.current = source;
-      if (!isTeacher && !camWantedRef.current) await track.pauseUpstream().catch(() => undefined);
+      camSourceRef.current = live;
+      await applyCamSend(track, isTeacher || canSendRef.current);
     });
+    // applyCamSend reads refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canPublishVideo, camDesired, previewTrack, localParticipant, room, isTeacher, permTick]);
 
   // Cameras on demand: pause / resume the published track (no renegotiation).
+  // Students send only while wanted AND on the teacher's page (or spotlighted).
   const camWantedRef = useRef(camWanted);
   camWantedRef.current = camWanted;
+  const applyCamSend = async (track: LocalVideoTrack, allowed: boolean) => {
+    try {
+      // A server mute (camera left the page) is undone once it is back.
+      if (allowed && track.isMuted && track.mediaStreamTrack.readyState === 'live') await track.unmute();
+      if (isTeacher) return;
+      const send = allowed && camWantedRef.current;
+      if (send && track.isUpstreamPaused) await track.resumeUpstream();
+      else if (!send && !track.isUpstreamPaused) await track.pauseUpstream();
+    } catch (e) {
+      console.warn('camera on demand', e);
+    }
+  };
   useEffect(() => {
     if (isTeacher || !localParticipant) return;
     void enqueueLocalPublish(async () => {
       const track = camTrackRef.current;
-      if (!track) return;
-      try {
-        if (camWantedRef.current) {
-          if (track.isUpstreamPaused) await track.resumeUpstream();
-        } else if (!track.isUpstreamPaused) {
-          await track.pauseUpstream();
-        }
-      } catch (e) {
-        console.warn('camera on demand', e);
-      }
+      if (!track || !camSourceRef.current) return;
+      await applyCamSend(track, canSendRef.current);
     });
-  }, [camWanted, isTeacher, localParticipant]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camWanted, canPublishVideo, isTeacher, localParticipant]);
 
   // Unmount: stop the published clone (the preview stream is stopped by its owner).
   useEffect(() => {
@@ -534,7 +593,8 @@ export function SelectivePublisher({
       const want = micDesired && !mutedByTeacher;
       // Our track is no longer the live published mic (SFU unpublished it on a
       // grant change, or the device ended it): drop it, publish fresh below.
-      if (micTrackRef.current && !ownMicCurrent(micTrackRef.current, participant.getTrackPublication(Track.Source.Microphone)?.track)) {
+      const pubMic = participant.getTrackPublication(Track.Source.Microphone)?.track;
+      if (micTrackRef.current && !ownMicCurrent(micTrackRef.current, pubMic) && !micStillPublished(micTrackRef.current, pubMic)) {
         const stale = micTrackRef.current;
         micTrackRef.current = null;
         await unpublishThenStop(participant, stale);
@@ -549,18 +609,23 @@ export function SelectivePublisher({
       if (!want) {
         onMicIssueRef.current?.(null);
         micSendOff();
-        // Self-mute on a computer: keep the published mic, just muted, so the
-        // next unmute is instant (lib/micWarm). Nothing is sent while muted.
+        // Self-mute keeps the published mic, muted (nothing is sent):
+        // - computers keep the device open, so the next unmute is instant
+        //   (lib/micWarm);
+        // - phones and tablets release the device (no call audio mode) but
+        //   keep the publication, so unmuting adds no new track (Part G).
+        // A teacher mute takes the grant away; that track goes as before.
         const warm = micTrackRef.current;
-        if (
-          warm &&
-          keepMicWarmOnMute({
-            mutedByTeacher,
-            ua: typeof navigator !== 'undefined' ? navigator.userAgent || '' : '',
-            maxTouchPoints: typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0,
-          })
-        ) {
-          await silenceMutedMic(warm);
+        if (warm && !mutedByTeacher) {
+          const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+          const maxTouchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0;
+          if (keepMicWarmOnMute({ mutedByTeacher, ua, maxTouchPoints })) {
+            await silenceMutedMic(warm);
+          } else if (!releasedMics.has(warm)) {
+            await releaseMutedMic(warm);
+            // Mic closed: iPhone/iPad back to loudspeaker media playback.
+            audioSessionForMic(false);
+          }
           if (warm.isMuted) return;
         }
         const track = micTrackRef.current;
@@ -679,11 +744,24 @@ export function SelectivePublisher({
         // publication it would open a second, untracked mic). A server-side
         // mute (teacher muted, then allowed again) is undone here.
         const mine = micTrackRef.current;
+        if (mine && releasedMics.has(mine)) {
+          // Re-opening a released mic: iPhone/iPad only while visible (#113).
+          if (waitForVisibleNow()) return;
+          audioSessionForMic(true);
+        }
         if (mine) await resumeMic(mine);
         // "Connecting…" on the mic until packets really leave.
         if (mine && !cancelled) watchMicSend(mine, unmuteAtRef.current || performance.now());
       } catch (e) {
         console.warn('mic unmute', e);
+        // A released mic that cannot re-open in place: publish a fresh one.
+        const mine = micTrackRef.current;
+        if (mine && releasedMics.has(mine) && !cancelled) {
+          micTrackRef.current = null;
+          releasedMics.delete(mine);
+          await unpublishThenStop(participant, mine);
+          if (!cancelled) setPermTick((n) => n + 1);
+        }
       }
     });
     return () => {

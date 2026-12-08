@@ -132,8 +132,39 @@ export function micLeaking(track: LocalAudioTrack | null | undefined): boolean {
   return !!track.sender?.track;
 }
 
-/** Undo silenceMutedMic: send the (processed) mic again and unmute. */
+/**
+ * Phones and tablets (Dec 9, Part G): self-mute keeps the publication but
+ * releases the microphone device (LiveKit stop-on-mute), so the phone leaves
+ * call audio mode exactly as before, without unpublishing. The next unmute
+ * re-opens the device inside the SAME publication (no new track: before,
+ * every phone unmute published a new track, which grew every subscriber's
+ * session description; see docs/CURRENT_STATE.md "Media").
+ */
+export async function releaseMutedMic(track: LocalAudioTrack | null | undefined): Promise<void> {
+  if (!track) return;
+  track.stopOnMute = true;
+  await silenceMutedMic(track);
+  releasedMics.add(track);
+}
+
+/** Mics muted with their device released (see releaseMutedMic). */
+export const releasedMics = new WeakSet<LocalAudioTrack>();
+
+/** Undo silenceMutedMic / releaseMutedMic: send the (processed) mic again and unmute. */
 export async function resumeMic(track: LocalAudioTrack): Promise<void> {
+  if (releasedMics.has(track)) {
+    // Re-open the device first, then put it back on the sender.
+    if (track.isMuted) await track.unmute();
+    if (track.isUpstreamPaused) await track.resumeUpstream();
+    track.stopOnMute = false;
+    releasedMics.delete(track);
+    return;
+  }
   if (track.isUpstreamPaused) await track.resumeUpstream();
   if (track.isMuted) await track.unmute();
+}
+
+/** Our mic is still the published one; a released (muted, device closed) mic counts. */
+export function micStillPublished(track: LocalAudioTrack, published: unknown): boolean {
+  return published === track && releasedMics.has(track) && track.isMuted;
 }

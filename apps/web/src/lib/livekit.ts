@@ -154,7 +154,11 @@ export function classroomGrant(input: ParticipantGrantInput) {
   const sources = isTeacher
     ? publishSourcesFor({ allowCamera: true, allowMic: true, allowScreen: true })
     : publishSourcesFor({
-        allowCamera: studentCameraAllowed({ inSample: input.allowCamera ?? false, unmuted: input.mutedByTeacher === false && !input.micLocked }),
+        // Always granted (Dec 9, Part G): who may SEND video is enforced by a
+        // server mute (tracksToMute), not by taking the source away, which
+        // makes livekit-client unpublish and republish the camera on every
+        // page turn (session-description growth; see studentGrantSources).
+        allowCamera: true,
         allowMic: studentMicAllowed({
           mutedByTeacher: !!input.mutedByTeacher && !input.ruleMicAllowed,
           teacherPresent: !input.micLocked,
@@ -407,7 +411,24 @@ export function effectiveStudentSources(
     unmuted: req.allowMic && ctx.teacherPresent,
     observerActive: !!ctx.observerActive,
   });
-  return { allowCamera, allowMic, sources: publishSourcesFor({ allowCamera, allowMic }) };
+  return { allowCamera, allowMic, sources: studentGrantSources(allowMic) };
+}
+
+/**
+ * A student's grant: the camera source is always in it, the mic only when
+ * allowed (mic privacy stays enforced by the grant).
+ *
+ * Why the camera is always granted (Dec 9, Part G): removing CAMERA from
+ * `canPublishSources` makes livekit-client unpublish the camera at once, and
+ * re-granting it makes the student publish a NEW track. On Dec 8 page turns
+ * did that ~3,600 times; every new track adds session-description lines on
+ * every subscriber, and the teacher's resume message passed LiveKit's 2 MiB
+ * signal limit, so resumes failed. A student off the page is now held by a
+ * server mute (`tracksToMute`) and pauses its own upstream; the publication
+ * and its m-line are reused when the student comes back.
+ */
+export function studentGrantSources(allowMic: boolean): TrackSource[] {
+  return publishSourcesFor({ allowCamera: true, allowMic });
 }
 
 /** Published tracks (from a ParticipantInfo) that the new permissions no longer allow. */

@@ -60,7 +60,10 @@ test('wiring: route, state, student lock, students join muted, Mute under self-u
   assert.match(src('app/api/rooms/[code]/state/route.ts'), /micAllowed:/);
   assert.match(src('app/api/rooms/[code]/token/route.ts'), /ruleMicAllowed/);
   const room = src('components/classroom/ClassroomRoom.tsx');
-  assert.match(room, /const \[micOn, setMicOn\] = useState\(isTeacher\);/);
+  // Dec 9 (Part G): the start state comes from lib/mediaChoice; a student's
+  // mic is always off on (re)join (unit-tested in dec9churn.test.ts).
+  assert.match(room, /const \[micOn, setMicOn\] = useState\(startMedia\.mic\);/);
+  assert.match(src('lib/mediaChoice.ts'), /return \{ mic: false, cam: recalled\?\.cam \?\? true \};/);
   assert.match(room, /state\.me\.micAllowed/);
   assert.match(room, /'Turn your camera on to unmute'/);
   assert.match(src('app/api/rooms/[code]/mute/route.ts'), /muteStudentMicTracks/);

@@ -33,14 +33,15 @@ test('student grant: no data publishing (server relays strokes/chat/hand), no sc
   assert.deepEqual(g.canPublishSources, [TrackSource.CAMERA, TrackSource.MICROPHONE]);
 });
 
-test('student outside the sample and teacher-muted can publish nothing (canPublish false, not an empty list)', () => {
-  // LiveKit reads an EMPTY canPublishSources as "every source allowed", so
-  // "nothing" must be canPublish: false.
+test('student grant (Dec 9, Part G): camera always granted (server mute enforces pages), mic by the grant', () => {
+  // Taking CAMERA out of the grant made livekit-client unpublish/republish the
+  // camera on every page turn (2 MiB resume failures). Pages are enforced by a
+  // server mute instead (tracksToMute). Mic privacy stays in the grant.
   const g = classroomGrant({ role: 'STUDENT', roomName: 'r', allowCamera: false, mutedByTeacher: true });
-  assert.equal(g.canPublish, false);
-  assert.deepEqual(g.canPublishSources, []);
+  assert.equal(g.canPublish, true);
+  assert.deepEqual(g.canPublishSources, [TrackSource.CAMERA]);
   const locked = classroomGrant({ role: 'STUDENT', roomName: 'r', allowCamera: false, mutedByTeacher: false, micLocked: true });
-  assert.equal(locked.canPublish, false);
+  assert.deepEqual(locked.canPublishSources, [TrackSource.CAMERA]);
 });
 
 test('publishPermission never returns canPublish with an empty source list', () => {

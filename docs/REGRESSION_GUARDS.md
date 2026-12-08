@@ -21,6 +21,8 @@ Run the checks in the sections your change touches **before** asking to merge to
 | **Focus and pointer handling** | `5d65934`: whiteboard text box blurred empty right after opening, so typing did nothing | After a change to whiteboard or pointer handling, type text on the board and confirm a student sees it |
 | **Class state fields** | `e694ba5`: `spotlight` → `spotlights` broke the native apps' reading | A renamed or removed `/state` field or data topic goes into PROTOCOL.md under compatibility |
 | **React dev double mount** | Dec 8 Part D: duplicate "reload" drops | Effects that send something once need a dedupe key |
+| **Unpublish / republish to pause media** | Dec 8: every page turn and phone mute published a new track; the teacher's session description passed 2 MiB and resumes failed (Part G) | Pause or mute a published track; never take a source out of a grant for page or sample changes. `tests/dec9churn.test.ts` |
+| **Class view remount on rejoin** | Dec 8–9: after a rejoin the teacher's camera came back off and a self-muted teacher came back unmuted | Media choices live in `lib/mediaChoice` (a student's mic always returns off). Test a forced rejoin in a browser. |
 | **Live room status** | Dec 8 Part D: live rooms are `WAITING`, not `LIVE` | Filter live rooms with `status: { not: 'ENDED' }` |
 
 ## Per device
@@ -85,6 +87,8 @@ Lesson: `d9aa9a0` (desktop fullscreen enforcement) broke iPad teaching.
   - Pause → Resume keeps the board;
   - typed text reaches students live.
 - [ ] **Lip sync:** camera and mic share stream `av`. LiveKit config has `room.sync_streams: true`.
+- [ ] **Teacher drop (Part G):** take the teacher's network away for ~10 s and ~35 s. The teacher comes back with the same camera and mic state (muted stays muted), and the students see the teacher's video again.
+- [ ] **No track churn (Part G):** with 8 student cameras, turn the video pages 15+ times: LiveKit shows one camera track per student, not a new one per turn.
 
 ## Full run
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { sessionMLines, tooBigToResume } from '@/lib/resumeGuard';
+import { forgetMediaChoice, initialMedia, recallMediaChoice, rememberMediaChoice } from '@/lib/mediaChoice';
 import {
   classEndedCopy,
   classSummaryFacts,
@@ -1017,10 +1019,16 @@ function RoomInner({
     };
   }, [isTeacher, room, code]);
   // Students always join with the microphone off (Dec 1); the teacher's starts on.
-  const [micOn, setMicOn] = useState(isTeacher);
   // Teacher camera starts OFF (turned on from the dock). Students keep their
   // previous default. Nothing is captured or published until camOn is true.
-  const [camOn, setCamOn] = useState(() => !isTeacher);
+  // A rejoin restores the person's own last choice (lib/mediaChoice, Part G);
+  // a student's mic still comes back off.
+  const [startMedia] = useState(() => initialMedia(isTeacher, recallMediaChoice(code)));
+  const [micOn, setMicOn] = useState(startMedia.mic);
+  const [camOn, setCamOn] = useState(startMedia.cam);
+  useEffect(() => {
+    rememberMediaChoice(code, { mic: micOn, cam: camOn });
+  }, [code, micOn, camOn]);
   const [screenOn, setScreenOn] = useState(false);
   // Slide snapshots for students in "Audio only" (lib/slideSnapshot).
   useShareSnapshots({ room, code, active: isTeacher && screenOn });
@@ -4534,11 +4542,12 @@ export function ClassroomRoom({ code }: { code: string }) {
 
   const [endedSessionId, setEndedSessionId] = useState<string | null>(null);
   const markEnded = useCallback((classSessionId: string | null, endedBy?: 'teacher' | 'admin') => {
+    forgetMediaChoice(code);
     setClassEnded(true);
     if (endedBy === 'admin') setEndedByAdmin(true);
     if (classSessionId) setEndedSessionId(classSessionId);
     setTokenData(null);
-  }, []);
+  }, [code]);
   const finish = useCallback((r: FinishReason) => {
     setFinished((f) => f ?? r);
     setTokenData(null);
@@ -4843,6 +4852,7 @@ export function ClassroomRoom({ code }: { code: string }) {
     >
       {!isTeacher && <StudentLeaveOnPageHide />}
       <ReconnectWatchdog onStuck={() => void rejoin()} />
+      <ResumeGuard onBigDrop={() => void rejoin()} />
       {rejoining && (
         <div className="pointer-events-none fixed left-1/2 top-2 z-[80] -translate-x-1/2 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black" data-testid="rejoining">
           Reconnecting to class…
@@ -4969,6 +4979,50 @@ function StudentLeaveOnPageHide() {
     };
     window.addEventListener('pagehide', onHide);
     return () => window.removeEventListener('pagehide', onHide);
+  }, [room]);
+  return null;
+}
+
+/**
+ * Big sessions rejoin instead of resuming (lib/resumeGuard). The size is
+ * measured while connected; when a drop starts on a session too big to
+ * resume, the app's own rejoin (new token, fresh connection, our publisher
+ * sets the mic and camera up again) starts at once, instead of a resume that
+ * LiveKit would refuse. LiveKit's built-in full reconnect is not used: in
+ * local tests it lost the teacher mic or the teacher (Dec 9).
+ */
+function ResumeGuard({ onBigDrop }: { onBigDrop: () => void }) {
+  const room = useRoomContext();
+  const cb = useRef(onBigDrop);
+  cb.current = onBigDrop;
+  useEffect(() => {
+    if (!room) return;
+    let big = false;
+    const measure = () => {
+      if (room.state !== ConnectionState.Connected) return;
+      const n = sessionMLines((room as unknown as { engine?: Parameters<typeof sessionMLines>[0] }).engine);
+      const now = tooBigToResume(n);
+      if (now && !big) console.info('resume guard: session too big to resume; a drop will rejoin', n);
+      big = now;
+    };
+    const onDrop = () => {
+      if (!big) return;
+      big = false;
+      void room.disconnect(false).catch(() => undefined);
+      cb.current();
+    };
+    const iv = window.setInterval(measure, 5000);
+    room.on(RoomEvent.TrackSubscribed, measure);
+    room.on(RoomEvent.LocalTrackPublished, measure);
+    room.on(RoomEvent.Reconnecting, onDrop);
+    room.on(RoomEvent.SignalReconnecting, onDrop);
+    return () => {
+      window.clearInterval(iv);
+      room.off(RoomEvent.TrackSubscribed, measure);
+      room.off(RoomEvent.LocalTrackPublished, measure);
+      room.off(RoomEvent.Reconnecting, onDrop);
+      room.off(RoomEvent.SignalReconnecting, onDrop);
+    };
   }, [room]);
   return null;
 }

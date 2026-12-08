@@ -24,7 +24,7 @@ token never joins a new class.
 | --- | --- | --- |
 | `teacher_<participantId>` | the teacher (any client, AI included) | publish mic/camera/screen, **publish data**, subscribe |
 | `teacher_<participantId>__screen` | Windows native screen publisher (sidecar) | publish screen + screen audio only; no subscribe, no data |
-| `student_<participantId>` | a student | subscribe; mic/camera only while the server allows (`updateParticipant`); **no data** |
+| `student_<participantId>` | a student | subscribe; camera source always granted (sending held by a server mute off the page); mic only while the server allows (`updateParticipant`); **no data** |
 | `adminpreview_…`, `adminobserver_…` | admin *Live* page | hidden, subscribe only |
 
 - **One teacher connection per class.** The token route always issues the
@@ -36,6 +36,19 @@ token never joins a new class.
   `docs/TEACHER_PRESENCE_MIC_LOCK.md`).
 - Students' publish rights are pushed by the server
   (`lib/livekit.ts` `pushStudentPermissions`); clients never grant them.
+- **Dec 9 (Part G) — student camera grant.** `canPublishSources` for a
+  student always includes CAMERA. Whether the camera may *send* (on the
+  teacher's page, pinned, speaking, spotlighted, observed) is enforced by a
+  server mute (`mutePublishedTrack`) plus the client pausing its upstream;
+  the publication stays across page turns. Before, CAMERA was removed from
+  the grant, which made livekit-client unpublish and republish the camera on
+  every page turn. The mic is still governed by the grant.
+  - Clients must not unpublish a camera because it is off the page; pause it
+    and undo a server mute (`unmute()`) when it is back on the page.
+  - **Native apps (on hold):** the Android and Windows student clients, if
+    they read the grant to decide whether to publish the camera, now always
+    see CAMERA allowed; they should follow `/state` `me.canPublishVideo`
+    instead. The teacher apps are not affected.
 
 ## Data topics
 

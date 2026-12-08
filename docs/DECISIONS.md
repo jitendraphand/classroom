@@ -30,6 +30,7 @@ Commit hashes are on `main`.
 | **PDF import path** | Browser → server (`e0cd3ad`) → `c60e9fb` browser first again | The server fallback was unreachable (CSRF and body caps), and the browser is usually fine | Browser → browser at lower resolution → server |
 | **Native-app compatibility** | Every web change kept the Windows and Android apps working → `59697b9` dropped (Nov 26) | Speed: the web is finished first, then the apps follow | Apps on hold. Breaking fields are noted in PROTOCOL.md (e.g. `spotlight` → `spotlights`). |
 | **Video-count choice at class start** | → removed `f5e0da5` | The 2/4/6 button already sets it | No question at start |
+| **Student camera held by the LiveKit grant** | Sample/page changes took CAMERA out of the student's `canPublishSources` (Nov "SFU grant enforces") → Dec 9 Part G | livekit-client unpublishes a track when its source leaves the grant, and re-granting publishes a new track. Dec 8: ~3,600 camera republishes; the teacher's resume message grew past LiveKit's 2 MiB limit (12 of 50 teacher drops). | CAMERA stays in every student grant. Off-page cameras are held by a server mute and the client pauses its upstream; the publication is reused. Mic privacy is still enforced by the grant. Phones keep a muted mic published with the device released. |
 | **Minimise for chat/roster** | → `9d9feb7` close-only | Panels got lost | Close button only; reopen from the toolbar |
 
 ## Kept on purpose (don't "fix" these)

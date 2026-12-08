@@ -7,7 +7,7 @@ This is how the product works **today**, area by area, in short.
 
 **Branch status:**
 - `main` is at `c1b47e6` (Dec 7).
-- Parts A–E (Dec 8, listed at the end) are on a `claude/...` work branch, awaiting the owner's OK to merge.
+- Parts A–G (Dec 8–9, listed at the end) are on a `claude/...` work branch, awaiting the owner's OK to merge.
 
 **Clients:**
 - The **web app is the product.** It runs in every browser for students, teachers and admins.
@@ -122,8 +122,9 @@ This is how the product works **today**, area by area, in short.
   - Audio-only students get slide snapshots.
 - **Student camera:**
   - 320×180 at 12 fps, ≤120 kbps.
-  - It is published only when the camera is on the teacher's current page, pinned, speaking or spotlighted.
-  - The device closes after 10 s when nothing needs it (camera standby).
+  - It *sends* only when the camera is on the teacher's current page, pinned, speaking or spotlighted. Off the page it stays published but paused, held by a server mute (Part G); the grant always allows the camera.
+  - The device closes after 10 s when nothing needs it (camera standby). The publication is kept (muted) and the picture is swapped back in place when needed.
+- **Student mic on phones and tablets:** self-mute keeps the publication, muted, with the mic device released (no call audio mode). Unmute re-opens the device inside the same publication (Part G).
 
 ## Media
 
@@ -133,6 +134,10 @@ This is how the product works **today**, area by area, in short.
 - **Lip sync:** camera and mic are published as one stream (`av`), with LiveKit `room.sync_streams: true`.
 - **Video tiles** fit the whole picture over a blurred copy of it; nothing is cropped.
 - **Join tokens** last 90 minutes (`LIVEKIT_TOKEN_TTL_SECONDS`).
+- **Reconnects (Part G):**
+  - A short drop resumes the LiveKit session. A session too big to resume (≥200 m-lines, `lib/resumeGuard`) skips the resume and rejoins straight away; LiveKit refuses resume messages over 2 MiB.
+  - A rejoin restores the person's own mic and camera choice (`lib/mediaChoice`); a student's mic always comes back off.
+  - A reconnect stuck for 25 s is torn down and rejoined (`ReconnectWatchdog`).
 - **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
 
 ## Admin
@@ -187,5 +192,7 @@ This is how the product works **today**, area by area, in short.
 | C | Admin talk is robust: a private talk ends if the admin's connection drops, the admin mic reconnects on its own, and the teacher's own mute is kept |
 | D | Teacher drop log in Admin; "Try again" on a failed class load; second-device warning with takeover at sign-in |
 | E | TURN over TLS on 443 (opt-in config + docs, not deployed) |
+| F | A student page no longer crashes on a hand or draw signal that arrives before the roster |
+| G1 | No more track churn: student cameras stay published across page turns (server mute, not grant), phone mics stay published when muted; big sessions rejoin instead of failing a resume; a rejoin keeps the teacher's camera and mute state |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

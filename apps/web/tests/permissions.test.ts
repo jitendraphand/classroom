@@ -8,7 +8,10 @@ test('effective student sources: teacher absence locks the mic, spotlight keeps 
   const ctx = { teacherPresent: true, spotlightIdentities: new Set(['student_s']) };
   // Nov 25: a teacher-unmuted student may also publish camera (speaking pop-up).
   assert.deepEqual(effectiveStudentSources({ identity: 'student_a', allowCamera: false, allowMic: true }, ctx).sources, [TrackSource.CAMERA, TrackSource.MICROPHONE]);
-  assert.deepEqual(effectiveStudentSources({ identity: 'student_a', allowCamera: false, allowMic: false }, ctx).sources, []);
+  // Dec 9 (Part G): the camera source is always granted; allowCamera drives the server mute.
+  const off = effectiveStudentSources({ identity: 'student_a', allowCamera: false, allowMic: false }, ctx);
+  assert.deepEqual(off.sources, [TrackSource.CAMERA]);
+  assert.equal(off.allowCamera, false);
   assert.deepEqual(effectiveStudentSources({ identity: 'student_s', allowCamera: false, allowMic: false }, ctx).sources, [TrackSource.CAMERA]);
   const away = effectiveStudentSources({ identity: 'student_a', allowCamera: true, allowMic: true }, { ...ctx, teacherPresent: false });
   assert.equal(away.allowMic, false);
