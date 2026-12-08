@@ -1,0 +1,14 @@
+# TURN over TLS on port 443 (docs/TURN-443.md). Opt-in overlay:
+#
+#   TURN443=1 DOMAIN=… PUBLIC_IP=… ./scripts/configure-domain-tls.sh
+#   docker compose -f docker-compose.yml -f docker-compose.turn443.yml --profile tls up --build -d
+#
+# Swaps the stock Caddy image for one built with the layer4 plugin. Caddy then
+# owns :443 and sends TLS connections for TURN_DOMAIN to LiveKit's TURN
+# (127.0.0.1:5349); everything else goes to the normal HTTPS sites (:8443,
+# loopback only, real client IP kept via the PROXY protocol).
+services:
+  caddy:
+    image: classroom-caddy-l4:2.11.9
+    build:
+      context: ./infra/caddy-l4

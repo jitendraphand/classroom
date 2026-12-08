@@ -224,6 +224,8 @@ To go back to bare IP: run `configure-public-ip.sh`, stop the tls profile (`dock
 
 Same as bare-IP: if some clients get signaling but no media, add TURN. HTTPS does not replace TURN for restrictive NATs.
 
+Recommended: **TURN over TLS on port 443** (`TURN443=1`). Teachers and students on Wi-Fi that only allows web traffic still get audio and video. See [TURN-443.md](TURN-443.md).
+
 ## Checklist
 
 - [ ] DNS A/AAAA for `DOMAIN` and `livekit.DOMAIN` → `PUBLIC_IP`

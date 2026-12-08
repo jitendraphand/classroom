@@ -6,6 +6,7 @@
 # Usage:
 #   DOMAIN=class.example.com PUBLIC_IP=203.0.113.10 ./scripts/configure-domain-tls.sh
 #   DOMAIN=class.example.com PUBLIC_IP=203.0.113.10 ACME_EMAIL=you@example.com ./scripts/configure-domain-tls.sh
+#   TURN443=1 DOMAIN=… PUBLIC_IP=… ./scripts/configure-domain-tls.sh   (TURN over TLS on 443, docs/TURN-443.md)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENV_FILE="$ROOT/.env"
@@ -74,6 +75,75 @@ if [[ -n "$ACME_EMAIL" ]]; then
   upsert ACME_EMAIL "$ACME_EMAIL"
 fi
 
+# TURN over TLS on port 443 (docs/TURN-443.md). Opt-in, and sticky: once
+# TURN443=1 is in .env, re-running this script keeps it. TURN443=0 turns it off.
+if [[ -z "${TURN443:-}" ]]; then
+  TURN443="$(grep -E '^TURN443=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+fi
+TURN443="${TURN443:-0}"
+TURN_GLOBAL=""
+TURN_SITES=""
+if [[ "$TURN443" == "1" ]]; then
+  if [[ -z "${TURN_DOMAIN:-}" ]]; then
+    TURN_DOMAIN="$(grep -E '^TURN_DOMAIN=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
+  fi
+  TURN_DOMAIN="${TURN_DOMAIN:-turn.${DOMAIN}}"
+  upsert TURN443 1
+  upsert TURN_DOMAIN "$TURN_DOMAIN"
+  TURN_GLOBAL="
+	# TURN over TLS on 443 (TURN443=1, docs/TURN-443.md). Needs the Caddy image
+	# with the layer4 plugin (docker-compose.turn443.yml). layer4 owns :443:
+	# TLS for ${TURN_DOMAIN} is terminated here and passed to LiveKit's TURN on
+	# 127.0.0.1:5349; every other connection goes to the HTTPS sites on :8443
+	# (loopback, with the real client IP in a PROXY protocol header).
+	https_port 8443
+	# Redirects would otherwise point at :8443; explicit http:// block below.
+	auto_https disable_redirects
+	servers :8443 {
+		listener_wrappers {
+			proxy_protocol {
+				allow 127.0.0.1/32
+			}
+			tls
+		}
+		timeouts {
+			read_body 30s
+			read_header 15s
+			write 0
+			idle 5m
+		}
+		keepalive_interval 30s
+	}
+	layer4 {
+		:443 {
+			@turn tls sni ${TURN_DOMAIN}
+			route @turn {
+				tls
+				proxy 127.0.0.1:5349
+			}
+			route {
+				proxy {
+					proxy_protocol v2
+					upstream 127.0.0.1:8443
+				}
+			}
+		}
+	}"
+  TURN_SITES="
+
+# HTTP → HTTPS (automatic redirects are off while layer4 owns :443).
+http://${DOMAIN}, http://${LIVEKIT_HOST}, http://${TURN_DOMAIN} {
+	redir https://{host}{uri} permanent
+}
+
+# Certificate for TURN over TLS (used by layer4 on :443). No web content.
+${TURN_DOMAIN} {
+	respond \"TURN only\" 404
+}"
+else
+  upsert TURN443 0
+fi
+
 EMAIL_LINE="# email admin@example.com  # set ACME_EMAIL=… when running configure-domain-tls.sh"
 if [[ -n "$ACME_EMAIL" ]]; then
   EMAIL_LINE="email ${ACME_EMAIL}"
@@ -104,7 +174,7 @@ cat > "$CADDYFILE" << CADDY
 			idle 5m
 		}
 		keepalive_interval 30s
-	}
+	}${TURN_GLOBAL}
 }
 
 ${DOMAIN} {
@@ -164,7 +234,7 @@ ${LIVEKIT_HOST} {
 			write_timeout 0
 		}
 	}
-}
+}${TURN_SITES}
 CADDY
 
 # Keep generated server configuration in sync on every setup path, including
@@ -186,9 +256,15 @@ echo "  ${DOMAIN}         → ${PUBLIC_IP}  (A or AAAA)"
 echo "  ${LIVEKIT_HOST}   → ${PUBLIC_IP}  (A or AAAA)"
 echo
 echo "Next:"
-echo "  docker compose --profile tls up --build -d"
+if [[ "$TURN443" == "1" ]]; then
+  echo "  docker compose -f docker-compose.yml -f docker-compose.turn443.yml --profile tls up --build -d"
+  echo "  (TURN over TLS on 443: DNS ${TURN_DOMAIN} → ${PUBLIC_IP} too; see docs/TURN-443.md)"
+else
+  echo "  docker compose --profile tls up --build -d"
+fi
 echo
 echo "Firewall reminder (with Caddy):"
 echo "  Open:  80/tcp, 443/tcp, 7881/tcp, 50000-60000/udp"
+[[ "$TURN443" == "1" ]] && echo "  TURN:  3478/udp open; keep 5349/tcp CLOSED (Caddy reaches it on loopback)"
 echo "  Close publicly: 3000/tcp, 7880/tcp (proxied via Caddy), 5432, 6379"
 echo "See docs/DEPLOY-CADDY.md"
