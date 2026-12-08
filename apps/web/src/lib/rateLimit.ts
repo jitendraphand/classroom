@@ -32,7 +32,12 @@ export async function loginBlockedFor(email: string, ip: string): Promise<number
   }
 }
 
-export async function recordLoginFailure(email: string, ip: string): Promise<void> {
+/**
+ * Count a failed sign-in. Returns how many attempts this account has left
+ * before the lock (null when Redis is down). Unknown emails count the same
+ * way, so the number reveals nothing about which accounts exist.
+ */
+export async function recordLoginFailure(email: string, ip: string): Promise<number | null> {
   try {
     const redis = await ensureRedis();
     const pipe = redis.multi();
@@ -40,11 +45,17 @@ export async function recordLoginFailure(email: string, ip: string): Promise<voi
     pipe.expire(accountKey(email), WINDOW_S, 'NX');
     pipe.incr(ipKey(ip));
     pipe.expire(ipKey(ip), WINDOW_S, 'NX');
-    await pipe.exec();
+    const res = await pipe.exec();
+    const n = Number(res?.[0]?.[1] ?? 0);
+    return Math.max(0, MAX_PER_ACCOUNT - n);
   } catch {
     /* fail open */
+    return null;
   }
 }
+
+/** Failed attempts allowed per account per window (lib/loginClient shows "N left"). */
+export const LOGIN_MAX_PER_ACCOUNT = MAX_PER_ACCOUNT;
 
 export async function clearLoginFailures(email: string): Promise<void> {
   try {

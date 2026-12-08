@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/Input';
 import { Card } from '@/components/ui/Card';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { endedSessionCopy, isEndedReason, safeNextPath } from '@/lib/sessionClient';
+import { COOKIES_BLOCKED, NETWORK_ERROR, inAppBrowserName, loginErrorMessage, oldBrowserReason } from '@/lib/loginClient';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -17,13 +18,13 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<{ title: string; body: string } | null>(null);
   const [next, setNext] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  /** This browser may not work for staff sign-in (in-app, too old, cookies off). */
+  const [deviceWarn, setDeviceWarn] = useState('');
   useDocumentTitle('Staff login');
 
   // Read on the client (no useSearchParams, so the page stays static).
   useEffect(() => {
-    setHydrated(true);
     const q = new URLSearchParams(window.location.search);
     // Never leave credentials in the address bar (old GET form / bad links).
     if (q.has('password') || q.has('email')) {
@@ -32,7 +33,15 @@ export default function LoginPage() {
       const qs = q.toString();
       window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
     }
-    if (q.get('error')) setError('Invalid email or password');
+    const err = q.get('error');
+    if (err === 'locked') setError('Too many failed sign-in attempts. Try again in 15 minutes.');
+    else if (err) setError(loginErrorMessage({ status: 401, data: {} }));
+    const ua = navigator.userAgent || '';
+    const app = inAppBrowserName(ua);
+    const old = oldBrowserReason(ua);
+    if (!navigator.cookieEnabled) setDeviceWarn(COOKIES_BLOCKED);
+    else if (app) setDeviceWarn(`This page is open inside ${app}. Sign-in and the class work best in Chrome or Safari: use "Open in browser" from the menu.`);
+    else if (old) setDeviceWarn(old);
     const reason = q.get('reason');
     if (isEndedReason(reason)) setNotice(endedSessionCopy(reason));
     setNext(safeNextPath(q.get('next')));
@@ -43,15 +52,40 @@ export default function LoginPage() {
     if (loading) return;
     setLoading(true);
     setError('');
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    const data = await res.json().catch(() => ({}));
-    setLoading(false);
+    // A dropped connection used to leave the button on "Signing in…" forever.
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 20_000);
+    let res: Response;
+    let data: { error?: string; attemptsLeft?: number; role?: string; mustChangePassword?: boolean };
+    try {
+      res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+        signal: ctrl.signal,
+      });
+      data = await res.json().catch(() => ({}));
+    } catch {
+      setLoading(false);
+      setError(NETWORK_ERROR);
+      return;
+    } finally {
+      window.clearTimeout(timer);
+    }
     if (!res.ok) {
-      setError(data.error || 'Login failed');
+      setLoading(false);
+      setError(loginErrorMessage({ status: res.status, data }));
+      return;
+    }
+    // Did this browser keep the session cookie? (private mode, blocked
+    // cookies, some in-app browsers): otherwise the next page bounces back here.
+    const kept = await fetch('/api/auth/status', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j: { role?: string | null }) => !!j.role)
+      .catch(() => true);
+    setLoading(false);
+    if (!kept) {
+      setError(COOKIES_BLOCKED);
       return;
     }
     if (data.mustChangePassword) router.push('/account/password');
@@ -72,6 +106,11 @@ export default function LoginPage() {
             <p className="mt-1 text-amber-100/80">{notice.body}</p>
           </div>
         )}
+        {deviceWarn && (
+          <div className="mt-4 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-100" role="status" data-testid="device-warning">
+            {deviceWarn}
+          </div>
+        )}
         <p className="mt-2 text-xs text-slate-500">
           Signing in here signs this account out on any other device.
         </p>
@@ -81,6 +120,10 @@ export default function LoginPage() {
             type="email"
             name="email"
             autoComplete="email"
+            inputMode="email"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -91,6 +134,9 @@ export default function LoginPage() {
               type={showPassword ? 'text' : 'password'}
               name="password"
               autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="pr-16"
@@ -111,7 +157,7 @@ export default function LoginPage() {
               {error}
             </p>
           )}
-          <Button type="submit" fullWidth className="py-3" disabled={loading || !hydrated}>
+          <Button type="submit" fullWidth className="py-3" disabled={loading}>
             {loading ? 'Signing in…' : 'Sign in'}
           </Button>
         </form>

@@ -14,7 +14,9 @@ import { kickReplacedAdmin, kickReplacedTeacher } from '@/lib/sessionKick';
 import { clearLoginFailures, clientIp, loginBlockedFor, recordLoginFailure } from '@/lib/rateLimit';
 
 const schema = z.object({
-  email: z.string().email().max(200),
+  // Trimmed first: phone keyboards and autofill add a trailing space ("a@b.c "),
+  // which failed the email check on those devices only.
+  email: z.preprocess((v) => (typeof v === 'string' ? v.trim() : v), z.string().email('Enter your email address, e.g. name@school.org').max(200)),
   password: z.string().min(1).max(200),
 });
 
@@ -50,7 +52,7 @@ async function formPost(req: Request) {
     role?: string;
     mustChangePassword?: boolean;
   };
-  let to = '/login?error=1';
+  let to = res.status === 429 ? '/login?error=locked' : '/login?error=1';
   if (res.ok) {
     to = data.mustChangePassword ? '/account/password' : data.role === 'admin' ? '/admin' : '/teacher/dashboard';
   }
@@ -60,6 +62,11 @@ async function formPost(req: Request) {
     if (k.toLowerCase() === 'set-cookie') out.headers.append('set-cookie', v);
   });
   return out;
+}
+
+/** Same answer for an unknown email and a wrong password; attemptsLeft lets the page warn before the lock. */
+function badLogin(attemptsLeft: number | null) {
+  return jsonError('Invalid email or password', 401, attemptsLeft == null ? {} : { attemptsLeft });
 }
 
 async function handleLogin(req: Request, raw: unknown) {
@@ -81,8 +88,7 @@ async function handleLogin(req: Request, raw: unknown) {
     // A teacher's linked sub-admin role is never a login of its own (one login: the teacher's).
     if (admin && !admin.teacherId) {
       if (!(await verifyPassword(body.password, admin.passwordHash))) {
-        await recordLoginFailure(email, ip);
-        return jsonError('Invalid email or password', 401);
+        return badLogin(await recordLoginFailure(email, ip));
       }
       await clearLoginFailures(email);
       await clearTeacherCookie();
@@ -101,12 +107,10 @@ async function handleLogin(req: Request, raw: unknown) {
     const teacher = await prisma.teacher.findUnique({ where: { email } });
     if (!teacher) {
       await verifyPassword(body.password, DUMMY_HASH).catch(() => false);
-      await recordLoginFailure(email, ip);
-      return jsonError('Invalid email or password', 401);
+      return badLogin(await recordLoginFailure(email, ip));
     }
     if (!(await verifyPassword(body.password, teacher.passwordHash))) {
-      await recordLoginFailure(email, ip);
-      return jsonError('Invalid email or password', 401);
+      return badLogin(await recordLoginFailure(email, ip));
     }
     if (teacher.disabled) {
       return jsonError('This account is disabled. Contact the school administrator.', 403);
