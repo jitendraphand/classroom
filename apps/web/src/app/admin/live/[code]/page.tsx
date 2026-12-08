@@ -1,6 +1,7 @@
 'use client';
 
 import { LiveKitRoom, RoomAudioRenderer, StartAudio, useRoomContext, VideoTrack } from '@livekit/components-react';
+import { TeacherDropList } from '@/components/admin/TeacherDrops';
 import { TrackBackdrop } from '@/components/classroom/FitVideo';
 import { RoomEvent, Track, VideoQuality, type RemoteParticipant, type RemoteTrackPublication, type Room } from 'livekit-client';
 import Link from 'next/link';
@@ -378,6 +379,11 @@ function Observer({ code }: { code: string }) {
             <p className="text-xs text-slate-400">
               {c.gradeDivision} · {c.teacherName} · started {formatTime(c.startedAt)}
             </p>
+          )}
+          {c && (
+            <div className="mt-2">
+              <TeacherDropList drops={c.teacherDrops} />
+            </div>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">

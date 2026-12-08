@@ -4,6 +4,7 @@ import {
   clearAdminCookie,
   clearTeacherCookie,
   setAdminCookie,
+  getTeacherSession,
   setTeacherCookie,
   startAdminSession,
   startTeacherSession,
@@ -11,6 +12,7 @@ import {
 } from '@/lib/auth';
 import { jsonError, jsonOk } from '@/lib/response';
 import { kickReplacedAdmin, kickReplacedTeacher } from '@/lib/sessionKick';
+import { teacherLiveClassNow } from '@/lib/teacherLink';
 import { clearLoginFailures, clientIp, loginBlockedFor, recordLoginFailure } from '@/lib/rateLimit';
 
 const schema = z.object({
@@ -18,6 +20,8 @@ const schema = z.object({
   // which failed the email check on those devices only.
   email: z.preprocess((v) => (typeof v === 'string' ? v.trim() : v), z.string().email('Enter your email address, e.g. name@school.org').max(200)),
   password: z.string().min(1).max(200),
+  /** Part D: sign in even though the teacher is live in a class on another device. */
+  takeover: z.boolean().optional(),
 });
 
 /** Constant-ish work for unknown emails so response time does not reveal accounts. */
@@ -47,6 +51,8 @@ async function formPost(req: Request) {
   const res = await handleLogin(req, {
     email: String(fd?.get('email') ?? ''),
     password: String(fd?.get('password') ?? ''),
+    // No script, no warning dialog: sign in as before (the other device is disconnected).
+    takeover: true,
   });
   const data = (await res.clone().json().catch(() => ({}))) as {
     role?: string;
@@ -116,6 +122,16 @@ async function handleLogin(req: Request, raw: unknown) {
       return jsonError('This account is disabled. Contact the school administrator.', 403);
     }
     await clearLoginFailures(email);
+    // Part D: teaching right now on another device? Warn first; the page asks
+    // and signs in again with takeover. Not when this browser is already that
+    // teacher's session (same device).
+    if (!body.takeover) {
+      const same = (await getTeacherSession({ allowPendingPasswordChange: true }).catch(() => null))?.id === teacher.id;
+      const live = same ? null : await teacherLiveClassNow(teacher.id);
+      if (live) {
+        return jsonError('You are teaching a class on another device right now.', 409, { inClass: live });
+      }
+    }
     await clearAdminCookie();
     await setTeacherCookie(await startTeacherSession(teacher.id));
     // A previous device still in class is disconnected now, not at its next poll.

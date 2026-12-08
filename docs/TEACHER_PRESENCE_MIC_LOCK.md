@@ -103,3 +103,37 @@ The admin / sub-admin "Speak to class" and "Private talk with teacher" now recov
 - **Admin's browser or network dies during a private talk.** The server sees the admin's voice connection leave (LiveKit webhook) and waits 8 s (`VOICE_DROP_GRACE_MS`). If it has not come back, the talk ends and the teacher is told at once. The teacher's page also checks for itself: if the admin's voice is missing for 12 s, the teacher leaves private mode, so the class hears the teacher again even if the webhook is late. Measured locally: students hear the teacher again about 33 s after the admin's browser was killed (before: up to 105 s, until the talk lease ran out).
 - **Admin's mic connection drops but the page is still open.** The admin's page reconnects by itself (after 1 s, then 3 s, then 6 s) and keeps the same talk. It shows "Your mic connection dropped. Reconnecting…". If all three tries fail, the talk ends with "Your mic was disconnected. Press Speak again to continue." Measured locally: back in about 2 s.
 - **Teacher's mic after a private talk.** The teacher's mic goes back to how it was, except when the teacher muted during the talk: then it stays muted (`keptMicAfterPrivate`).
+
+## Teacher disconnects: log, Try again, second device (Dec 8, Part D)
+
+**Drop log for the admin.** Each time the teacher's class connection drops and comes back, the teacher's page reports it once it is back (with the next 2 s beat to `/api/rooms/<code>/teacher-beat`, field `drop`). The server keeps the last 20 per class in Redis (`room:<code>:<session>:teacher-drops`, 12 h).
+- The kinds are:
+  - **reconnect:** the network blipped, or the device went offline, and LiveKit recovered by itself.
+  - **rejoin:** the connection was lost and the page rejoined.
+  - **reload:** the class tab was closed or refreshed and opened again within 30 minutes.
+- Each report carries:
+  - how long the teacher was gone;
+  - the LiveKit reason, if any;
+  - whether the tab was in the background;
+  - whether the browser said it was offline;
+  - the network type, if the browser tells (4g, wifi…);
+  - whether it is a phone or tablet.
+- Leave and End are not counted.
+- **Where the admin sees it:**
+  - the *Live* card shows "⚠ N drops · last hh:mm: cause";
+  - the class's live view lists every drop ("13:59 · 8 s · Device lost internet · 4g").
+- The causes in plain words come from `dropCause()` in `lib/teacherLinkLogic.ts`.
+
+**Try again.** When the class page cannot load or rejoin, it now shows the error with a **Try again** button, which gets a fresh token and a new connection.
+- A network failure while loading now shows this screen instead of a spinner that never ends.
+- If the teacher's sign-in has ended (401), the button is **Sign in again** instead.
+
+**Second device.** A teacher who signs in while their class is live on another device first sees a warning: "You are teaching "<class>" on another device right now."
+- "Live" means the class tab is connected, in the background, or still reconnecting.
+- **Sign in here and move the class** signs in. The other device leaves the class and gets the existing "opened on another device" screen. This device goes straight into the class. Students stay in the class.
+- **Cancel** changes nothing.
+- There is no warning when:
+  - the teacher is Away;
+  - this browser already holds that teacher's session;
+  - the browser has no JavaScript (the plain form signs in as before).
+- The server answers `409 {inClass: {code, title}}` until the page re-sends with `takeover: true`. A wrong password still gets the usual 401, so the warning never shows without the right password.

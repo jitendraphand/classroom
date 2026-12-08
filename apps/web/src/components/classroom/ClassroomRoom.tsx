@@ -887,8 +887,11 @@ function RoomInner({
         return false;
       }
     })();
-    const body = (st: 'connected' | 'reconnecting' | 'closing') =>
-      JSON.stringify({ st, hidden: document.visibilityState === 'hidden', mobile, ct: Date.now() });
+    // Part D: a drop this tab recovered from, sent once with the next beat.
+    let drop: Record<string, unknown> | null = peekTeacherDropNote(code, mobile);
+    let downSince: { at: number; hidden: boolean; offline: boolean } | null = null;
+    const body = (st: 'connected' | 'reconnecting' | 'closing', d: Record<string, unknown> | null = null) =>
+      JSON.stringify({ st, hidden: document.visibilityState === 'hidden', mobile, ct: Date.now(), ...(d ? { drop: d } : {}) });
     const stateNow = (): 'connected' | 'reconnecting' | null =>
       room.state === ConnectionState.Connected
         ? 'connected'
@@ -900,12 +903,37 @@ function RoomInner({
       if (gone) return;
       const st = stateNow();
       if (!st) return;
+      if (st === 'reconnecting' && !downSince) {
+        downSince = { at: Date.now(), hidden: document.visibilityState === 'hidden', offline: navigator.onLine === false };
+      } else if (st === 'connected' && downSince && navigator.onLine !== false) {
+        drop = { kind: 'reconnect', downMs: Date.now() - downSince.at, hidden: downSince.hidden, offline: downSince.offline, net: netType(), mobile };
+        downSince = null;
+      }
+      let d = st === 'connected' ? drop : null;
+      // Each drop goes out once per tab (two mounts of this effect may hold the same note).
+      const key = d ? String(d.key ?? '') : '';
+      if (d && key) {
+        if (sentDropKeys.has(key)) {
+          drop = d = null;
+        } else {
+          sentDropKeys.add(key);
+        }
+      }
       void roomFetch(code, '/teacher-beat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: body(st),
+        body: body(st, d ? { ...d, key: undefined } : null),
         keepalive: true,
-      }).catch(() => undefined);
+      })
+        .then((res) => {
+          if (d && res.ok && drop === d) {
+            drop = null;
+            clearTeacherDropNote(code);
+          } else if (key && !res.ok) sentDropKeys.delete(key); // retried with the next beat
+        })
+        .catch(() => {
+          if (key) sentDropKeys.delete(key);
+        });
     };
     send();
     const iv = window.setInterval(send, TEACHER_BEAT_MS);
@@ -913,6 +941,7 @@ function RoomInner({
     const onPageHide = (e: PageTransitionEvent) => {
       if (e.persisted || gone) return;
       gone = true;
+      if (!leavingNow()) noteTeacherTabClosed(code);
       try {
         navigator.sendBeacon?.(
           `/api/rooms/${encodeURIComponent(code)}/teacher-beat`,
@@ -922,14 +951,23 @@ function RoomInner({
         /* best effort: the webhook still records the leave */
       }
     };
+    // The device lost internet (the media link may ride it out): still a drop
+    // the admin should see, counted from the browser's offline/online events.
+    const onOffline = () => {
+      if (!downSince) downSince = { at: Date.now(), hidden: document.visibilityState === 'hidden', offline: true };
+    };
     document.addEventListener('visibilitychange', send);
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', send);
     room.on(RoomEvent.ConnectionStateChanged, send);
     return () => {
       gone = true;
       window.clearInterval(iv);
       document.removeEventListener('visibilitychange', send);
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', send);
       room.off(RoomEvent.ConnectionStateChanged, send);
     };
   }, [isTeacher, room, code]);
@@ -2224,6 +2262,7 @@ function RoomInner({
 
   async function leave() {
     void exitFullscreenIfActive();
+    if (isTeacher) markLeaving(code);
     // Student: show "You left" first (the server's removal from LiveKit would
     // otherwise arrive first and read as "removed by the teacher").
     if (!isTeacher) onFinished('left');
@@ -2239,6 +2278,7 @@ function RoomInner({
   }
 
   function endClass() {
+    markLeaving(code);
     setEndAsk(true);
   }
 
@@ -4355,7 +4395,11 @@ export function ClassroomRoom({ code }: { code: string }) {
           return;
         }
         if (outcome === 'stop') {
-          setError(body.error || 'Could not rejoin the class');
+          setError(
+            res.status === 401
+              ? 'Your sign-in on this device has ended. Sign in again to go back to the class.'
+              : body.error || 'Could not rejoin the class'
+          );
           setTokenData(null);
           return;
         }
@@ -4378,6 +4422,7 @@ export function ClassroomRoom({ code }: { code: string }) {
     (reason?: DisconnectReason) => {
       const leaving = rejoinRef.current.unmounted || leavingNow();
       if (shouldAutoRejoin(reason, { leaving })) {
+        if (isTeacher) noteTeacherDrop(code, reason);
         void rejoin();
         return;
       }
@@ -4581,9 +4626,33 @@ export function ClassroomRoom({ code }: { code: string }) {
     setTokenData(tok);
   }, [code, router]);
 
-  useEffect(() => {
-    load();
+  /** Part D: a network failure while loading shows the error screen (with Try again), never an endless spinner. */
+  const safeLoad = useCallback(async () => {
+    try {
+      await load();
+    } catch {
+      setError(LOAD_NETWORK_ERROR);
+    }
   }, [load]);
+
+  useEffect(() => {
+    void safeLoad();
+  }, [safeLoad]);
+
+  const [retrying, setRetrying] = useState(false);
+  /** Part D: "Try again" on the error screen: load the class afresh (new token, new connection). */
+  const retryJoin = useCallback(async () => {
+    setRetrying(true);
+    setError('');
+    setTokenData(null);
+    everConnectedRef.current = false;
+    setConnKey((k) => k + 1);
+    try {
+      await safeLoad();
+    } finally {
+      setRetrying(false);
+    }
+  }, [safeLoad]);
 
   useEffect(() => {
     if (classEnded || finished) void exitFullscreenIfActive();
@@ -4681,12 +4750,29 @@ export function ClassroomRoom({ code }: { code: string }) {
   }
 
   if (error) {
+    const signIn = isTeacher && /sign in again|unauthori[sz]ed/i.test(error);
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6">
+      <main data-testid="class-error" className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
         <p className="text-danger-fg">{error}</p>
-        <Button variant="secondary" onClick={() => void goHomeAfterEnd()}>
-          Home
-        </Button>
+        <p className="max-w-md text-sm text-slate-400">
+          {signIn
+            ? 'You may have signed in on another device.'
+            : 'Check the internet connection on this device, then press Try again. The class keeps going while you reconnect.'}
+        </p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {signIn ? (
+            <Button data-testid="class-error-signin" onClick={() => (window.location.href = loginHref('signed_in_elsewhere', `/classroom/${code}`))}>
+              Sign in again
+            </Button>
+          ) : (
+            <Button data-testid="class-error-retry" disabled={retrying} onClick={() => void retryJoin()}>
+              {retrying ? 'Trying…' : 'Try again'}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => void goHomeAfterEnd()}>
+            Home
+          </Button>
+        </div>
       </main>
     );
   }
@@ -4775,6 +4861,83 @@ export function ClassroomRoom({ code }: { code: string }) {
       />
     </LiveKitRoom>
   );
+}
+
+const LOAD_NETWORK_ERROR = 'Could not reach the class server.';
+
+/** Leave / End pressed: this tab's disconnect is not a drop. */
+function markLeaving(code: string) {
+  try {
+    (window as Window & { __classroomLeaving?: boolean }).__classroomLeaving = true;
+    sessionStorage.removeItem(`egk-tab-closed:${code}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+/* ---- Part D (Dec 8): the teacher's drops, reported to the admin once the class is back ---- */
+type DropNote = { kind: 'rejoin' | 'reload'; at: number; reason?: string; hidden: boolean; offline: boolean };
+const teacherDropNotes = new Map<string, DropNote>();
+const sentDropKeys = new Set<string>();
+
+function netType(): string | undefined {
+  try {
+    const c = (navigator as Navigator & { connection?: { effectiveType?: string; type?: string } }).connection;
+    const t = c?.type && c.type !== 'unknown' ? c.type : c?.effectiveType;
+    return t && /^[a-z0-9-]{1,16}$/.test(t) ? t : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function noteTeacherDrop(code: string, reason?: DisconnectReason) {
+  if (teacherDropNotes.has(code)) return; // first drop of a streak keeps its start time
+  const name = reason == null ? undefined : (DisconnectReason as unknown as Record<number, string>)[reason];
+  teacherDropNotes.set(code, {
+    kind: 'rejoin',
+    at: Date.now(),
+    reason: name && /^[A-Z_]{1,40}$/.test(name) ? name : undefined,
+    hidden: document.visibilityState === 'hidden',
+    offline: navigator.onLine === false,
+  });
+}
+
+/** Tab closed or reloaded mid-class (not Leave/End): reported if the class is opened again soon. */
+function noteTeacherTabClosed(code: string) {
+  try {
+    sessionStorage.setItem(`egk-tab-closed:${code}`, JSON.stringify({ at: Date.now(), hidden: document.visibilityState === 'hidden' }));
+  } catch {
+    /* private mode: not reported */
+  }
+}
+
+function clearTeacherDropNote(code: string) {
+  teacherDropNotes.delete(code);
+  try {
+    sessionStorage.removeItem(`egk-tab-closed:${code}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The drop to report for this (re)connected room, if any (cleared once the server has it). */
+function peekTeacherDropNote(code: string, mobile: boolean): Record<string, unknown> | null {
+  const now = Date.now();
+  const n = teacherDropNotes.get(code);
+  if (n) {
+    return { key: `${code}:${n.kind}:${n.at}`, kind: n.kind, downMs: now - n.at, ...(n.reason ? { reason: n.reason } : {}), hidden: n.hidden, offline: n.offline, net: netType(), mobile };
+  }
+  try {
+    const raw = sessionStorage.getItem(`egk-tab-closed:${code}`);
+    const c = raw ? (JSON.parse(raw) as { at?: number; hidden?: boolean }) : null;
+    // Opened again within 30 minutes: the teacher meant to stay in class.
+    if (c?.at && now - c.at < 30 * 60_000 && now >= c.at) {
+      return { key: `${code}:reload:${c.at}`, kind: 'reload', downMs: now - c.at, hidden: !!c.hidden, offline: false, net: netType(), mobile };
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
 }
 
 /** Pages that are navigating away (Leave / End) mark this so the disconnect is not treated as a drop. */

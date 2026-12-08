@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { getTeacherSession } from '@/lib/auth';
 import { jsonError, jsonOk } from '@/lib/response';
 import { roomRowCached } from '@/lib/roomStateCache';
-import { recordTeacherBeat } from '@/lib/teacherLink';
+import { recordTeacherBeat, recordTeacherDrop } from '@/lib/teacherLink';
 
 /**
  * Dec 8: the teacher's class tab reports its media connection every few
@@ -14,6 +14,18 @@ const schema = z.object({
   hidden: z.boolean().optional(),
   mobile: z.boolean().optional(),
   ct: z.number().int().nonnegative().optional(),
+  /** Part D: a drop this tab just recovered from (sent once, with the next beat). */
+  drop: z
+    .object({
+      kind: z.enum(['reconnect', 'rejoin', 'reload']),
+      downMs: z.number().int().nonnegative().max(6 * 3600_000),
+      reason: z.string().max(40).regex(/^[A-Z_]*$/).optional(),
+      hidden: z.boolean().optional(),
+      offline: z.boolean().optional(),
+      net: z.string().max(16).regex(/^[a-z0-9-]*$/).optional(),
+      mobile: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export const dynamic = 'force-dynamic';
@@ -33,5 +45,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     mobile: !!parsed.data.mobile,
     ...(parsed.data.ct != null ? { ct: parsed.data.ct } : {}),
   }, { fromTab: true });
+  if (parsed.data.drop && parsed.data.st !== 'closing') {
+    await recordTeacherDrop(code, room.sessionId, parsed.data.drop).catch((e) =>
+      console.warn('teacher drop', e instanceof Error ? e.message : e)
+    );
+  }
   return jsonOk({ ok: true });
 }

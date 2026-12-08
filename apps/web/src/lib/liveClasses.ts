@@ -144,7 +144,11 @@ export async function withTeacherStatus(list: LiveClass[], now = Date.now()): Pr
   const links = await readTeacherLinks(list.map((c) => ({ code: c.code, sessionId: c.sessionId })));
   return list.map((c) => {
     const rec = links.get(c.code);
-    return { ...c, teacher: teacherLinkStatus({ now, beat: rec?.beat ?? null, link: rec?.link ?? null, sfu: c.teacherConnected }) };
+    return {
+      ...c,
+      teacher: teacherLinkStatus({ now, beat: rec?.beat ?? null, link: rec?.link ?? null, sfu: c.teacherConnected }),
+      teacherDrops: rec?.drops ?? [],
+    };
   });
 }
 
@@ -253,7 +257,7 @@ export async function getLiveClass(
   }
   students.sort((a, b) => naturalCompare(a.name, b.name));
   // The heading on the class page is students.length. Keep it equal to the card.
-  const liveClass = { ...toLiveClass(room, cs, p, labels), studentCount: students.length };
+  const [liveClass] = await withTeacherStatus([{ ...toLiveClass(room, cs, p, labels), studentCount: students.length }]);
   return {
     liveClass,
     roomName: livekitRoomName(room.code, room.sessionId),

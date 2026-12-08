@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { IconUsers, IconVideo } from '@/components/ui/Icons';
 import { api } from '@/lib/clientFetch';
 import { formatElapsed, type LiveClass } from '@/lib/liveClassesLogic';
-import { teacherLinkStatus, teacherStatusLabel, type TeacherStatusView } from '@/lib/teacherLinkLogic';
+import { dropCause, teacherLinkStatus, teacherStatusLabel, type TeacherStatusView } from '@/lib/teacherLinkLogic';
 import { formatTime } from '@/lib/timeFormat';
 import { useSessionEnded } from '@/hooks/useSessionEnded';
 import { CampusSelect, useGradeOptions } from '@/components/admin/GradePickers';
@@ -262,6 +262,11 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
           <p className="truncate text-slate-200">{c.teacherName}</p>
           <TeacherStatusBadge c={c} now={now} />
         </div>
+        {!!c.teacherDrops?.length && (
+          <p data-testid="teacher-drops" className="truncate text-[11px] text-amber-300" title={c.teacherDrops.length + ' connection drops (newest first). Open the live view for details.'}>
+            ⚠ {c.teacherDrops.length} drop{c.teacherDrops.length === 1 ? '' : 's'} · last {formatTime(c.teacherDrops[0]!.at)}: {dropCause(c.teacherDrops[0]!).toLowerCase()}
+          </p>
+        )}
         <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>Started {formatTime(c.startedAt)}</span>
           <span className="font-medium text-brand-300 group-hover:text-brand-200">Open live view →</span>

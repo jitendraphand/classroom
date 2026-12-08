@@ -133,3 +133,79 @@ export function teacherStatusLabel(v: TeacherStatusView): string {
       return 'Teacher status unknown';
   }
 }
+
+/* ---------------- Disconnect diagnostics (Dec 8, Part D) ---------------- */
+
+/**
+ * One time the teacher's class connection went down and came back, as the
+ * teacher's tab reports it once it is back:
+ * - reconnect: LiveKit recovered by itself (network blip);
+ * - rejoin: the connection was lost and the page rejoined with a new token;
+ * - reload: the tab was closed or reloaded and the class opened again.
+ */
+export type DropKind = 'reconnect' | 'rejoin' | 'reload';
+export type TeacherDrop = {
+  /** Server time the report arrived (ms). */
+  at: number;
+  kind: DropKind;
+  /** How long the teacher was gone (ms). */
+  downMs: number;
+  /** LiveKit disconnect reason name, when known. */
+  reason?: string;
+  /** Tab was in the background when it dropped. */
+  hidden?: boolean;
+  /** Browser said it was offline when it dropped. */
+  offline?: boolean;
+  /** navigator.connection effectiveType / type (4g, wifi, …), when the browser tells. */
+  net?: string;
+  mobile?: boolean;
+};
+
+export const MAX_DROPS_KEPT = 20;
+
+export function parseDrop(raw: string | null | undefined): TeacherDrop | null {
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw) as TeacherDrop;
+    return typeof d?.at === 'number' && typeof d.downMs === 'number' && typeof d.kind === 'string' ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Plain words for one drop's likely cause. */
+export function dropCause(d: Pick<TeacherDrop, 'kind' | 'reason' | 'hidden' | 'offline' | 'mobile'>): string {
+  if (d.kind === 'reload') return 'Class tab closed or reloaded';
+  if (d.offline) return 'Device lost internet';
+  if (d.hidden && d.mobile) return 'App went to the background';
+  if (d.reason === 'SIGNAL_CLOSE' || d.reason === 'CONNECTION_TIMEOUT' || d.reason === 'JOIN_FAILURE') return 'Weak or blocked network';
+  if (d.reason === 'SERVER_SHUTDOWN' || d.reason === 'MIGRATION') return 'Media server restarted';
+  if (d.hidden) return 'Tab in the background';
+  return 'Network interruption';
+}
+
+function secs(ms: number) {
+  const s = Math.max(1, Math.round(ms / 1000));
+  return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`;
+}
+
+/** One line for a drop: "10:42 · 12 s · Device lost internet · 4g". */
+export function dropLine(d: TeacherDrop, fmtTime: (ms: number) => string): string {
+  return [fmtTime(d.at), secs(d.downMs), dropCause(d), d.net, d.mobile ? 'phone/tablet' : null].filter(Boolean).join(' · ');
+}
+
+/** Card summary: null when the teacher never dropped. */
+export function dropSummary(drops: TeacherDrop[]): { count: number; label: string } | null {
+  if (!drops.length) return null;
+  const n = drops.length;
+  return { count: n, label: `${n} drop${n === 1 ? '' : 's'}` };
+}
+
+/**
+ * Login (Part D): the teacher counts as "in class on another device" while the
+ * class tab is connected, in the background or still reconnecting. Away /
+ * unknown: nothing to warn about, sign in straight away.
+ */
+export function inClassElsewhere(v: TeacherStatusView): boolean {
+  return v.status === 'connected' || v.status === 'background' || v.status === 'reconnecting';
+}

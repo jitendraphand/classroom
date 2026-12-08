@@ -21,6 +21,8 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   /** This browser may not work for staff sign-in (in-app, too old, cookies off). */
   const [deviceWarn, setDeviceWarn] = useState('');
+  /** Part D: the teacher is live in this class on another device (sign-in waits for a choice). */
+  const [inClass, setInClass] = useState<{ code: string; title: string } | null>(null);
   useDocumentTitle('Staff login');
 
   // Read on the client (no useSearchParams, so the page stays static).
@@ -49,19 +51,31 @@ export default function LoginPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    await signIn(null);
+  }
+
+  /** `takeover`: the class to move to this device (the teacher confirmed), else null. */
+  async function signIn(takeover: string | null) {
     if (loading) return;
     setLoading(true);
     setError('');
+    setInClass(null);
     // A dropped connection used to leave the button on "Signing in…" forever.
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), 20_000);
     let res: Response;
-    let data: { error?: string; attemptsLeft?: number; role?: string; mustChangePassword?: boolean };
+    let data: {
+      error?: string;
+      attemptsLeft?: number;
+      role?: string;
+      mustChangePassword?: boolean;
+      inClass?: { code: string; title: string };
+    };
     try {
       res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: email.trim(), password, ...(takeover ? { takeover: true } : {}) }),
         signal: ctrl.signal,
       });
       data = await res.json().catch(() => ({}));
@@ -71,6 +85,11 @@ export default function LoginPage() {
       return;
     } finally {
       window.clearTimeout(timer);
+    }
+    if (res.status === 409 && data.inClass) {
+      setLoading(false);
+      setInClass(data.inClass);
+      return;
     }
     if (!res.ok) {
       setLoading(false);
@@ -89,6 +108,7 @@ export default function LoginPage() {
       return;
     }
     if (data.mustChangePassword) router.push('/account/password');
+    else if (takeover && data.role === 'teacher') router.push(`/classroom/${encodeURIComponent(takeover)}`);
     else if (next && (data.role === 'admin') === next.startsWith('/admin')) router.push(next);
     else router.push(data.role === 'admin' ? '/admin' : '/teacher/dashboard');
   }
@@ -152,6 +172,22 @@ export default function LoginPage() {
               {showPassword ? 'Hide' : 'Show'}
             </button>
           </div>
+          {inClass && (
+            <div data-testid="in-class-warning" className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100" role="alert">
+              <p className="font-semibold">You are teaching “{inClass.title}” on another device right now.</p>
+              <p className="mt-1 text-amber-100/80">
+                Signing in here moves the class to this device: the other device leaves the class. Students stay in the class.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button type="button" data-testid="in-class-takeover" disabled={loading} onClick={() => void signIn(inClass.code)}>
+                  {loading ? 'Signing in…' : 'Sign in here and move the class'}
+                </Button>
+                <Button type="button" variant="secondary" data-testid="in-class-cancel" onClick={() => setInClass(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
           {error && (
             <p className="text-sm text-danger-fg" role="alert">
               {error}

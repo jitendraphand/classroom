@@ -3,7 +3,7 @@
  * imports), shared by the server, the admin UI and the unit tests.
  */
 import { distinctConnectedStudents } from './connectedStudents';
-import type { TeacherStatusView } from './teacherLinkLogic';
+import type { TeacherDrop, TeacherStatusView } from './teacherLinkLogic';
 
 export type LiveClass = {
   campus?: string;
@@ -26,6 +26,8 @@ export type LiveClass = {
   teacherConnected: boolean | null;
   /** Dec 8: Connected / Reconnecting / Away since … (lib/teacherLinkLogic); fresh on every request. */
   teacher?: TeacherStatusView;
+  /** Times the teacher's connection dropped and came back, newest first (Dec 8 Part D). */
+  teacherDrops?: TeacherDrop[];
   /** Where the counts came from: the SFU (live) or attendance records (fallback). */
   countSource: 'livekit' | 'attendance';
 };

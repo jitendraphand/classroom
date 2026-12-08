@@ -4,7 +4,8 @@
  * class on the same permanent code is ignored), `beat`, `link`.
  */
 import { ensureRedis, keys } from './redis';
-import { parseBeat, parseLink, type BeatState, type TeacherBeat, type TeacherLink } from './teacherLinkLogic';
+import { prisma } from './db';
+import { MAX_DROPS_KEPT, inClassElsewhere, teacherLinkStatus, parseBeat, parseDrop, parseLink, type BeatState, type TeacherBeat, type TeacherDrop, type TeacherLink } from './teacherLinkLogic';
 
 const TTL_S = 12 * 60 * 60;
 
@@ -47,7 +48,14 @@ export async function recordTeacherLink(code: string, sessionId: string, up: boo
   await write(code, sessionId, 'link', link);
 }
 
-export type LinkRecord = { beat: TeacherBeat | null; link: TeacherLink | null };
+/** The teacher's tab reports a drop it recovered from (Part D: shown on the admin's Live card). */
+export async function recordTeacherDrop(code: string, sessionId: string, d: Omit<TeacherDrop, 'at'>, now = Date.now()) {
+  const r = await ensureRedis();
+  const k = keys.teacherDrops(code, sessionId);
+  await r.multi().lpush(k, JSON.stringify({ ...d, at: now })).ltrim(k, 0, MAX_DROPS_KEPT - 1).expire(k, TTL_S).exec();
+}
+
+export type LinkRecord = { beat: TeacherBeat | null; link: TeacherLink | null; drops: TeacherDrop[] };
 
 /** Records for many rooms in one round trip; a record of another session reads as none. */
 export async function readTeacherLinks(rooms: { code: string; sessionId: string }[]): Promise<Map<string, LinkRecord>> {
@@ -56,15 +64,47 @@ export async function readTeacherLinks(rooms: { code: string; sessionId: string 
   try {
     const r = await ensureRedis();
     const p = r.pipeline();
-    for (const room of rooms) p.hmget(keys.teacherLink(room.code), 's', 'beat', 'link');
+    for (const room of rooms) {
+      p.hmget(keys.teacherLink(room.code), 's', 'beat', 'link');
+      p.lrange(keys.teacherDrops(room.code, room.sessionId), 0, MAX_DROPS_KEPT - 1);
+    }
     const res = (await p.exec()) ?? [];
     rooms.forEach((room, i) => {
-      const [err, vals] = res[i] ?? [null, null];
+      const [err, vals] = res[2 * i] ?? [null, null];
       const [s, beat, link] = (err ? [] : (vals as (string | null)[])) ?? [];
-      out.set(room.code, s === room.sessionId ? { beat: parseBeat(beat), link: parseLink(link) } : { beat: null, link: null });
+      const [dErr, dVals] = res[2 * i + 1] ?? [null, null];
+      const drops = (dErr ? [] : ((dVals as string[]) ?? [])).map(parseDrop).filter((d): d is TeacherDrop => !!d);
+      out.set(room.code, s === room.sessionId ? { beat: parseBeat(beat), link: parseLink(link), drops } : { beat: null, link: null, drops });
     });
   } catch (e) {
     console.warn('readTeacherLinks', e instanceof Error ? e.message : e);
   }
   return out;
+}
+
+/**
+ * Login (Part D): the live class this teacher is teaching right now on some
+ * device, or null. Best effort: any failure answers null (sign-in goes on).
+ */
+export async function teacherLiveClassNow(teacherId: string, now = Date.now()): Promise<{ code: string; title: string } | null> {
+  try {
+    const rooms = await prisma.room.findMany({
+      where: { teacherId, status: { not: 'ENDED' } },
+      select: { code: true, sessionId: true, name: true, classSessionId: true },
+    });
+    if (!rooms.length) return null;
+    const links = await readTeacherLinks(rooms.map((r) => ({ code: r.code, sessionId: r.sessionId })));
+    for (const r of rooms) {
+      const rec = links.get(r.code);
+      if (!rec?.beat && !rec?.link) continue;
+      if (!inClassElsewhere(teacherLinkStatus({ now, beat: rec.beat, link: rec.link, sfu: null }))) continue;
+      const cs = r.classSessionId
+        ? await prisma.classSession.findUnique({ where: { id: r.classSessionId }, select: { subject: true } }).catch(() => null)
+        : null;
+      return { code: r.code, title: cs?.subject?.trim() || r.name };
+    }
+  } catch (e) {
+    console.warn('teacherLiveClassNow', e instanceof Error ? e.message : e);
+  }
+  return null;
 }

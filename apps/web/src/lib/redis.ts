@@ -81,6 +81,8 @@ export const keys = {
   teacherPresent: (code: string) => `room:${code}:teacher-present`,
   /** Hash {s, beat, link}: the admin's teacher connection status (lib/teacherLink, Dec 8). */
   teacherLink: (code: string) => `room:${code}:teacher-link`,
+  /** List of JSON TeacherDrop, newest first (lib/teacherLink, Dec 8 Part D). */
+  teacherDrops: (code: string, sessionId: string) => `room:${code}:${sessionId}:teacher-drops`,
   /** '1': this student session token was taken over by another device (lib/deviceTakeover). */
   replacedToken: (token: string) => `student-token:${token}:replaced`,
   /** List of JSON TakeoverNotice for the teacher's toast (newest first). */
