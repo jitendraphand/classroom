@@ -95,3 +95,11 @@ Sources (`lib/teacherLinkLogic.ts`, `lib/teacherLink.ts`, Redis hash
 The admin page polls every 2 s; the status is read fresh from Redis on every
 request, counts are cached for 4 s. A dropped network shows Reconnecting after
 about 5 s (two missed beats); a closed tab or Leave within about 2 s.
+
+## Admin talk: when a connection drops (Dec 8)
+
+The admin / sub-admin "Speak to class" and "Private talk with teacher" now recover by themselves:
+
+- **Admin's browser or network dies during a private talk.** The server sees the admin's voice connection leave (LiveKit webhook) and waits 8 s (`VOICE_DROP_GRACE_MS`). If it has not come back, the talk ends and the teacher is told at once. The teacher's page also checks for itself: if the admin's voice is missing for 12 s, the teacher leaves private mode, so the class hears the teacher again even if the webhook is late. Measured locally: students hear the teacher again about 33 s after the admin's browser was killed (before: up to 105 s, until the talk lease ran out).
+- **Admin's mic connection drops but the page is still open.** The admin's page reconnects by itself (after 1 s, then 3 s, then 6 s) and keeps the same talk. It shows "Your mic connection dropped. Reconnecting…". If all three tries fail, the talk ends with "Your mic was disconnected. Press Speak again to continue." Measured locally: back in about 2 s.
+- **Teacher's mic after a private talk.** The teacher's mic goes back to how it was, except when the teacher muted during the talk: then it stays muted (`keptMicAfterPrivate`).

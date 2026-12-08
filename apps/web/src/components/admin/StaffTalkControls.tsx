@@ -35,6 +35,9 @@ function applyVoicePermissions(room: Room, mode: TalkMode) {
   room.localParticipant.setTrackSubscriptionPermissions(false, perms);
 }
 
+/** Admin mic reconnect attempts after LiveKit gave up resuming. */
+const RECONNECT_WAITS_MS = [1_000, 3_000, 6_000];
+
 function endTalkBeacon(code: string) {
   void fetch(`/api/admin/live/${encodeURIComponent(code)}/talk`, {
     method: 'POST',
@@ -111,8 +114,37 @@ export function StaffTalkControls({
     [closeVoice, load, url]
   );
 
-  const start = async (mode: TalkMode) => {
-    if (busy || !observerIdentity) return;
+  const reconnectingRef = useRef(false);
+  const reconnectRef = useRef<(mode: TalkMode) => Promise<void>>(async () => undefined);
+  reconnectRef.current = async (mode: TalkMode) => {
+    if (reconnectingRef.current) return;
+    reconnectingRef.current = true;
+    // Drop the dead connection without ending the talk on the server.
+    const dead = voiceRef.current;
+    voiceRef.current = null;
+    if (dead) void dead.disconnect().catch(() => undefined);
+    setMsg('Your mic connection dropped. Reconnecting…');
+    try {
+      for (const wait of RECONNECT_WAITS_MS) {
+        await new Promise((r) => window.setTimeout(r, wait));
+        if (!modeRef.current) return; // stopped meanwhile
+        setBusy(false);
+        await startRef.current(mode, { reconnect: true });
+        if (voiceRef.current) {
+          setMsg('');
+          return;
+        }
+      }
+      voiceRef.current = dead; // so stop() ends the talk on the server
+      await stop('Your mic was disconnected. Press Speak again to continue.');
+    } finally {
+      reconnectingRef.current = false;
+    }
+  };
+
+  const startRef = useRef<(mode: TalkMode, opts?: { reconnect?: boolean }) => Promise<void>>(async () => undefined);
+  const start = async (mode: TalkMode, opts: { reconnect?: boolean } = {}) => {
+    if ((busy && !opts.reconnect) || !observerIdentity) return;
     setBusy(true);
     setMsg('');
     try {
@@ -145,7 +177,10 @@ export function StaffTalkControls({
       voiceRef.current = room;
       modeRef.current = mode;
       room.on(RoomEvent.Disconnected, () => {
-        if (voiceRef.current === room) void stop('Your mic was disconnected.');
+        // Dec 8: LiveKit gave up resuming (network drop). Reconnect with a new
+        // token, same talk and mode, before giving up; the server keeps the
+        // talk for a few seconds (lib/staffTalk VOICE_DROP_GRACE_MS).
+        if (voiceRef.current === room) void reconnectRef.current(mode);
       });
       // A teacher who (re)joins must still hear a private talk.
       room.on(RoomEvent.ParticipantConnected, () => {
@@ -166,11 +201,19 @@ export function StaffTalkControls({
       spokeRef.current = true;
       setTalk(data.talk);
     } catch {
-      await stop('Could not turn on your mic. Check the browser permission.');
+      if (opts.reconnect) {
+        // The retry loop decides; leave nothing half-open.
+        const r = voiceRef.current;
+        voiceRef.current = null;
+        if (r) void r.disconnect().catch(() => undefined);
+      } else {
+        await stop('Could not turn on your mic. Check the browser permission.');
+      }
     } finally {
       setBusy(false);
     }
   };
+  startRef.current = start;
 
   // Heartbeat: keeps the lock; the server ends it after 10 minutes without speech.
   useEffect(() => {

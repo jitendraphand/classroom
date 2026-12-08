@@ -106,3 +106,12 @@ export function teacherPrivatePermissions(opts: {
   }
   return perms;
 }
+
+/**
+ * Teacher mic after a private talk (Dec 8): on only if it was on before the
+ * talk AND is still on. Ending a private talk never opens the teacher's mic
+ * to the class by surprise, and a mute during the talk is kept.
+ */
+export function keptMicAfterPrivate(before: boolean, now: boolean): boolean {
+  return before && now;
+}

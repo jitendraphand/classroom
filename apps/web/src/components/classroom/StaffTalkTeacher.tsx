@@ -15,7 +15,7 @@ import { useRoomContext } from '@livekit/components-react';
 import { ConnectionState, RoomEvent, Track } from 'livekit-client';
 import { useEffect, useRef, useState } from 'react';
 import { useHideMic } from './MicBadge';
-import { PRIVATE_UNMUTE_DELAY_MS, teacherPrivatePermissions, type TeacherTalkView } from '@/lib/staffTalkLogic';
+import { keptMicAfterPrivate, PRIVATE_UNMUTE_DELAY_MS, teacherPrivatePermissions, type TeacherTalkView } from '@/lib/staffTalkLogic';
 
 /** Two soft notes (no file to load). */
 export function playTalkChime() {
@@ -43,6 +43,9 @@ export function playTalkChime() {
   }
 }
 
+/** Admin voice connection gone this long → the talk is treated as over here. */
+export const VOICE_GONE_MS = 12_000;
+
 export function staffTalkBannerText(t: Pick<TeacherTalkView, 'mode' | 'adminName'>): string {
   return t.mode === 'private'
     ? `${t.adminName} (school) is talking privately with you. Only you hear them, and your microphone goes only to them; students hear neither.`
@@ -61,8 +64,14 @@ export function StaffTalkTeacher({
   setMicOn: (on: boolean) => void;
 }) {
   const room = useRoomContext();
-  const talkKey = talk ? `${talk.voiceIdentity}|${talk.mode}` : '';
-  const privateTalk = talk?.mode === 'private' ? talk : null;
+  // Dec 8: the admin's voice connection has been gone for VOICE_GONE_MS (their
+  // browser crashed, slept or lost the network). Stop treating the talk as
+  // private here at once instead of waiting for the server / the next poll,
+  // so students hear the teacher again.
+  const [goneVoice, setGoneVoice] = useState<string | null>(null);
+  const live = talk && talk.voiceIdentity !== goneVoice ? talk : null;
+  const talkKey = live ? `${live.voiceIdentity}|${live.mode}` : '';
+  const privateTalk = live?.mode === 'private' ? live : null;
   const privateKey = privateTalk ? `${privateTalk.voiceIdentity}|${privateTalk.observerIdentity}` : '';
   const observersKey = (staffObservers ?? []).slice().sort().join(',');
   const micOnRef = useRef(micOn);
@@ -72,6 +81,33 @@ export function StaffTalkTeacher({
   const observersRef = useRef<string[]>([]);
   observersRef.current = observersKey ? observersKey.split(',') : [];
   const applyRef = useRef<(() => void) | null>(null);
+
+  // Watch the admin's voice connection while a talk is on.
+  const voiceId = talk?.voiceIdentity ?? '';
+  useEffect(() => {
+    if (!room || !voiceId) return;
+    let timer = 0;
+    const check = () => {
+      const here = room.remoteParticipants.has(voiceId);
+      if (here) {
+        window.clearTimeout(timer);
+        timer = 0;
+        setGoneVoice((g) => (g === voiceId ? null : g));
+      } else if (!timer) {
+        timer = window.setTimeout(() => setGoneVoice(voiceId), VOICE_GONE_MS);
+      }
+    };
+    // Give a just-started talk time to connect before counting it as gone.
+    const first = window.setTimeout(check, VOICE_GONE_MS);
+    room.on(RoomEvent.ParticipantConnected, check);
+    room.on(RoomEvent.ParticipantDisconnected, check);
+    return () => {
+      window.clearTimeout(first);
+      window.clearTimeout(timer);
+      room.off(RoomEvent.ParticipantConnected, check);
+      room.off(RoomEvent.ParticipantDisconnected, check);
+    };
+  }, [room, voiceId]);
 
   // Chime once per talk (and when it switches to / from private).
   useEffect(() => {
@@ -113,8 +149,11 @@ export function StaffTalkTeacher({
       window.clearTimeout(unmute);
       applyRef.current = null;
       for (const ev of events) room.off(ev, apply);
-      // Mic back to how it was first, then everyone may receive it again.
-      setMicRef.current(micBefore);
+      // Mic back first, then everyone may receive it again. The class only
+      // hears the teacher again if the mic was on before the talk AND is still
+      // on (the teacher may have muted during it): ending a private talk never
+      // opens the teacher's mic to the class by surprise.
+      setMicRef.current(keptMicAfterPrivate(micBefore, micOnRef.current));
       window.setTimeout(() => {
         try {
           room.localParticipant.setTrackSubscriptionPermissions(true, []);
@@ -130,17 +169,18 @@ export function StaffTalkTeacher({
     applyRef.current?.();
   }, [observersKey]);
 
-  if (!talk) return null;
+  if (!live) return null;
+  const talkShown = live;
   return (
     <div
       role="status"
       aria-live="polite"
       data-testid="staff-talk-banner"
-      data-mode={talk.mode}
+      data-mode={talkShown.mode}
       className="pointer-events-none fixed left-1/2 top-3 z-[90] w-[min(92vw,560px)] -translate-x-1/2 rounded-2xl border border-sky-300/40 bg-sky-950/95 px-4 py-2.5 text-sm text-sky-50 shadow-xl"
     >
       <span aria-hidden className="mr-2">📢</span>
-      {staffTalkBannerText(talk)}
+      {staffTalkBannerText(talkShown)}
     </div>
   );
 }

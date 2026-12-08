@@ -14,6 +14,8 @@ import {
 import { handlePresenceEvent, parseLivekitRoomName } from '@/lib/teacherPresenceLogic';
 import { recordStudentConnection } from '@/lib/studentPresence';
 import { recordTeacherLink } from '@/lib/teacherLink';
+import { onStaffVoiceLeft } from '@/lib/staffTalk';
+import { isStaffVoiceIdentity } from '@/lib/staffTalkLogic';
 import { enqueueConnectionEvent } from '@/lib/attendanceQueue';
 import { HANDLED_WEBHOOK_EVENTS, KeyedWorkQueue, TtlCache } from '@/lib/webhookQueue';
 import { scheduleDisconnectRelease } from '@/lib/micSlotService';
@@ -109,6 +111,17 @@ async function processEvent(event: QueuedEvent) {
   }
   const conn = studentConnection(event);
   if (conn) await recordPresence(conn);
+  // Dec 8: an admin's voice connection dropped: end the talk if it does not come back.
+  const pid = event.participant?.identity;
+  if (
+    pid &&
+    isStaffVoiceIdentity(pid) &&
+    (event.event === 'participant_left' || event.event === 'participant_connection_aborted') &&
+    event.room?.name
+  ) {
+    const parsed = parseLivekitRoomName(event.room.name);
+    if (parsed) onStaffVoiceLeft(parsed.code, event.room.name, pid);
+  }
 }
 
 const g = globalThis as unknown as { __lkWebhookQueue?: KeyedWorkQueue<QueuedEvent> };

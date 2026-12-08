@@ -168,3 +168,38 @@ export async function otherObservers(code: string): Promise<string[]> {
     return [];
   }
 }
+
+/** An admin voice connection may come back this fast (network blip / auto-reconnect) before the talk ends. */
+export const VOICE_DROP_GRACE_MS = 8_000;
+
+/**
+ * Dec 8: the admin's voice connection left the class (LiveKit webhook). If it
+ * does not come back within VOICE_DROP_GRACE_MS, end the talk and tell the
+ * teacher at once, so a crashed or sleeping admin browser cannot keep the
+ * teacher's microphone private (students not hearing the teacher) until the
+ * 45 s lease and the teacher's 60 s state poll ran out.
+ */
+export function onStaffVoiceLeft(code: string, roomName: string, identity: string, graceMs = VOICE_DROP_GRACE_MS) {
+  const t = setTimeout(() => {
+    void (async () => {
+      try {
+        const r = await ensureRedis();
+        const key = keys.staffTalk(code);
+        const talk = decodeStaffTalk(await r.get(key));
+        if (!talk || talk.voiceIdentity !== identity) return;
+        try {
+          const list = await (await roomServiceFor(roomName)).listParticipants(roomName);
+          if (list.some((p) => p.identity === identity)) return; // back in time
+        } catch {
+          /* cannot list: the voice left, end it */
+        }
+        await r.del(key);
+        await signalTeacher(code, roomName, null);
+        await audit({ id: talk.adminId, name: talk.adminName, email: '' }, code, 'staff_talk_end', `mode=${talk.mode} reason=voice_dropped`);
+      } catch (e) {
+        console.warn('staff voice left', code, e instanceof Error ? e.message : e);
+      }
+    })();
+  }, graceMs);
+  t.unref?.();
+}
