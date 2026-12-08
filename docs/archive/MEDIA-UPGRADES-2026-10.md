@@ -1,5 +1,7 @@
 # Media / push upgrades (2026-10-10)
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-10-10; features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 Measured locally (LiveKit 1.13.9, 1 teacher sharing + camera, 6 students:
 3 laptop 1280x720, 3 phone 412x915 viewports; Chrome fake capture = an
 animated 30 fps test pattern, i.e. worst case, not a static slide), 60 s window.

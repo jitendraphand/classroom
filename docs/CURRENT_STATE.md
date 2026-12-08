@@ -1,0 +1,191 @@
+# Current state (as of 2026-12-08)
+
+This is how the product works **today**, area by area, in short.
+- Deeper detail is in the topic docs linked from each section.
+- Why things are the way they are, and what was tried before: [DECISIONS.md](DECISIONS.md).
+- If this page and an older doc disagree, this page wins. If this page and the code disagree, the code wins: fix this page in the same commit.
+
+**Branch status:**
+- `main` is at `c1b47e6` (Dec 7).
+- Parts A–E (Dec 8, listed at the end) are on a `claude/...` work branch, awaiting the owner's OK to merge.
+
+**Clients:**
+- The **web app is the product.** It runs in every browser for students, teachers and admins.
+- The Android and Windows teacher apps live on their own branches and are **on hold**. They lag behind the web: no Dec changes, and they still read the old `spotlight` field.
+- The AI teacher (`apps/ai-teacher`) has not been updated since Oct 29. Its `admit` tool calls `/api/rooms/:code/admit`, which no longer exists (the waiting room is gone).
+
+## People and sign-in
+
+- **Staff** (teachers, admins) sign in at `/login`. Signing in on a new device signs the account out elsewhere.
+  - On the branch (Part D): if the teacher is live in a class elsewhere, the login first warns them and offers "Sign in here and move the class".
+- **Admins:**
+  - SYSTEM admin plus sub-admins with privileges: monitor live, view reports, manage teachers, timetable, speak in class.
+  - Report-only sub-admins do not see the teacher list.
+  - The system admin can create a full-privilege deputy, who still cannot manage admins.
+- **Students** arrive two ways:
+  - from the school app's link (`/join?...`, unsigned or signed; signed is the target);
+  - from the temporary **"Join the class" form** on the homepage. It asks first name, last name, then campus → grade → division, all from the admin's master lists. `ALLOW_NAME_JOIN=false` turns the form off.
+- **Students are routed** to the most specific live class for them: their own division beats an all-divisions class. If nothing is live, they see a countdown or "no class right now".
+
+## Admission and attendance
+
+- **No waiting room, no class-size limit.** Every student goes straight in, muted:
+  - late arrivals;
+  - students who pressed Leave and came back;
+  - dropped connections and device switches.
+- **Remove** (the roster's last icon, needs a second tap) is a kick. The student sees "Join again" and may rejoin.
+- **Attendance:** present or late needs an admission **and** a real LiveKit connection.
+  - Admitted but never connected counts as absent.
+  - Connected time comes from the LiveKit webhooks.
+
+## Teacher in class
+
+- **Full screen:** each time a class opens, the teacher is asked "Full screen / Not now". The choice is not remembered, and nothing is enforced.
+- **Class home:**
+  - The videos fill the stage as a grid: teacher plus this page's students (up to 5), with a pager in the header.
+  - Tile order: speakers → raised hands (earliest first) → pinned → page order.
+  - **Every tile** has a mic badge. The bars move while the person speaks.
+  - Teacher's controls on a student tile: hand (tap to lower), camera (tap to ask the student to turn it on), chat (private chat), mic.
+- **Toolbar:**
+  - One **Leave / End** menu: "Leave class", or "End class for everyone" with a confirmation.
+  - The "Roster" button carries the hand count.
+- **Roster:**
+  - Raised hands come first, with an amber bar and a numbered badge.
+  - Per row: spotlight star, mic, annotate pen, Remove.
+  - Rows are sorted by natural name order (Student 2 before Student 10).
+  - Chat and roster windows are resizable and close-only. They may cover the toolbars, open where they cover nothing, and the last one touched is on top.
+- **Students' mics:**
+  - The teacher **never switches a student's mic on**. One click on a locked or muted mic unlocks it and asks the student (30 s pop-up: Unmute / Stay muted). The teacher sees the answer.
+  - **Mic settings** beside Mute all has three rules (`lib/micRules.ts`): only the teacher (the default), students while their camera is on, students any time. The rule is stored per class session.
+  - Students are force-muted while the teacher is not connected (enforced through the LiveKit grant). See [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md).
+- **Teacher's own mic:**
+  - On computers, a self-muted mic stays published but sends nothing, so unmute is instant (about 150 ms).
+  - Phones and tablets close the mic.
+  - Noise removal: Enhanced (RNNoise, the default) or Stronger (GTCRN), plus voice focus for teachers. See [AUDIO.md](AUDIO.md).
+  - Teacher voice is Opus at 48 kbps. The mic and speaker pickers follow headsets.
+- **Camera:** with two or more cameras, each "turn on" asks which one (Front/Back, or webcam names). The next click turns it off.
+- **Spotlight** up to 4 students (`MAX_SPOTLIGHTS`). Students see one Spotlight window (2×2 from three).
+- **Chat:**
+  - Students message the teacher only. The teacher writes to everyone or privately.
+  - The chat opens at the first unread message and doesn't jump while you read.
+  - The To: picker searches by name or SID.
+  - **Files up to 20 MB** (PDF, pictures, Office). Downloads follow the chat visibility rules, and the files are deleted when the class ends.
+- **YouTube watch together:** students play the teacher's video in step (embedded player; nothing goes through LiveKit).
+
+## Screen share (teacher)
+
+- **Chrome/Edge only.** Safari and Firefox get a clear "sharing needs Chrome/Edge" message, and the whiteboard still works there.
+- **Share toolbar window:**
+  - It is an always-on-top **Document Picture-in-Picture** window.
+  - Its Videos, Chat and Roster panels open **inside** that window, which grows to fit them.
+  - It has no mini or collapsed mode. If it is closed mid-share, a notification or the next click brings it back.
+- **During the share:**
+  - The class-home toolbar is covered with "You're sharing. Use the share toolbar."
+  - The shared tab or window is brought forward.
+  - No floating video panel is shown on the class tab.
+- **Entire-screen share:** the students' picture freezes while the teacher is in the class tab (Chrome/Edge).
+- **No annotation on any screen share.**
+- **Modes:** slides (15 fps, up to 1440p, ≤3.5 Mbps top layer) and Smooth (1080p30, ≤2.5 Mbps).
+
+## Whiteboard
+
+- **Board:** one long page, fixed width, scrolling down to 200 screens.
+  - The teacher scrolls (wheel, two fingers, PgUp/PgDn, the rail, Top). There is **no teacher zoom and no Pan tool**.
+  - Students follow the teacher's band and keep their own zoom.
+  - Pen strokes have even width; there is **no pen pressure**.
+- **Tools:** select/move/resize, hold-to-snap shapes, laser, triangle, fills, dots and graph paper.
+  - Typed text appears to students live, while the teacher types.
+- **Insert:**
+  - Pictures.
+  - PDFs, as pages stacked down the board (up to 40). The PDF is rendered in the browser, then in the browser at a lower resolution, then on the server with poppler.
+  - **Word, PowerPoint and Excel files**, converted by the isolated `office-convert` LibreOffice container.
+- **Annotation by students:** only when the teacher grants it per student (the pen icon in the roster). Students have no "ask to draw" button.
+- **Stop / Pause:** Pause keeps the board in this tab and shows a "Resume board" button. Stop clears the board.
+- **Export:** PNG of the visible band, or PDF of the whole board.
+- **iPad:** the board blocks text selection and the iOS callout, so the Pencil doesn't select page text.
+
+## Students in class
+
+- **Layout:** one layout on every device.
+  - The right-side control panel becomes a bottom row on portrait phones.
+  - The teacher's video floats.
+  - The status badge and the class-info "i" sit in the lower-left corner.
+- **Full screen** follows the student rules (`useStudentFocus`):
+  - real fullscreen where available;
+  - pseudo-fullscreen on iPhone;
+  - on iPad, typing leaves fullscreen for the moment of typing.
+  - See [STUDENT_DRAWING_AND_LAYOUT.md](STUDENT_DRAWING_AND_LAYOUT.md).
+- **Asking to speak:** students use **Raise hand** only.
+- **Data saving is automatic only**; there is no Quality button.
+  - Save-Data or 2G means audio only, and 3G means low.
+  - A page hidden for 20 s stops receiving video.
+  - Audio-only students get slide snapshots.
+- **Student camera:**
+  - 320×180 at 12 fps, ≤120 kbps.
+  - It is published only when the camera is on the teacher's current page, pinned, speaking or spotlighted.
+  - The device closes after 10 s when nothing needs it (camera standby).
+
+## Media
+
+- **Quality settings** are in `apps/web/src/lib/videoQuality.ts`:
+  - Teacher camera: 540p24 ≤700 kbps, with 360p and 180p layers.
+  - `MEDIA_PROFILE=low` lowers everything for small servers.
+- **Lip sync:** camera and mic are published as one stream (`av`), with LiveKit `room.sync_streams: true`.
+- **Video tiles** fit the whole picture over a blurred copy of it; nothing is cropped.
+- **Join tokens** last 90 minutes (`LIVEKIT_TOKEN_TTL_SECONDS`).
+- **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
+
+## Admin
+
+- **Today tab:**
+  - grouped by campus;
+  - status chips: All, Needs attention, Live, Late, Later today, Not held, Done.
+- **Live tab:**
+  - zero-stream overview cards;
+  - "Give a substitute" for late classes;
+  - End class for everyone, with a confirmation.
+- **Observe page** (`/admin/live/<code>`):
+  - a hidden, listen-only observer, with a student grid and an audio toggle.
+  - With the **Speak in class** privilege: Speak to class, or Talk privately with the teacher. One talk per class; it ends after 10 min of silence, on Stop or on leaving the page.
+  - The teacher gets a banner and a chime.
+  - See [ADMIN_ONGOING_CLASSES.md](ADMIN_ONGOING_CLASSES.md).
+- **Timetable:**
+  - Weekly slots are only for the teacher's assigned audiences.
+  - One-off changes: Cancel, Substitute teacher, Time change, Swap two teachers for a day.
+  - A substitution can merge into the substitute's class when the grade matches and the times overlap fully.
+  - Starting an extra class asks "Open your timetabled class instead?" when one overlaps.
+- **Grades and divisions** (see [GRADES_DIVISIONS.md](GRADES_DIVISIONS.md)):
+  - **Divisions belong to campuses.** There is no foundation.
+  - Each campus, grade and division has a main **code** plus up to two extra codes (aliases still route old links).
+  - "Edit name" changes only the display name; "Change code" moves records.
+- **Reports:**
+  - attendance per class and per student, CSV export;
+  - an anonymous mic/camera block report (60 days);
+  - teacher ranking (see [TEACHER_RANKING.md](TEACHER_RANKING.md)).
+
+## Servers
+
+- **Production:** one VM with host networking, using Docker Compose (`docker-compose.yml`).
+  - The `tls` profile adds Caddy.
+  - `office-convert` is an extra container.
+  - Media nodes are optional (`docker-compose.media.yml`, [MULTI-SERVER.md](MULTI-SERVER.md)).
+- **Resource profiles** come from `scripts/configure-resources.sh`, up to xlarge (16 OCPU / 48 GB).
+- **Upload body caps** are set in **three** places that must agree:
+  - the app middleware;
+  - `infra/Caddyfile`;
+  - `scripts/configure-domain-tls.sh`.
+  - Current caps: 1 MiB by default, 8 MiB for board snapshots and imports, 21 MB for chat files, 41 MB for PDF/Office.
+- **Backups:** `scripts/backup-db.sh`.
+- **Chat retention:** chat is kept 24 h after a class ends.
+
+## On the work branch, not yet on `main` (Dec 8)
+
+| Part | What it does |
+|---|---|
+| A | Admin Live card shows the teacher's link state within ~2 s: connected, background, reconnecting, away, unknown |
+| B | Staff login works on awkward devices: timeouts, blocked cookies, in-app browsers, old browsers |
+| C | Admin talk is robust: a private talk ends if the admin's connection drops, the admin mic reconnects on its own, and the teacher's own mute is kept |
+| D | Teacher drop log in Admin; "Try again" on a failed class load; second-device warning with takeover at sign-in |
+| E | TURN over TLS on 443 (opt-in config + docs, not deployed) |
+
+Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

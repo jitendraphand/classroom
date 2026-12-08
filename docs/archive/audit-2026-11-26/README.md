@@ -1,5 +1,7 @@
 # Audit reports (2026-11-26)
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 Start with **EXECUTIVE_SUMMARY.md**, then **FINDINGS_REGISTER.md** (single source of truth for every finding ID) and **IMPROVEMENT_ROADMAP.md**.
 
 | # | Report | Scope |

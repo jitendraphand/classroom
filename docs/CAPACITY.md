@@ -2,7 +2,7 @@
 
 The web app does not cap how many students can be in a class, and it does not cap how many classes can run at once. There is no class-size setting: the optional "Students per class" limit was removed on 2026-11-26, and a value saved before then is ignored. The practical limits are the server's CPU, egress and UDP ports (below). Settings can still limit how many student microphones are open at once; `0` means no microphone cap.
 
-The rotating camera sample (at most six student cameras in the teacher's mosaic) is a bandwidth choice. It is not a class-size limit. Students who are not in the mosaic still attend, hear the class, and can be heard when the teacher unmutes them.
+The student-video pages (at most six tiles in the teacher's videos panel, turned by the teacher; nothing rotates on its own) is a bandwidth choice. It is not a class-size limit. Students who are not in the mosaic still attend, hear the class, and can be heard when the teacher unmutes them.
 
 Target for this generation: **2,500 concurrent students** on one large server (one class or many, even or uneven), using all cores. The 2026-10-21 load test (185 browsers + ~410 total connections) showed the ceiling was a **single Next.js process** and a **Prisma pool larger than Postgres `max_connections`**, not host CPU.
 
@@ -15,7 +15,7 @@ Target for this generation: **2,500 concurrent students** on one large server (o
 | **Redis** | ~1–3 KB room hashes (heartbeat, mute, hands) + pub/sub for fallback SSE | Memory: a few tens of MB. Default `REDIS_MAXMEMORY=256mb`; `scripts/configure-resources.sh` sets 96–128 MB on small boxes and 1 GB on large ones. |
 | **Postgres** | Token/join writes at arrival; chat persist; `/state` on join and 60 s safety | Connections: `WEB_WORKERS × DB_POOL_PER_WORKER`. Auto: every CPU on ≤ 8-CPU boxes, else `WEB_CPU_FRACTION` (0.5) of the CPUs; the pool per worker is the share of `POSTGRES_MAX_CONNECTIONS` (compose default 100; `configure-resources.sh` writes 400 on large boxes; minus 24 headroom) clamped to 3–10. So 64 vCPU at 400 gets 32 × 10 = 320. See docs/SCALING.md. |
 | **LiveKit CPU** | Mix of audio + teacher camera + optional share. Whiteboard is data-only. | Load test: 4.1 cores at ~410. Linear guess ~25 cores at 2,500 — **tight on 32 OCPU if everyone gets video share.** Whiteboard-only is much cheaper. |
-| **LiveKit bandwidth** | ~0.15 Mbps whiteboard lesson; ~0.6 Mbps slides+camera (see [BANDWIDTH.md](BANDWIDTH.md)); ~1.1–1.6 Mbps video-share | 2,500 × 0.6 Mbps = **1.5 Gbps egress**. The 32 OCPU test peaked at 380 Mbps / 410. **Egress is the likely hard limit** unless the lesson is whiteboard/audio. |
+| **LiveKit bandwidth** | ~0.15 Mbps whiteboard lesson; ~0.6 Mbps slides+camera (see [archive/BANDWIDTH.md](archive/BANDWIDTH.md), Oct 16 measurements); ~1.1–1.6 Mbps video-share | 2,500 × 0.6 Mbps = **1.5 Gbps egress**. The 32 OCPU test peaked at 380 Mbps / 410. **Egress is the likely hard limit** unless the lesson is whiteboard/audio. |
 | **LiveKit UDP ports** | 1–2 ports per participant with `port_range 50000–60000` (~10k ports) | 2,500 × 2 = 5,000 < 10,000. Alternative: `rtc.udp_port` single-port mux (see `infra/livekit.example.yaml`). |
 | **File descriptors** | 1 LiveKit WS + 1 HTTP keepalive per student, plus workers × (Postgres + Redis) | Compose sets `ulimits.nofile` 1048576 on web/livekit/caddy/redis/postgres. Host `fs.file-max` must allow it. |
 

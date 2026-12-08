@@ -1,5 +1,7 @@
 # FIX_NOTES — CODE_REVIEW critical/high fixes
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-10-28; features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 Companion to `CODE_REVIEW.md` (review of `b5c6c32`). This file records what was
 actually changed, per finding ID, and what was deliberately left alone.
 

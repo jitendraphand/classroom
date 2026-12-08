@@ -1,5 +1,7 @@
 # Performance Benchmarks
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 Every number below is labelled. **Nothing here is invented**: "Measured" rows come from commands run during this audit (2026-11-26, in an x86_64 Linux cloud container, Node 22.23.5, Chromium from the pre-installed Playwright).
 
 ## 1. Measured

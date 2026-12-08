@@ -1,5 +1,7 @@
 # Live Classroom Performance and Scalability
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 All per-size figures are **inferred from code** (what is published and subscribed) with bitrates **estimated** from encoder caps. Repo load-test numbers are cited with their source. Nothing in this file was measured in this audit (see PERFORMANCE_BENCHMARKS.md §3).
 
 ## 1. Stream counts by class size (teacher on web, slides share on, all students' cameras on)

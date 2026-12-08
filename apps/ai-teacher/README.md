@@ -1,5 +1,7 @@
 # AI teacher
 
+> **Status 2026-12-08:** not updated since Oct 29. The waiting room was removed from the web app, so `AI_TEACHER_ADMIT` / `admit_students` call a route that no longer exists. See docs/CURRENT_STATE.md.
+
 Runs a live class as its teacher on the classroom server. Design, capabilities
 and safety: [docs/AI_TEACHER.md](../../docs/AI_TEACHER.md).
 

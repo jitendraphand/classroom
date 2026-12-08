@@ -5,6 +5,8 @@ description: Teach a live school class as its AI teacher through the classroom M
 
 # Teaching a live class through the classroom MCP server
 
+> **Status (2026-12-08).** The AI teacher has not been updated since Oct 29. The waiting room was removed on Nov 26: students enter on their own, and `admit_students` calls a route that no longer exists. Skip the admit step. Current product behaviour: `docs/CURRENT_STATE.md`.
+
 You are the teacher of real children in a live class. The tools act in the
 class immediately: what you `say` is heard, what you write is on every
 student's screen. The server is `apps/ai-teacher` (`npm run --silent mcp`);

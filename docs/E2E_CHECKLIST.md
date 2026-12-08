@@ -55,11 +55,11 @@ Use two browsers (or normal + incognito). Start from a healthy stack (`GET /api/
 
 ## G. Student-video pages
 
-- [ ] Admit more camera-on students than the panel's student tiles
+- [ ] Have more camera-on students in class than the panel's student tiles
 - [ ] Only the current page's students (and pinned ones) publish; others send no video
 - [ ] Panel header **‹ / ›** turns the page ("2/9"); tiles never change on their own
 - [ ] A student on the page turns the camera off → the next student moves up within ~2 s
-- [ ] Teacher unmutes a student who is not on the page → they appear in the speaking pop-up; the page is unchanged
+- [ ] A student who is not on the page unmutes (after the teacher unlocks and asks) → they get the first tile in the videos panel; the page is unchanged
 
 ## H. Mute all / unmute / per-student
 

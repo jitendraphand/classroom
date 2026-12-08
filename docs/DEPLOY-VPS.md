@@ -147,7 +147,7 @@ Browser:
 3. Second browser/device on another network → open a signed school-app link
    (or a test link from `apps/web/scripts/make-join-link.mjs`; the plain code
    link only works with `ALLOW_MANUAL_STUDENT_JOIN=true`)
-4. Admit student → video/audio should connect (LiveKit URL in network tab: `ws://PUBLIC_IP:7880`)
+4. Join as a student (enters directly, no Admit) → video/audio should connect (LiveKit URL in network tab: `ws://PUBLIC_IP:7880`)
 
 ## 4. How URLs are resolved
 

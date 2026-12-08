@@ -5,6 +5,8 @@ description: Operate the Windows teacher app (Classroom Teacher, Electron; the w
 
 # Teaching in the Windows teacher app
 
+> **On hold (2026-12-08).** The Windows app is paused on its own branch and lags the web app: it still has the waiting room / Admit and other behaviour the web removed (see `docs/DECISIONS.md`). Use this skill only for that app as it is; never treat it as how the product works now (`docs/CURRENT_STATE.md`).
+
 The app is a desktop window plus small always-on-top windows (share
 toolbar, tools, panels, student videos). Labels below are the app's own
 `aria-label`s / titles (`src/renderer/` on the `windows` branch). With

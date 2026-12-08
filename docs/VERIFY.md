@@ -38,15 +38,15 @@ curl -sI http://localhost:3000/favicon.ico | head -1
 ## 6. Grammar
 - Teacher lobby with 1 student: “1 student admitted” (not “1 students”).
 
-## 7. Faster sample rotation (~8s)
-1. Set `SAMPLE_ROTATION_SECONDS=8` (default) in `.env`.
-2. Admit more students than `maxVisibleVideos`.
+## 7. Student-video pages (no rotation)
+1. `SAMPLE_ROTATION_SECONDS=8` (default) only sets how often the page is recomputed; pages never turn on their own.
+2. Have more camera-on students in class than `maxVisibleVideos` (they enter directly; there is no Admit).
 3. Poll `/api/rooms/{CODE}/state` as the teacher: `videoPage` shows `{ page, pages, total, order }`; `visibleIdentities` changes only after `POST /api/rooms/{CODE}/video-page {"delta":1}` (or a roster / camera change on the page).
 4. Student not in sample: local preview only; when identity enters sample, camera starts publishing without remount.
 
 ## 8. Speaking students
-1. Teacher unmutes a student who is **not** on the current video page.
-2. The student publishes camera video while unmuted and appears in the teacher's speaking pop-up.
+1. Teacher unlocks the mic of a student who is **not** on the current video page.
+2. The student publishes camera video while unmuted and gets the first tile in the teacher's videos panel (a blank name tile if the camera is off).
 3. The page (`visibleIdentities`) does not change; muting them again stops their video.
 
 ## 9. Mute all / unmute all
@@ -84,7 +84,7 @@ curl -sI http://localhost:3000/favicon.ico | head -1
 5. Join link for that code shows class ended.
 
 ## 13. Chat attribution with same browser profile
-1. Teacher signed in; same profile: join as student (Continue as student) → admit.
+1. Teacher signed in; same profile: join as student (Continue as student); the student enters directly.
 2. Student tab Chat: send message → labeled with **student displayName** + **To teacher** (not Demo Teacher / Everyone).
 3. Teacher tab sees that message correctly attributed.
 4. While Roster is active, a new incoming message increments Chat tab unread badge; opening Chat clears it.

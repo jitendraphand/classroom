@@ -1,5 +1,7 @@
 # Code Quality and Maintainability Audit
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 ## Strengths
 - **Pure logic modules with injected dependencies** (`*Logic.ts`, `handleJoinForm(body, deps)`, `assertKnownStudent(…, db)`), heavily unit-tested.
 - **Comments explain *why***, with incident history (load tests, browser quirks, SDK traps such as "empty canPublishSources = all").

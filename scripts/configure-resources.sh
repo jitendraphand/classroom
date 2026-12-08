@@ -134,7 +134,7 @@ redis_limit=$(( redis_max == 1024 ? 0 : redis_max + 96 ))
 
 # Egress: the SFU forwards the teacher's streams to every student, so the
 # uplink, not the CPU, usually decides how many students fit. Per-student
-# downstream from the server (docs/BANDWIDTH.md, docs/CONSTRAINED-DEPLOY.md):
+# downstream from the server (docs/archive/BANDWIDTH.md (Oct 16 measurements), docs/CONSTRAINED-DEPLOY.md):
 #   standard ≈ 0.9 Mbps (slides + teacher camera), low ≈ 0.4 Mbps.
 media="${MEDIA_PROFILE_OVERRIDE:-$media_default}"
 if [[ -n "${EGRESS_MBPS:-}" ]]; then

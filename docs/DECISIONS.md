@@ -1,0 +1,48 @@
+# Decision log
+
+These are features that were added and then changed, reversed or removed. Each row records what was tried, why it changed, and where it stands now.
+
+**Rule for every session:** do not bring back anything in the "Removed / reversed" column unless the owner asks for it. If a request seems to need it, ask first and point to this row.
+
+Commit hashes are on `main`.
+
+## Reversed or removed
+
+| Topic | What was tried (commits) | Why it changed | Where it stands now |
+|---|---|---|---|
+| **Teacher full screen** | `d9aa9a0` enforced (Nov 25) → `f3783b1` off on iPad → `8fe0713` back on iPad, leaving only while typing → `8322880` no enforcement anywhere (Nov 27) → `3ec6f0e` ask each time (Dec 1) | iPadOS Safari refuses typing in fullscreen (Pencil handwriting too), and swipes left it. Enforcement got in teachers' way. | The teacher is asked "Full screen / Not now" each time a class opens; nothing is enforced. Students keep their own rules (`useStudentFocus`, including the iPad typing guard). |
+| **Waiting room / Admit** | Nov 7 denial and readmission → `56f8bf4` direct entry → `f5eb37c` removed (Nov 26) | Students got stuck in the lobby, and teachers had to admit hundreds | Everyone enters on arrival, muted. Remove is a kick, and the student can rejoin. The AI teacher still has a dead `admit` call. |
+| **Class-size limit** | `0857501` (Nov 7) → `75b12a7` removed (Nov 26) | No real need; it blocked students | No limit. The `maxStudentsPerClass` column remains but is ignored. |
+| **Foundation** (Science/Sports/…) | `7853ab2`, `083654b` (Nov 25) → `f6b1a2a` removed (Nov 27) → `cc63f9d` divisions belong to campuses (Dec 3) | Foundation was a division by another name | Campus → grade → division from the admin's master lists. `foundation` is still accepted from old links. |
+| **Annotation on screen share** | `cf38415` teacher pad on entire-screen share (Nov 7) → `39d4e65` removed (Nov 26) | Complex, and unreliable across surfaces | No annotation on any share. Annotation exists on the whiteboard only. |
+| **Students asking to draw** | Draw request button and chips → `f6b1a2a` removed | The teacher wanted control | The teacher grants a pen per student from the roster |
+| **Pen pressure** | `0872594` (Oct 28) → `f3783b1` removed (Nov 27) | Uneven lines on iPad and Pencil | Even-width strokes. An old `pr` field is dropped on read. |
+| **Teacher whiteboard zoom / Pan tool** | Removed in `f6b1a2a` (zoom) and `405b9c3` (Pan) | Teachers got lost on the board | The board only scrolls. Students keep their own zoom. |
+| **Speaking pop-up** | `31e4e6c` (Nov 25) → `405b9c3` removed (Dec 1) | It covered the stage | A speaking student gets the first tile in the videos panel, with a mic badge |
+| **Camera needed to speak** | `31e4e6c` camera-gated unmute → `ee40628` (Dec 1) | Too strict for students without cameras | Three mic rules; the default is "only the teacher" |
+| **Remote unmute of students** | Older "Unmute" and "Allow all to unmute" | Privacy | Never switched on remotely: the teacher unlocks and asks, and the student decides (`e0cd3ad`, `c15f37d`) |
+| **Ask to speak button** | → `0682466` removed (Nov 22) | It duplicated Raise hand | Raise hand only |
+| **Random video rotation, speaker pin** | 8 s shuffle → `d49e96f` pages → `59697b9` pin path removed | Unpredictable, and caused server chatter | Deterministic pages. The teacher turns pages with ‹ / ›. |
+| **Student data saver button** | Added with the audit `6132732` → `65fce23` removed (Dec 6) | Students got stuck in Low or Audio | Automatic only (network hints, hidden page). Old saved choices are discarded. |
+| **Mini / collapsed share toolbar** | `39d4e65` mini toolbar → `12cffdd` removed (Dec 1) | Confusing; Chrome's share bar showed on pop-ups | One full always-on-top window with Videos, Chat and Roster panels inside |
+| **Separate share pop-up windows** | Chat, roster and videos as Chrome pop-ups → `12cffdd` | Chrome's "Stop sharing" bar appeared on each | Panels inside the PiP window |
+| **Sharing from Safari/Firefox** | In-page share sheet → `0641047` blocked | No always-on-top window there, so the teacher lost control | Clear message; the whiteboard still works |
+| **PDF import path** | Browser → server (`e0cd3ad`) → `c60e9fb` browser first again | The server fallback was unreachable (CSRF and body caps), and the browser is usually fine | Browser → browser at lower resolution → server |
+| **Native-app compatibility** | Every web change kept the Windows and Android apps working → `59697b9` dropped (Nov 26) | Speed: the web is finished first, then the apps follow | Apps on hold. Breaking fields are noted in PROTOCOL.md (e.g. `spotlight` → `spotlights`). |
+| **Video-count choice at class start** | → removed `f5e0da5` | The 2/4/6 button already sets it | No question at start |
+| **Minimise for chat/roster** | → `9d9feb7` close-only | Panels got lost | Close button only; reopen from the toolbar |
+
+## Kept on purpose (don't "fix" these)
+
+- **No recording.** This is by design (privacy).
+- **Students message the teacher only;** there is no student-to-student chat.
+- **The temporary join form exists** until the school app signs its links (`ALLOW_NAME_JOIN`). Production prints a start-up warning about it.
+- **`maxStudentsPerClass` stays in the DB.** There are no destructive migrations.
+- **Observer admins are hidden.** They are never counted in attendance and never in the roster.
+
+## How to add to this log
+
+When a change reverses or removes something, add a row in the same commit, giving:
+- the old commit(s);
+- the reason (user feedback number, device, measurement);
+- the new behaviour.

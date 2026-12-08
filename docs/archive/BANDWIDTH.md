@@ -1,5 +1,7 @@
 # Bandwidth per student (2026-10-16)
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-10-16 (before the Dec 1 quality increase); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 Goal: 1.5-2x more students per media server. The limit is egress (~200 Mbps
 per VM), so the SFU's outgoing bitrate per student is what counts.
 

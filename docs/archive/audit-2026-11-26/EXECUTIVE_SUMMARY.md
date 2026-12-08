@@ -1,5 +1,7 @@
 # Executive Summary
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 **Product:** Classroom, a live online teaching platform for one school group: Next.js web app, LiveKit SFU, Postgres, Redis; plus native **teacher** apps for Android and Windows.
 **Audit scope:** `main` @ `d9aa9a0` (server + web), `android` @ `668ef56`, `windows` @ `5f707ea`. No production systems were accessed and no code was changed.
 

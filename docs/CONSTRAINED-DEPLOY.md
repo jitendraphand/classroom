@@ -42,16 +42,16 @@ handed to every browser with its LiveKit token) sets what publishers send:
 
 | | standard | low |
 |---|---|---|
-| Teacher camera | 360p15 ≤ 300 kbps + 180p layer | one 180p12 layer ≤ 120 kbps |
+| Teacher camera | 540p24 ≤ 700 kbps + 360p and 180p layers | one 180p12 layer ≤ 120 kbps |
 | Slides share | 15 fps, ≤ 2.5 Mbps top / 720p ≤ 1.2 Mbps | 10 fps, ≤ 1 Mbps / 720p ≤ 600 kbps |
-| Video-mode share | 720p24 ≤ 1.5 Mbps | 720p15 ≤ 800 kbps |
+| Smooth (video) share | 1080p30 ≤ 2.5 Mbps | 720p15 ≤ 800 kbps |
 | Student cameras | 320×180, 12 fps ≤ 120 kbps | ≤ 80 kbps, 10 fps |
-| Students start in | data saver off | data saver "Low quality" (they can change it) |
+| Students start in | full quality (automatic data saving still applies) | "Low quality" (automatic; there is no Quality button since 2026-12-06) |
 
 Resolution is never lowered for slides (text stays legible); frame rate and
 bitrate are. Rough per-student egress for a slides lesson with the teacher
 camera: **~0.9 Mbps standard, ~0.4 Mbps low** (audio and whiteboard are tiny;
-see [BANDWIDTH.md](BANDWIDTH.md)). With `EGRESS_MBPS` the script prints how many
+see [archive/BANDWIDTH.md](archive/BANDWIDTH.md), Oct 16 measurements). With `EGRESS_MBPS` the script prints how many
 students fit at each profile (80 % of the uplink usable). If even `low` does
 not fit, add a media node ([MULTI-SERVER.md](MULTI-SERVER.md)) or ask students
 to pick "Audio + share only".

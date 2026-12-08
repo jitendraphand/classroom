@@ -1,5 +1,7 @@
 # AI teacher
 
+> **Status 2026-12-08:** not updated since Oct 29. The web app has since removed the waiting room, so the admission policy (`AI_TEACHER_ADMIT`) and the `admit_students` tool call a route that no longer exists (`/api/rooms/:code/admit`); students enter on their own. Other UI changes since then (mic rules, ask-to-unmute, spotlights) are not reflected. Check [CURRENT_STATE.md](CURRENT_STATE.md) before relying on this page.
+
 An AI can take a class as its teacher, on the same server, with the same
 student apps and the same rules as a human teacher. Students need nothing
 new: they join from the school app link as always and see a teacher who

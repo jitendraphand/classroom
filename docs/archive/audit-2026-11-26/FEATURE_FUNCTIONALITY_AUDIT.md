@@ -1,5 +1,7 @@
 # Feature and Functionality Audit
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 Method: route, API and library tracing; unit tests (598 pass, measured). Flows were **not** exercised end to end in a browser (no database available; see PERFORMANCE_BENCHMARKS §3).
 
 ## 1. Feature inventory

@@ -1,6 +1,8 @@
 # Classroom — Live Online Teaching (MVP)
 
-Privacy-minded live classes: teachers sign in, students join with a room code, waiting-room admit, **selective student video** (only the students on the teacher's current video page publish to LiveKit), **in-class chat** (student→teacher + teacher broadcast/DM), screen share, mute controls. **No recording.**
+Privacy-minded live classes: teachers sign in, students join from the school app straight into their class (no waiting room), **selective student video** (only the students on the teacher's current video page publish to LiveKit), **in-class chat** (student→teacher + teacher broadcast/DM), screen share, mute controls. **No recording.**
+
+> **Start here:** [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) is how everything works today; [docs/DECISIONS.md](docs/DECISIONS.md) lists features that were reversed (don't bring them back); [docs/REGRESSION_GUARDS.md](docs/REGRESSION_GUARDS.md) is what to check before a merge. `docs/archive/` (old audit, reviews, measurements) is history, not status.
 
 ## Architecture
 
@@ -25,7 +27,7 @@ flowchart LR
 | **web** | Next.js 15 App Router (Node cluster) — teacher/student UI, auth, room APIs, student-video pages |
 | **livekit** | Open-source WebRTC SFU |
 | **postgres** | Teachers, rooms, participants, chat messages |
-| **redis** | Waiting/admitted sets, visible-sample identities, stage, hands |
+| **redis** | Video pages, stage, hands, spotlights, presence, mic rules, whiteboard assets |
 
 > **Networking:** `docker-compose.yml` uses `network_mode: host` on a single Linux VM so LiveKit WebRTC UDP/TCP bind on the host NICs and services talk over `127.0.0.1`. Ideal for local demos **and** bare public-IP VPS deploys (see [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md)). Optional **Caddy** TLS uses the same host networking via Compose profile `tls` ([docs/DEPLOY-CADDY.md](docs/DEPLOY-CADDY.md)).
 
@@ -44,9 +46,9 @@ flowchart LR
 4. There is **no random rotation**: a page changes only when the teacher turns
    it, or when a student on it joins, leaves or turns their camera on/off
    (picked up within a couple of seconds).
-5. A **student the teacher unmutes** sends camera video while unmuted (the
-   speaking pop-up), wherever they are in the pages.
-6. Teachers can **Mute all** students from the roster (there is no unmute-all); students muted by the teacher cannot unmute themselves.
+5. A **student the teacher unmutes** sends camera video while unmuted (they get the
+   first tile in the teacher's videos panel), wherever they are in the pages.
+6. Teachers can **Mute all** students from the roster (there is no unmute-all). Nobody switches a student's mic on remotely: the teacher unlocks and asks, the student decides. **Mic settings** picks who may unmute (only the teacher — default; students with camera on; students any time).
 7. **Chat** (sidebar): students message the teacher only; teachers broadcast to everyone or DM one student. History lives in Postgres for the life of the class (cleared from API when room is ENDED). Delivered as a server LiveKit data packet (+ SSE fallback and a slow safety poll). Students cannot publish LiveKit data at all: their messages, hands and drawing go through the API, which checks permissions and relays them.
 8. UI always shows **“In class · may be visible”** so students feel present even when not in the sample.
 9. **Audio** and **screen share** are not limited by the sample (teacher mute still applies).
@@ -64,25 +66,18 @@ Students get a fullscreen exclusive stage — teacher screen share when active (
 
 If no webcam is available, the app falls back to a **canvas demo camera** so publish/preview still works in headless or permission-denied environments.
 
-On the waiting-room screen, **Not you? Join with a different name** calls `POST /api/auth/clear-student` to drop the student session cookie so another display name can join in the same browser.
+On the joining screen, **Not you? Join with a different name** calls `POST /api/auth/clear-student` to drop the student session cookie so another display name can join in the same browser.
 
 ### Teach while sharing
 
-When the teacher shares their screen and needs to switch to another app, the
-**Share HUD** keeps every class control reachable. It auto-opens when the share
-starts and floats in its own window:
-
-- **Video mode**: tune the share for a playing video (smooth 30 fps, share
-  audio) instead of sharp slides/text.
-- **Chat** (teacher rules unchanged), **raised hands** with Lower, and
-  **per-student mute** plus mute-all / unmute-all.
-
-Hosts are chosen automatically: **Document Picture-in-Picture** (Chromium 116+,
-always-on-top) → **`window.open` popup** (other desktop browsers; you may need to
-raise it manually) → **in-page bottom sheet** (mobile, or when both are blocked).
-The collapsed sheet is a small pill, so it never covers the whole screen.
-
-Details, browser matrix and limitations: **[SHARE_HUD_NOTES.md](SHARE_HUD_NOTES.md)**.
+Screen sharing needs **Chrome or Edge** (Safari / Firefox show a clear message;
+the whiteboard still works there). When the share starts, an **always-on-top
+share toolbar** (Document Picture-in-Picture) opens: mic, camera, Videos, Chat,
+Roster, Smooth (video playback mode) and Stop. Videos, Chat and Roster open as
+panels **inside** that window, which grows to fit them. The class-home toolbar
+is locked while sharing; the shared tab or window is brought forward; Stop
+returns to the class tab. Entire-screen shares freeze the students' picture
+while the teacher is in the class tab. There is no annotation on shares.
 
 ### Students are muted while the teacher is away
 
@@ -102,18 +97,19 @@ Defined in `apps/web/src/lib/videoQuality.ts`:
 
 | Track | Capture | Encoding |
 |---|---|---|
-| Teacher camera | 640×360, 15 fps | simulcast 640×360 ≤300 kbps · 320×180 @12 fps ≤90 kbps (students take the small layer while a share is on) |
+| Teacher camera | 960×540, 24 fps | ≤700 kbps top layer · 640×360 ≤300 kbps · 320×180 @12 fps ≤90 kbps (phones, small tiles, slow links and share time take the lower layers) |
 | Student camera | 320×180, 12 fps | single layer ≤120 kbps, sent only while the teacher shows it (its page in the video panel, speaking, or spotlighted) |
-| Screen share, slides | up to 1920×1080, 15 fps | Chromium: VP9 `L2T3_KEY` (full + half resolution, 3 temporal layers) ≤2.5 Mbps with a VP8 backup; other browsers: VP8 simulcast 1280×720 ≤1.2 Mbps + captured size |
-| Screen share, video mode | ≤1280×720, 24 fps | ≤1.5 Mbps top / ≤1 Mbps low |
+| Screen share, slides | up to 2560×1440, 15 fps | Chromium: VP9 `L2T3_KEY` (full + half resolution, 3 temporal layers) ≤3.5 Mbps with a VP8 backup; other browsers: VP8 simulcast 1280×720 ≤1.2 Mbps + captured size |
+| Screen share, Smooth (video) mode | ≤1920×1080, 30 fps | ≤2.5 Mbps top / ≤1 Mbps low |
 
 All values are in `apps/web/src/lib/videoQuality.ts` (`MEDIA_PROFILE=low` lowers
 them; see docs/CONSTRAINED-DEPLOY.md). Subscribers use `adaptiveStream` (the
 SFU forwards the layer that fits the element) and publishers use `dynacast`
 (unreceived layers are not encoded). Phones get the half-resolution share layer.
 
-Students save data with the **Quality** button (Full → Low → Share → Audio:
-audio only, no teacher camera and no live screen share). In Audio, a student
+Data saving for students is **automatic** (there is no Quality button since
+2026-12-06): Save-Data or 2G starts them in Audio only (no teacher camera, no
+live screen share), 3G in Low, and a page hidden for 20 s stops receiving video. In Audio, a student
 whose teacher is sharing sees a **still picture of the share** that updates
 when the screen changes: the teacher's browser sends a small WebP/JPEG (a text
 slide measured ~66 KB at 1280×720) only when the picture changed, at most
@@ -294,8 +290,8 @@ curl -s http://localhost:3000/api/health
 4. **Student** (incognito / second browser) → a signed test link from
    `node apps/web/scripts/make-join-link.mjs …` (see docs/SCHOOL_APP_INTEGRATION.md §6) → straight into the class.
    (Or set `ALLOW_MANUAL_STUDENT_JOIN=true` for the old http://localhost:3000/join/{CODE} → name flow.)
-5. Teacher **N waiting · Admit** (or Roster → Admit / Admit all) → student enters class (floating teacher cam + float controls)
-6. Try **Chat**, mute / mute-all, screen share (+ Video mode), the video panel's **‹ / ›** pages, unmute a student to see them in the speaking pop-up
+5. The student enters the class at once, muted (no Admit step); the teacher sees them in the Roster
+6. Try **Chat**, mute / mute-all, screen share (+ Video mode), the video panel's **‹ / ›** pages, unlock a student's mic (they are asked to unmute) and see their tile move first
 
 ### Stop
 
@@ -450,7 +446,7 @@ See `.env.example`. Important:
 | `apps/web/src/lib/sample.ts`, `lib/videoPages.ts` | Student-video pages (who may publish camera) in Redis |
 | `apps/web/src/components/classroom/ClassroomRoom.tsx` | LiveKit room, selective publish, student float UI |
 | `apps/web/src/app/api/auth/clear-student/route.ts` | Clear student cookie for rejoin |
-| `apps/web/src/app/api/rooms/[code]/*/route.ts` | Join, admit, token, mute, state, end |
+| `apps/web/src/app/api/rooms/[code]/*/route.ts` | Join, token, mute, mic rules, state, leave, end, … |
 | `apps/web/src/components/classroom/Chat.tsx` | In-class messaging UI |
 | `apps/web/src/app/api/rooms/[code]/messages/route.ts` | Chat GET/POST (scoped visibility) |
 
@@ -480,11 +476,11 @@ DATABASE_URL=postgresql://… REDIS_URL=redis://…/1 npm run test:integration
 - Chat persists in Postgres while the room is LIVE/WAITING; GET returns empty after ENDED. No student-to-student chat.
 - Local demos keep `use_external_ip: false`; VPS deploys set it `true` (and usually `LIVEKIT_NODE_IP`) via `configure-public-ip.sh`.
 - Bare HTTP on a public IP works (cookies `Secure=false`); browsers may still warn about camera/mic permissions compared to HTTPS. Prefer domain + Caddy (`--profile tls`) for production.
-- No built-in TURN — restrictive NATs may need a TURN server for media.
+- No TURN on `main` yet — networks that allow only web traffic get no media. TURN over TLS on 443 is prepared (opt-in, not deployed): [docs/TURN-443.md](docs/TURN-443.md).
 - No recording (by design).
 - Student sessions are cookie-bound to the joining browser (`POST /api/auth/clear-student` to switch names).
 - Absent counts cover only students known to the classroom (first signed join or roster import).
-- Connected time comes from LiveKit webhooks; if the webhook is not reachable, attendance still records waiting-room arrival, admission and explicit leave, but connected minutes stay 0.
+- Connected time comes from LiveKit webhooks; if the webhook is not reachable, attendance still records arrival, admission and explicit leave, but connected minutes stay 0.
 - Compose uses **host** networking on a single VM (best for LiveKit UDP on a public IP).
 
 ## License

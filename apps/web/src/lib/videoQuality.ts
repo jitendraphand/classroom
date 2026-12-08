@@ -155,7 +155,7 @@ export type ShareProfile = {
  * almost no frames, so the static case is adaptive for free, with no pixel
  * diffing on the teacher's CPU); the ceiling caps what scrolling, pointer
  * moves and whiteboard strokes cost. Playing video belongs in video mode.
- * AV1 is not used: see docs/BANDWIDTH.md (screen share codecs).
+ * AV1 is not used: see docs/archive/BANDWIDTH.md (Oct 16 measurements) (screen share codecs).
  */
 export const SLIDES_MAX_FPS = 15;
 

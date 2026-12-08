@@ -1,5 +1,7 @@
 # Web batch progress (on top of 673b46b)
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-10; features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 Baseline (673b46b, local LiveKit 1.13.9, 1 teacher + 4 students (2 phone-emulated), 60 s):
 - /classroom/[code] first load 309 kB (shared 103 kB)
 - student /api 4 req/min, teacher 6 req/min; DB xacts 24/min per client (pg_stat_database)

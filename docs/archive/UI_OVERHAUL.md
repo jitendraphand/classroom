@@ -1,5 +1,7 @@
 # UI / UX overhaul
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-10; features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 ## Design direction
 
 1. **Premium live-teaching shell** — Meet/Zoom-grade density with edtech calm: soft elevated dark surfaces, restrained brand blue, clear status semantics (success / warning / danger), no neon hackathon chrome.

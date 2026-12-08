@@ -1,5 +1,7 @@
 # Load test (up to 2,500 simulated students)
 
+> **Note 2026-12-08:** the waiting room was removed (Nov 26). `loadtest.mjs` still calls `/api/rooms/:code/admit` (now 404); students are admitted on arrival, so that step is a harmless no-op but should be removed when the script is next touched.
+
 Drives the real join → lobby → token → LiveKit connect path. Measures join time and chat / hand / mute-all / whiteboard-data latency (p50/p95).
 
 **Does not contain secrets.** Pass URLs and passwords through the environment.

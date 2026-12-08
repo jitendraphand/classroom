@@ -1,5 +1,7 @@
 # Findings Register
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 Audit date: 2026-11-26. Code audited: `main` @ `d9aa9a0`, `android` @ `668ef56`, `windows` @ `5f707ea`.
 
 Evidence labels: **Confirmed** (verified in code or by a command I ran) · **Measured** (number from a run in this audit) · **Inferred** (follows from code and SDK defaults, not run on a device) · **Not verified** (risk only).

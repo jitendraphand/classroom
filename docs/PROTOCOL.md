@@ -127,7 +127,7 @@ of **camera-on** students in roster (natural name) order, at most
 changes only on `POST /video-page`, and its contents follow students joining,
 leaving and turning cameras on/off. Teacher clients show the tiles in
 `/state.videoPage.order` and must not shuffle or rotate them. A teacher-unmuted
-student publishes camera outside the page (speaking pop-up). The old
+student publishes camera outside the page (they get the first tile in the teacher's videos panel; the speaking pop-up was removed 2026-12-01). The old
 `/api/sample/rotate` and `/api/rooms/<code>/sample/pin` endpoints are gone. Students report camera on/off with
 `POST /camera`; a student camera in standby (device closed because nothing
 needs it) is still reported as on.

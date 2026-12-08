@@ -1,5 +1,7 @@
 # Code review — 2026-10-27 (state of `main` @ `1799ea1`) and its fixes
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-10-27; features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 This replaces the review of 2026-10-21 (`b5c6c32`). Its critical items had
 already been fixed by `1799ea1`: camera/mic limits moved into the LiveKit grant,
 10-minute tokens, migrations fail closed, and leaked secrets are refused.

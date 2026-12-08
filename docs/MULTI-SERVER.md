@@ -8,7 +8,7 @@ extra Redis lookup happens on any request.
 Every measured VM so far has a hard **~200 Mbps egress cap** (E2E C3.8GB and
 SDC3-4.30GB: 196-200 Mbps; C3.32GB ~270 Mbps). CPU is not the limit (15% of 16
 vCPU at 500 students). A class costs egress per student, so capacity grows only
-by adding media nodes. See docs/BANDWIDTH.md for the per-student bitrate.
+by adding media nodes. See docs/archive/BANDWIDTH.md (Oct 16 measurements) for the per-student bitrate.
 
 ## How it works
 - `apps/web/src/lib/mediaServers.ts` holds the registry.

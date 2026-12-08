@@ -1,5 +1,7 @@
 # Low-Bandwidth and Low-Data Audit
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 ## 1. What already works well (verified)
 - **Push instead of poll.** The server sends tiny `cls-state` nudges; HTTP polls are 60 s safety nets while connected (120 s hidden). Without a live connection they are 5 s (students) or 2 s (teacher) (`lib/pollPolicy.ts`).
 - **Jitter and spread** on every poll and nudge (`jitterMs`, `NUDGE_SPREAD_MS = 3000`), so a class does not stampede after a change.

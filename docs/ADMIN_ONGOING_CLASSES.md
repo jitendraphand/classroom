@@ -1,5 +1,7 @@
 # Admin → Ongoing classes
 
+> **Updated 2026-12-08.** Since this page was written (Oct 28) the observer page gained: a student grid with an audio toggle (`d501e7a`), **End class** for privileged admins (`eb07f7d`), the **Speak in class** privilege (speak to the class, or talk privately with the teacher; `c4a0600`), and on the work branch the teacher's link state and drop log (Dec 8). Where the text below says "listen-only" or "never", read it as the default for admins **without** the Speak in class privilege. Current summary: [CURRENT_STATE.md](CURRENT_STATE.md#admin).
+
 `/admin/live` (nav tab **Ongoing classes**; `/admin` shows a "N classes live
 now" banner while any class runs) is a responsive grid with one tile per class
 that is running right now.
@@ -24,8 +26,7 @@ that is running right now.
 ## Observer (admin sitting in a class)
 
 - **Hidden** LiveKit participant (`hidden: true`): not in the teacher's
-  mosaic, roster or anyone's participant list; no Participant row and no
-  waiting room; never counted in attendance (attendance only records
+  mosaic, roster or anyone's participant list; no Participant row; never counted in attendance (attendance only records
   `student_…` identities; observer identities are `adminobserver_…` /
   `adminpreview_…`, and the presence webhook ignores them).
 - **Listen-only**: `canPublish: false`, `canPublishData: false`, no publish

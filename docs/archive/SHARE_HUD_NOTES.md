@@ -1,5 +1,7 @@
 # Share HUD — teach while screen sharing
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (before the Dec 1 share-window redesign); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../CURRENT_STATE.md) and [docs/DECISIONS.md](../DECISIONS.md).
+
 Compact **teacher-only** control bar while the teacher is screen sharing.
 Students never see this chrome — only the shared screen.
 

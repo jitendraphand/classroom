@@ -1,5 +1,7 @@
 # Backend Performance Audit
 
+> **HISTORICAL — NOT CURRENT.** Archived on 2026-12-08. This file describes the project as it was on 2026-11-26 (platform audit); features, numbers and findings here may have been changed, reversed or removed since. For how things work now, read [docs/CURRENT_STATE.md](../../CURRENT_STATE.md) and [docs/DECISIONS.md](../../DECISIONS.md).
+
 ## Architecture in brief
 A Node cluster (`apps/web/cluster.js`) forks N workers sized to the CPUs and Postgres `max_connections`. Each worker has a heap cap and RSS-based recycling; workers run at `nice 5`; LiveKit gets `cpu_shares 8192` against the web tier's 512. This is well tuned for a shared single box.
 

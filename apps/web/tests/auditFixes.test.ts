@@ -1,5 +1,5 @@
 /**
- * Fixes from the 2026-11-26 audit (audit-reports/FINDINGS_REGISTER.md).
+ * Fixes from the 2026-11-26 audit (docs/archive/audit-2026-11-26/FINDINGS_REGISTER.md, historical).
  * Pure helpers are tested directly; wiring is checked in the source.
  */
 import { test } from 'node:test';
