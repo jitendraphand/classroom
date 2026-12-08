@@ -10,6 +10,7 @@ import { jsonError, jsonOk } from '@/lib/response';
 import { ensureSampleFresh } from '@/lib/sample';
 import { ensureRedis, keys } from '@/lib/redis';
 import { isTeacherPresent } from '@/lib/teacherPresence';
+import { recordTeacherBeat } from '@/lib/teacherLink';
 import { clearStage } from '@/lib/sessionKick';
 import { nextConnectDelayMs } from '@/lib/joinPacing';
 import { parseMediaProfile } from '@/lib/videoQuality';
@@ -91,6 +92,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     // nothing is being shared from it yet, so a stage left at "screen" by the
     // previous device or tab is stale. (A network blip resumes without a new token.)
     await clearStage(code);
+    // Admin card (Dec 8): the teacher is coming back, so a previous "Left" ends.
+    await recordTeacherBeat(code, room.sessionId, { st: 'reconnecting', hidden: false, mobile: false }).catch(() => undefined);
   }
   const micLocked = !isTeacher && !teacherPresent;
 

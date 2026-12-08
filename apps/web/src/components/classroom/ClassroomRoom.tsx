@@ -187,6 +187,7 @@ import { TileBar, TileControlsProvider, type TileView } from './TileControls';
 import type { MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
+import { TEACHER_BEAT_MS } from '@/lib/teacherLinkLogic';
 import { AudioRouting } from './AudioRouting';
 
 import { useMicLive } from './useMicLive';
@@ -874,6 +875,65 @@ function RoomInner({
       for (const t of timers.values()) window.clearTimeout(t);
     };
   }, [isTeacher, room, code]);
+  // Teacher (Dec 8): tell the admin's "Ongoing classes" card how this tab's
+  // media connection is doing, every TEACHER_BEAT_MS and on every change
+  // (lib/teacherLinkLogic). Leave records 'left' on the server (/leave).
+  useEffect(() => {
+    if (!isTeacher || !room) return;
+    const mobile = (() => {
+      try {
+        return !!window.matchMedia?.('(pointer: coarse)').matches;
+      } catch {
+        return false;
+      }
+    })();
+    const body = (st: 'connected' | 'reconnecting' | 'closing') =>
+      JSON.stringify({ st, hidden: document.visibilityState === 'hidden', mobile, ct: Date.now() });
+    const stateNow = (): 'connected' | 'reconnecting' | null =>
+      room.state === ConnectionState.Connected
+        ? 'connected'
+        : room.state === ConnectionState.Reconnecting || room.state === ConnectionState.SignalReconnecting
+          ? 'reconnecting'
+          : null;
+    let gone = false;
+    const send = () => {
+      if (gone) return;
+      const st = stateNow();
+      if (!st) return;
+      void roomFetch(code, '/teacher-beat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body(st),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    send();
+    const iv = window.setInterval(send, TEACHER_BEAT_MS);
+    // Tab closed or reloaded: "Reconnecting" now, not when LiveKit notices (~15 s+).
+    const onPageHide = (e: PageTransitionEvent) => {
+      if (e.persisted || gone) return;
+      gone = true;
+      try {
+        navigator.sendBeacon?.(
+          `/api/rooms/${encodeURIComponent(code)}/teacher-beat`,
+          new Blob([body('closing')], { type: 'application/json' })
+        );
+      } catch {
+        /* best effort: the webhook still records the leave */
+      }
+    };
+    document.addEventListener('visibilitychange', send);
+    window.addEventListener('pagehide', onPageHide);
+    room.on(RoomEvent.ConnectionStateChanged, send);
+    return () => {
+      gone = true;
+      window.clearInterval(iv);
+      document.removeEventListener('visibilitychange', send);
+      window.removeEventListener('pagehide', onPageHide);
+      room.off(RoomEvent.ConnectionStateChanged, send);
+    };
+  }, [isTeacher, room, code]);
+
   /** Student: is my camera on (lib/speakingRules). Sent with every heartbeat. */
   const camReportRef = useRef(false);
   useEffect(() => {

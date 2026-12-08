@@ -13,6 +13,7 @@ import {
 } from '@/lib/teacherPresence';
 import { handlePresenceEvent, parseLivekitRoomName } from '@/lib/teacherPresenceLogic';
 import { recordStudentConnection } from '@/lib/studentPresence';
+import { recordTeacherLink } from '@/lib/teacherLink';
 import { enqueueConnectionEvent } from '@/lib/attendanceQueue';
 import { HANDLED_WEBHOOK_EVENTS, KeyedWorkQueue, TtlCache } from '@/lib/webhookQueue';
 import { scheduleDisconnectRelease } from '@/lib/micSlotService';
@@ -100,6 +101,7 @@ async function processEvent(event: QueuedEvent) {
         deferAbsence: deferTeacherAbsence,
         cancelAbsence: cancelTeacherAbsence,
         recordGrace: recordTeacherGrace,
+        recordLink: (room, up) => recordTeacherLink(room.code, room.sessionId, up),
       }
     );
   } catch (e) {

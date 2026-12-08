@@ -8,6 +8,8 @@ import { formatTeacherName } from './teacherSalutation';
 import { studentCamMap } from './studentCamera';
 import { livekitRoomName } from './livekit';
 import { listRoomParticipants } from './teacherPresence';
+import { readTeacherLinks } from './teacherLink';
+import { teacherLinkStatus } from './teacherLinkLogic';
 import { isOngoingClass, summarizeRoomParticipants, type LiveClass } from './liveClassesLogic';
 
 /**
@@ -126,6 +128,24 @@ export async function listLiveClasses(): Promise<LiveClass[]> {
     if (liveListCache?.p === p) liveListCache = null;
   });
   return p;
+}
+
+/**
+ * The cached list plus each teacher's connection status, read fresh from Redis
+ * on every call (one round trip), so the admin card follows the teacher within
+ * about two seconds while counts refresh every LIVE_LIST_CACHE_MS.
+ */
+export async function listLiveClassesWithTeacher(now = Date.now()): Promise<LiveClass[]> {
+  const list = await listLiveClasses();
+  return withTeacherStatus(list, now);
+}
+
+export async function withTeacherStatus(list: LiveClass[], now = Date.now()): Promise<LiveClass[]> {
+  const links = await readTeacherLinks(list.map((c) => ({ code: c.code, sessionId: c.sessionId })));
+  return list.map((c) => {
+    const rec = links.get(c.code);
+    return { ...c, teacher: teacherLinkStatus({ now, beat: rec?.beat ?? null, link: rec?.link ?? null, sfu: c.teacherConnected }) };
+  });
 }
 
 async function computeLiveClasses(): Promise<LiveClass[]> {

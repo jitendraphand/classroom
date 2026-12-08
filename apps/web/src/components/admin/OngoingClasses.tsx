@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { IconUsers, IconVideo } from '@/components/ui/Icons';
 import { api } from '@/lib/clientFetch';
 import { formatElapsed, type LiveClass } from '@/lib/liveClassesLogic';
+import { teacherLinkStatus, teacherStatusLabel, type TeacherStatusView } from '@/lib/teacherLinkLogic';
 import { formatTime } from '@/lib/timeFormat';
 import { useSessionEnded } from '@/hooks/useSessionEnded';
 import { CampusSelect, useGradeOptions } from '@/components/admin/GradePickers';
@@ -32,7 +33,8 @@ function liveSortValue(c: LiveClass, key: LiveKey) {
 }
 
 /** How often the list (counts, new/ended classes) is refreshed. */
-const POLL_MS = 5_000;
+/** Dec 8: 2 s, so the teacher's status follows within ~2 s (counts refresh every 4 s server-side). */
+const POLL_MS = 2_000;
 /** Cards per page. */
 export const PAGE_SIZE = 12;
 
@@ -192,6 +194,31 @@ export function OngoingClasses() {
   );
 }
 
+const STATUS_STYLE: Record<TeacherStatusView['status'], string> = {
+  connected: 'bg-emerald-500/15 text-emerald-300',
+  background: 'bg-sky-500/15 text-sky-200',
+  reconnecting: 'bg-amber-500/20 text-amber-200',
+  away: 'bg-rose-500/20 text-rose-200',
+  unknown: 'bg-white/5 text-slate-400',
+};
+
+/** Connected / Reconnecting · 4s / Away since 10:42 (older servers: from teacherConnected). */
+function TeacherStatusBadge({ c, now }: { c: LiveClass; now: number }) {
+  const v: TeacherStatusView = c.teacher ?? teacherLinkStatus({ now, beat: null, link: null, sfu: c.teacherConnected });
+  const label = teacherStatusLabel(v);
+  return (
+    <span
+      data-testid="teacher-status"
+      data-status={v.status}
+      title={label}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_STYLE[v.status]}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${v.status === 'connected' ? 'bg-emerald-400' : v.status === 'away' ? 'bg-rose-400' : v.status === 'reconnecting' ? 'animate-pulse bg-amber-300' : 'bg-current'}`} aria-hidden />
+      {label.replace(/^Teacher (\w)/, (_m, c: string) => c.toUpperCase())}
+    </span>
+  );
+}
+
 function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskEnd: () => void }) {
   const elapsed = formatElapsed(now - new Date(c.startedAt).getTime());
   const students = `${c.studentCount} student${c.studentCount === 1 ? '' : 's'}`;
@@ -218,15 +245,11 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-400" aria-hidden />
             Live · <span className="font-mono tabular-nums">{elapsed}</span>
           </span>
-          {c.teacherConnected === false ? (
-            <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-300">Teacher away</span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-slate-300" title="Students connected now">
-              <IconUsers size={12} />
-              <span className="tabular-nums">{c.studentCount}</span>
-              <span className="sr-only">{students}</span>
-            </span>
-          )}
+          <span className="inline-flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-slate-300" title="Students connected now">
+            <IconUsers size={12} />
+            <span className="tabular-nums">{c.studentCount}</span>
+            <span className="sr-only">{students}</span>
+          </span>
         </div>
         <div>
           <p className="truncate text-base font-semibold text-white group-hover:text-brand-200">{c.subject || c.title}</p>
@@ -235,7 +258,10 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
       </div>
 
       <div className="space-y-1.5 border-t border-white/5 pt-2.5 text-xs text-slate-400">
-        <p className="truncate text-slate-200">{c.teacherName}</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="truncate text-slate-200">{c.teacherName}</p>
+          <TeacherStatusBadge c={c} now={now} />
+        </div>
         <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>Started {formatTime(c.startedAt)}</span>
           <span className="font-medium text-brand-300 group-hover:text-brand-200">Open live view →</span>

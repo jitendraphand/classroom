@@ -69,3 +69,29 @@ and reappear on the next heartbeat. The seat stays ADMITTED.
 Without the webhook, students who join before the teacher keep a mic-less token
 until they reload, and a teacher leaving does not revoke mics server-side (the
 student UI still locks).
+
+## Admin "Live" card: teacher connection status (Dec 8)
+
+The card used to say "Teacher away" the moment one media-server snapshot missed
+the teacher, so a two-second reconnect read as away (and hid the student count).
+It now shows one of:
+
+| Badge | Meaning |
+|---|---|
+| Connected | the teacher's class tab reports a live media connection |
+| App in background | phone/tablet: the class page is hidden (iOS/Android may cut it) |
+| Reconnecting · Ns | the tab reports reconnecting, stopped reporting while visible, was closed/reloaded, or the media server just lost it (for up to 20 s) |
+| Away since hh:mm | gone for more than 20 s, or pressed Leave (at once) |
+| Not connected | no connection seen in this class yet |
+
+Sources (`lib/teacherLinkLogic.ts`, `lib/teacherLink.ts`, Redis hash
+`room:<code>:teacher-link`):
+- the class tab beats `POST /api/rooms/<code>/teacher-beat` every 2 s and on
+  every connection change, plus a `closing` beacon on tab close/reload;
+- the LiveKit webhook records the teacher's link up/down at once (no grace);
+- `/leave` records Left; a new teacher media token clears it;
+- the media server's participant list when there is no webhook record.
+
+The admin page polls every 2 s; the status is read fresh from Redis on every
+request, counts are cached for 4 s. A dropped network shows Reconnecting after
+about 5 s (two missed beats); a closed tab or Leave within about 2 s.

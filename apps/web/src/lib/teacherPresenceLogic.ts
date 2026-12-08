@@ -141,6 +141,12 @@ export type PresenceDeps = {
   deferAbsence?: (room: RoomRef, confirm: () => Promise<void>) => void;
   cancelAbsence?: (room: RoomRef) => void;
   recordGrace?: (room: RoomRef) => Promise<void>;
+  /**
+   * Dec 8: the admin's status card. Called with whether any teacher connection
+   * is up right after a teacher joined/left (no grace: the card shows
+   * "Reconnecting" itself), and false when the room finished.
+   */
+  recordLink?: (room: RoomRef, up: boolean) => Promise<void>;
 };
 
 export type PresenceOutcome =
@@ -170,6 +176,7 @@ export async function handlePresenceEvent(event: WebhookLike, deps: PresenceDeps
   const ref: RoomRef = { code: room.code, sessionId: room.sessionId };
 
   if (action.kind === 'room-finished') {
+    await deps.recordLink?.(ref, false).catch(() => undefined);
     await deps.recordPresence(ref, false);
     return { handled: true, code: ref.code, teacherPresent: false, applied: 'none' };
   }
@@ -190,6 +197,7 @@ export async function handlePresenceEvent(event: WebhookLike, deps: PresenceDeps
   } catch {
     present = !!action.joined;
   }
+  await deps.recordLink?.(ref, present).catch(() => undefined);
   if (present) {
     deps.cancelAbsence?.(ref);
   } else if (!action.joined && deps.deferAbsence) {

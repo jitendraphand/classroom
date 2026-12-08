@@ -8,6 +8,7 @@ import { livekitRoomName, removeLiveKitParticipant } from '@/lib/livekit';
 import { z } from 'zod';
 import { closeParticipantAttendance } from '@/lib/attendanceService';
 import { releaseMicSlot } from '@/lib/micSlotService';
+import { recordTeacherBeat } from '@/lib/teacherLink';
 
 const schema = z.object({
   participantId: z.string().optional(),
@@ -61,6 +62,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     where: { id: target.id },
     data: { status: 'LEFT', leftAt: new Date(), ...(removedByTeacher ? { removedByTeacher: true } : {}) },
   });
+  if (target.role === 'TEACHER') {
+    // Admin card (Dec 8): "Away since …" now, not after the reconnect window.
+    await recordTeacherBeat(code, room.sessionId, { st: 'left', hidden: false, mobile: false }).catch(() => undefined);
+  }
   if (target.role === 'STUDENT') {
     await closeParticipantAttendance(target).catch((e) => console.error('attendance leave', e));
   }
