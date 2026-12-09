@@ -72,7 +72,7 @@ to pick "Audio + share only".
   settings; connections = workers × pool + headroom.
 - **Redis** is AOF-only (no RDB fork that doubles memory) with `volatile-ttl`
   eviction: only expiring keys can be evicted, never the attendance queue.
-- **Logs** rotate (`LOG_MAX_SIZE` × `LOG_MAX_FILES` per container).
+- **Logs** go to the host journal (Part J3): kept 5 days and capped at 2 GB in total by `scripts/configure-log-retention.sh` (`LOG_RETENTION_DAYS`, `LOG_MAX_DISK`).
 - **Housekeeping** deletes old student participant rows
   (`PARTICIPANT_RETENTION_DAYS`, 30).
 - **Graceful restarts.** `docker compose restart web` drains requests for

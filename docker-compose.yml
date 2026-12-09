@@ -10,13 +10,14 @@
 #   web worker / MEDIA_PROFILE values below into .env (docs/CONSTRAINED-DEPLOY.md).
 #   A *_MEM_LIMIT or *_CPUS of 0 means no container limit.
 
-# Container logs are capped (json-file rotation): an unrotated log is a disk-full
-# outage waiting to happen on a small VPS.
+# Container logs go to the host journal (Part J3, Dec 9). They contain names,
+# so they are kept 5 days and capped in size by scripts/configure-log-retention.sh
+# (run once as root per server). `docker compose logs` still works;
+# `journalctl -t egk-<container>` reads them too.
 x-logging: &logging
-  driver: json-file
+  driver: journald
   options:
-    max-size: ${LOG_MAX_SIZE:-10m}
-    max-file: "${LOG_MAX_FILES:-3}"
+    tag: "egk-{{.Name}}"
 
 services:
   postgres:

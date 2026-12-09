@@ -48,3 +48,30 @@ test('Part I: LiveKit never offers the Docker bridge address as an ICE candidate
   assert.match(sync, /\/__IPS_BLOCK__\//);
   assert.match(media, /ips:\n\s+excludes:\n\s+- 172\.17\.0\.0\/16/);
 });
+
+test('Part J3: containers log to the journal, kept 5 days and size-capped', () => {
+  const root = join(process.cwd(), '..', '..');
+  for (const f of ['docker-compose.yml', 'docker-compose.media.yml']) {
+    const y = readFileSync(join(root, f), 'utf8');
+    assert.match(y, /x-logging: &logging\n\s+driver: journald/, f);
+    assert.doesNotMatch(y, /json-file|max-size/, f);
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'egk-journald-'));
+  try {
+    const dropin = join(dir, 'r.conf');
+    const run = (env: Record<string, string>) =>
+      spawnSync('bash', [join(root, 'scripts/configure-log-retention.sh')], {
+        env: { ...process.env, NO_RESTART: '1', JOURNALD_DROPIN: dropin, ...env },
+        encoding: 'utf8',
+      });
+    assert.equal(run({}).status, 0);
+    const conf = readFileSync(dropin, 'utf8');
+    assert.match(conf, /^MaxRetentionSec=5day$/m);
+    assert.match(conf, /^MaxFileSec=1day$/m);
+    assert.match(conf, /^SystemMaxUse=2G$/m);
+    assert.notEqual(run({ LOG_RETENTION_DAYS: '0' }).status, 0);
+    assert.notEqual(run({ LOG_MAX_DISK: '2G\nStorage=none' }).status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

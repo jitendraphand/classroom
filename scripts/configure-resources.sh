@@ -69,7 +69,6 @@ case "$profile" in
     pg_limit=$(clamp $(( ram_mb / 5 )) 320 768)
     caddy_limit=128
     media_default=low
-    log_size=5m
     ;;
   medium)
     # One worker per core, as long as each gets ~450 MB of a 35 % share of RAM.
@@ -85,7 +84,6 @@ case "$profile" in
     pg_limit=$(clamp $(( ram_mb / 5 )) 768 3072)
     caddy_limit=256
     media_default=standard
-    log_size=10m
     ;;
   large)
     web_workers=auto
@@ -99,7 +97,6 @@ case "$profile" in
     pg_limit=0
     caddy_limit=0
     media_default=standard
-    log_size=20m
     ;;
   xlarge)
     # Half the cores for web (8 on a 16-OCPU box, up to 16), so LiveKit
@@ -116,7 +113,6 @@ case "$profile" in
     pg_limit=$(clamp $(( pg_shared + 4096 )) 12288 20480)
     caddy_limit=512
     media_default=standard
-    log_size=20m
     ;;
   *)
     echo "RESOURCE_PROFILE must be small, medium, large, xlarge or auto" >&2
@@ -168,8 +164,6 @@ declare -a KV=(
   "WEB_MEM_LIMIT=$(mb "$web_limit")"
   "CADDY_MEM_LIMIT=$(mb "$caddy_limit")"
   "MEDIA_PROFILE=$media"
-  "LOG_MAX_SIZE=$log_size"
-  "LOG_MAX_FILES=3"
 )
 
 echo "Host: ${cpus} vCPU, ${ram_mb} MB RAM → profile ${profile}"

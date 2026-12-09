@@ -195,6 +195,7 @@ This is how the product works **today**, area by area, in short.
   - `scripts/configure-domain-tls.sh`.
   - Current caps: 1 MiB by default, 8 MiB for board snapshots and imports, 21 MB for chat files, 41 MB for PDF/Office.
 - **ICE addresses (Part I):** LiveKit never offers Docker's bridge address (172.17.0.1) to browsers: `rtc.ips.excludes` in the generated `infra/livekit.yaml` (`LIVEKIT_EXCLUDE_IPS`, default `172.17.0.0/16`) and in the media-node template. Before, every offer carried it and browsers tried it first. Takes effect only after `scripts/sync-livekit-keys.sh` and a LiveKit restart on each server (not deployed). TURN on 443 (Part E) and the server size are still waiting on the owner's choice.
+- **Server logs (Part J3):** every container logs to the host journal (`logging: driver journald`, tag `egk-<container>`), not json-file. `scripts/configure-log-retention.sh` (run once as root per server, then recreate the containers) keeps 5 days (`LOG_RETENTION_DAYS`), rotates daily and caps the journal at 2 GB (`LOG_MAX_DISK`), which replaces the old per-container size cap (`LOG_MAX_SIZE` / `LOG_MAX_FILES` are gone). It applies to the whole host journal. Why: the logs carry teacher and student names and should not outlive the 5-day connection logs. Not deployed.
 - **Backups:** `scripts/backup-db.sh`.
 - **Chat retention:** chat is kept 24 h after a class ends.
 - **Connection logs (Part J, owner's choices Dec 9: teachers and students, admin page, full admins only):**
@@ -223,5 +224,6 @@ This is how the product works **today**, area by area, in short.
 | I | LiveKit config: Docker's bridge address is no longer offered to browsers (needs a key sync and LiveKit restart on the server) |
 | J1 | Connection logs collected from teachers' and students' class pages, kept 5 days (admin page in J2) |
 | J2 | Settings → Connection logs: search and per-person timeline, full admins only |
+| J3 | Server logs kept 5 days: containers log to the journal, retention script per server (not deployed) |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).
