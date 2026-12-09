@@ -1,0 +1,17 @@
+# TURN over TLS on port 443 for a MEDIA NODE (docs/TURN-443.md). Opt-in overlay
+# on docker-compose.media.yml. Never started by hand: running
+#   TURN443=1 ./scripts/configure-media-node.sh
+# writes COMPOSE_FILE=docker-compose.media.yml:docker-compose.media-turn443.yml
+# into .env, so a plain `docker compose up --build -d` uses both files.
+#
+# Swaps the stock Caddy for one built with the layer4 plugin, with the
+# generated infra/Caddyfile.media-turn443: Caddy owns :443 and sends TLS
+# connections for TURN_DOMAIN to LiveKit's TURN (127.0.0.1:5349); everything
+# else goes to wss://MEDIA_DOMAIN as before.
+services:
+  caddy-media:
+    image: classroom-caddy-l4:2.11.9
+    build:
+      context: ./infra/caddy-l4
+    volumes:
+      - ./infra/Caddyfile.media-turn443:/etc/caddy/Caddyfile:ro

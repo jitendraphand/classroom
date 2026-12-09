@@ -42,14 +42,35 @@ LIVEKIT_SERVERS=[{"id":"m1","url":"wss://161-118-183-33.sslip.io","httpUrl":"htt
 Restart `web` after changing it. Keep secrets only in `.env` (never commit).
 
 ## Add a media node
-1. New VM (Ubuntu 24.04, Docker). Open UDP 50000-60000, TCP 7881, TCP 443/80,
-   and TURN ports if used.
-2. Clone the repo, `cp infra/livekit-media.example.yaml infra/livekit-media.yaml`,
-   set keys + webhook URL, set `MEDIA_DOMAIN` in `.env`.
-3. `docker compose -f docker-compose.media.yml --profile media up -d`
-4. Add it to `LIVEKIT_SERVERS` on the web server, restart `web`.
+1. New VM (Ubuntu 24.04, Docker). DNS A record `MEDIA_DOMAIN` → its public IP.
+   Firewall (host and cloud security group): 80/tcp, 443/tcp, 7881/tcp,
+   50000–60000/udp. With TURN on 443 also 3478/udp and a second DNS name
+   (`TURN_DOMAIN`); keep 5349/tcp closed.
+2. Clone the repo on the VM, then (updated 2026-12-09; no more hand-copied
+   `livekit-media.yaml`):
+   ```bash
+   MEDIA_DOMAIN=media2.school.example WEB_DOMAIN=class.school.example \
+   PUBLIC_IP=203.0.113.20 ./scripts/configure-media-node.sh
+   ```
+   It generates this node's own key pair in its `.env` (never printed),
+   writes `infra/livekit-media.yaml` (gitignored) with the webhook to
+   `https://WEB_DOMAIN/api/livekit/webhook`, and sets `COMPOSE_FILE` /
+   `COMPOSE_PROFILES` so plain `docker compose` commands work. Add
+   `TURN443=1 TURN_DOMAIN=turn2.school.example` for TURN over TLS on 443
+   ([TURN-443.md](TURN-443.md)).
+3. `docker compose up --build -d`
+4. On the web server, add the line the script printed to `LIVEKIT_SERVERS`,
+   with the key and secret copied from the media node's `.env`
+   (`sudo grep LIVEKIT_API_ .env` on the node; do not paste them into chat or
+   tickets). Restart `web`.
 5. `GET /api/admin/media-servers` should list it; start a test class and check
-   it is assigned (Redis `media:room:*`).
+   it is assigned (Redis `media:room:*`). With TURN: `MEDIA=1 ./scripts/check-turn443.sh`
+   on the node.
+
+Existing media nodes set up by hand: back up `infra/livekit-media.yaml`, put
+the node's current key and secret into its `.env` as `LIVEKIT_API_KEY` /
+`LIVEKIT_API_SECRET` (so `LIVEKIT_SERVERS` on the web server stays valid),
+then run the script once and `docker compose up -d --force-recreate`.
 
 ## Capacity planning
 - **~200 students per C3.8GB-class node** (200 Mbps egress / ~0.6-0.9 Mbps per

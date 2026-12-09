@@ -1,9 +1,11 @@
 # Standalone LiveKit MEDIA NODE (multi-server, see docs/MULTI-SERVER.md).
 # Runs only LiveKit (+ Caddy for its TLS certificate) on an extra VM; the web,
-# Postgres and Redis stay on the main server. Start on the media VM with:
-#   docker compose -f docker-compose.media.yml --profile media up -d
-# Needs infra/livekit-media.yaml (copy infra/livekit-media.example.yaml) and
-# MEDIA_DOMAIN in .env (DNS A record to this VM).
+# Postgres and Redis stay on the main server. On the media VM:
+#   MEDIA_DOMAIN=… WEB_DOMAIN=… PUBLIC_IP=… ./scripts/configure-media-node.sh
+#   docker compose up --build -d
+# The script writes infra/livekit-media.yaml (gitignored) and sets
+# COMPOSE_FILE / COMPOSE_PROFILES in .env, so plain `docker compose` commands
+# use this file (plus docker-compose.media-turn443.yml when TURN443=1).
 # Container logs go to the host journal (Part J3, Dec 9). They contain names,
 # so they are kept 5 days and capped in size by scripts/configure-log-retention.sh
 # (run once as root per server). `docker compose logs` still works;

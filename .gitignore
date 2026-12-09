@@ -20,6 +20,10 @@ apps/web/coverage
 
 # Generated LiveKit config (contains the API secret). Template: infra/livekit.example.yaml
 infra/livekit.yaml
+# Media node's generated config (its own API secret) and TURN Caddyfile
+# (scripts/configure-media-node.sh). Template: infra/livekit-media.example.yaml
+infra/livekit-media.yaml
+infra/Caddyfile.media-turn443
 
 # Admin bootstrap / reset password files (scripts/create-admin.sh). Never commit.
 secrets/

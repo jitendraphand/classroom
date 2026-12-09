@@ -16,6 +16,8 @@ TEMPLATE="$ROOT/infra/livekit.example.yaml"
 
 # shellcheck source=lib/secrets.sh
 source "$ROOT/scripts/lib/secrets.sh"
+# shellcheck source=lib/livekit.sh
+source "$ROOT/scripts/lib/livekit.sh"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   cp "$ROOT/.env.example" "$ENV_FILE"
@@ -53,13 +55,7 @@ if [[ "${TURN443:-0}" == "1" ]]; then
     echo "TURN443=1 needs TURN_DOMAIN in .env (run scripts/configure-domain-tls.sh with TURN443=1)" >&2
     exit 1
   fi
-  TURN_BLOCK="turn:
-  enabled: true
-  domain: ${TURN_DOMAIN}
-  # Plain TURN/TCP from Caddy on loopback; browsers see turns:${TURN_DOMAIN}:443.
-  tls_port: 5349
-  external_tls: true
-  udp_port: 3478"
+  TURN_BLOCK="$(lk_turn_block "$TURN_DOMAIN")"
 fi
 
 NODE_IP_LINE=""
@@ -69,23 +65,8 @@ fi
 
 # Addresses LiveKit must never offer to browsers (Part I). Default: Docker's
 # bridge. LIVEKIT_EXCLUDE_IPS="none" writes nothing.
-IPS_BLOCK=""
 EXCL="${LIVEKIT_EXCLUDE_IPS:-172.17.0.0/16}"
-if [[ "$EXCL" != "none" ]]; then
-  IPS_BLOCK="  ips:
-    excludes:"
-  IFS=',' read -ra CIDRS <<< "$EXCL"
-  for c in "${CIDRS[@]}"; do
-    c="${c//[[:space:]]/}"
-    [[ -z "$c" ]] && continue
-    if [[ ! "$c" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]]; then
-      echo "LIVEKIT_EXCLUDE_IPS: '$c' is not an IPv4 CIDR like 172.17.0.0/16" >&2
-      exit 1
-    fi
-    IPS_BLOCK+="
-      - ${c}"
-  done
-fi
+IPS_BLOCK="$(lk_ips_block)"
 
 if [[ ! -f "$TEMPLATE" ]]; then
   echo "Missing $TEMPLATE" >&2

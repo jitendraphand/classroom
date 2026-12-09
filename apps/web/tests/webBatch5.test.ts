@@ -126,7 +126,8 @@ test('5/7. Caddy compression + caching; TURN cert mount', () => {
   // sync-livekit-keys.sh when TURN443=1 (TLS ends in Caddy on 443, LiveKit's
   // TURN listens on loopback 5349); the template only holds the placeholder.
   assert.match(root('infra/livekit.example.yaml'), /__TURN_BLOCK__/);
-  assert.match(root('scripts/sync-livekit-keys.sh'), /tls_port: 5349\n\s*external_tls: true/);
+  assert.match(root('scripts/sync-livekit-keys.sh'), /lk_turn_block/);
+  assert.match(root('scripts/lib/livekit.sh'), /tls_port: 5349\n\s*external_tls: true/);
 });
 
 test('6. no global DB read cache: auth reads hit the indexed rows directly; no deprecated Prisma middleware', () => {

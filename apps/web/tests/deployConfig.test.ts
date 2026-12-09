@@ -109,6 +109,76 @@ test('Part E: check-turn443.sh is read-only and probes the relay through 443', (
   assert.doesNotMatch(s, /^\s*(docker compose (up|down|restart|stop)|ufw (allow|deny|delete)|rm -)/m);
 });
 
+test('Part E: a media node is configured by script, with its own keys and optional TURN on 443', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'egk-media-'));
+  try {
+    mkdirSync(join(dir, 'infra'));
+    cpSync(resolve('../../scripts'), join(dir, 'scripts'), { recursive: true });
+    cpSync(resolve('../../infra/livekit-media.example.yaml'), join(dir, 'infra/livekit-media.example.yaml'));
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin/getent'), '#!/bin/sh\necho "203.0.113.20 STREAM x"\n', { mode: 0o755 });
+    writeFileSync(join(dir, 'bin/docker'), '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+    const run = (extra: Record<string, string>) => spawnSync('bash', [join(dir, 'scripts/configure-media-node.sh')], {
+      env: { NODE_ENV: 'test', PATH: `${join(dir, 'bin')}:${process.env.PATH}`, ...extra },
+      encoding: 'utf8', timeout: 10_000,
+    });
+    const envOf = () => Object.fromEntries(readFileSync(join(dir, '.env'), 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+
+    assert.notEqual(run({ MEDIA_DOMAIN: 'media2.school.example' }).status, 0, 'WEB_DOMAIN and PUBLIC_IP are required');
+
+    let r = run({ TURN443: '1', MEDIA_DOMAIN: 'media2.school.example', WEB_DOMAIN: 'class.school.example', PUBLIC_IP: '203.0.113.20' });
+    assert.equal(r.status, 0, r.stderr);
+    let env = envOf();
+    assert.match(env.LIVEKIT_API_KEY, /^API[0-9a-f]{16}$/);
+    assert.match(env.LIVEKIT_API_SECRET, /^[0-9a-f]{64}$/);
+    assert.equal(env.COMPOSE_FILE, 'docker-compose.media.yml:docker-compose.media-turn443.yml');
+    assert.equal(env.COMPOSE_PROFILES, 'media');
+    assert.equal(env.TURN_DOMAIN, 'turn.media2.school.example');
+    assert.equal(statSync(join(dir, '.env')).mode & 0o777, 0o600);
+    assert.ok(!r.stdout.includes(env.LIVEKIT_API_SECRET) && !r.stdout.includes(env.LIVEKIT_API_KEY), 'keys are never printed');
+    assert.ok(r.stdout.includes('"apiSecret":"<LIVEKIT_API_SECRET>"'), 'prints the LIVEKIT_SERVERS line with placeholders');
+    let yaml = readFileSync(join(dir, 'infra/livekit-media.yaml'), 'utf8');
+    assert.ok(yaml.includes(`  ${env.LIVEKIT_API_KEY}: ${env.LIVEKIT_API_SECRET}\n`));
+    assert.ok(yaml.includes(`  api_key: ${env.LIVEKIT_API_KEY}\n`));
+    assert.ok(yaml.includes('https://class.school.example/api/livekit/webhook'));
+    assert.ok(yaml.includes('  node_ip: 203.0.113.20\n'));
+    assert.match(yaml, /ips:\n\s+excludes:\n\s+- 172\.17\.0\.0\/16/);
+    assert.match(yaml, /^turn:\n\s+enabled: true\n\s+domain: turn\.media2\.school\.example\n/m);
+    assert.doesNotMatch(yaml, /__[A-Z_]+__/);
+    const caddy = readFileSync(join(dir, 'infra/Caddyfile.media-turn443'), 'utf8');
+    assert.match(caddy, /@turn tls sni turn\.media2\.school\.example/);
+    assert.match(caddy, /^media2\.school\.example \{\n\tencode zstd gzip\n\treverse_proxy 127\.0\.0\.1:7880/m);
+
+    // Re-run with no arguments keeps the values and the keys.
+    const before = env;
+    r = run({});
+    assert.equal(r.status, 0, r.stderr);
+    env = envOf();
+    assert.equal(env.LIVEKIT_API_SECRET, before.LIVEKIT_API_SECRET);
+    assert.equal(env.TURN443, '1');
+
+    // Off.
+    r = run({ TURN443: '0' });
+    assert.equal(r.status, 0, r.stderr);
+    env = envOf();
+    assert.equal(env.COMPOSE_FILE, 'docker-compose.media.yml');
+    yaml = readFileSync(join(dir, 'infra/livekit-media.yaml'), 'utf8');
+    assert.doesNotMatch(yaml, /^turn:|TURN over TLS/m);
+    assert.throws(() => statSync(join(dir, 'infra/Caddyfile.media-turn443')));
+
+    assert.notEqual(run({ TURN443: '1', TURN_DOMAIN: 'media2.school.example' }).status, 0, 'TURN needs its own hostname');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const root = join(process.cwd(), '..', '..');
+  const ignore = readFileSync(join(root, '.gitignore'), 'utf8');
+  assert.match(ignore, /^infra\/livekit-media\.yaml$/m, 'the media node secret file is never committed');
+  assert.match(ignore, /^infra\/Caddyfile\.media-turn443$/m);
+  const overlay = readFileSync(join(root, 'docker-compose.media-turn443.yml'), 'utf8');
+  assert.match(overlay, /image: classroom-caddy-l4:/);
+  assert.match(overlay, /\.\/infra\/Caddyfile\.media-turn443:\/etc\/caddy\/Caddyfile:ro/);
+});
+
 test('Part I: LiveKit never offers the Docker bridge address as an ICE candidate', () => {
   const root = join(process.cwd(), '..', '..');
   const tpl = readFileSync(join(root, 'infra/livekit.example.yaml'), 'utf8');
@@ -117,7 +187,8 @@ test('Part I: LiveKit never offers the Docker bridge address as an ICE candidate
   assert.match(tpl, /^__IPS_BLOCK__$/m);
   assert.match(sync, /LIVEKIT_EXCLUDE_IPS:-172\.17\.0\.0\/16/);
   assert.match(sync, /\/__IPS_BLOCK__\//);
-  assert.match(media, /ips:\n\s+excludes:\n\s+- 172\.17\.0\.0\/16/);
+  assert.match(media, /^__IPS_BLOCK__$/m);
+  assert.match(readFileSync(join(root, 'scripts/lib/livekit.sh'), 'utf8'), /LIVEKIT_EXCLUDE_IPS:-172\.17\.0\.0\/16/);
 });
 
 test('Part J3: containers log to the journal, kept 5 days and size-capped', () => {

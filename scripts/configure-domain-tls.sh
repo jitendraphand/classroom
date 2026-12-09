@@ -42,6 +42,8 @@ fi
 # to the untracked .env only; never printed.
 # shellcheck source=lib/secrets.sh
 source "$ROOT/scripts/lib/secrets.sh"
+# shellcheck source=lib/livekit.sh
+source "$ROOT/scripts/lib/livekit.sh"
 ensure_env_secrets "$ENV_FILE"
 
 upsert() {
@@ -108,44 +110,7 @@ if [[ "$TURN443" == "1" ]]; then
     fi
   fi
   TURN_GLOBAL="
-	# TURN over TLS on 443 (TURN443=1, docs/TURN-443.md). Needs the Caddy image
-	# with the layer4 plugin (docker-compose.turn443.yml). layer4 owns :443:
-	# TLS for ${TURN_DOMAIN} is terminated here and passed to LiveKit's TURN on
-	# 127.0.0.1:5349; every other connection goes to the HTTPS sites on :8443
-	# (loopback, with the real client IP in a PROXY protocol header).
-	https_port 8443
-	# Redirects would otherwise point at :8443; explicit http:// block below.
-	auto_https disable_redirects
-	servers :8443 {
-		listener_wrappers {
-			proxy_protocol {
-				allow 127.0.0.1/32
-			}
-			tls
-		}
-		timeouts {
-			read_body 30s
-			read_header 15s
-			write 0
-			idle 5m
-		}
-		keepalive_interval 30s
-	}
-	layer4 {
-		:443 {
-			@turn tls sni ${TURN_DOMAIN}
-			route @turn {
-				tls
-				proxy 127.0.0.1:5349
-			}
-			route {
-				proxy {
-					proxy_protocol v2
-					upstream 127.0.0.1:8443
-				}
-			}
-		}
-	}"
+$(lk_layer4_global "$TURN_DOMAIN")"
   TURN_SITES="
 
 # HTTP → HTTPS (automatic redirects are off while layer4 owns :443).
