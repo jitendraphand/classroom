@@ -226,4 +226,6 @@ This is how the product works **today**, area by area, in short.
 | J2 | Settings → Connection logs: search and per-person timeline, full admins only |
 | J3 | Server logs kept 5 days: containers log to the journal, retention script per server (not deployed) |
 
+Server steps to deploy this branch (LiveKit config, log retention, migration, checks, rollback): [DEPLOY-VPS.md → Upgrading an existing server (2026-12-09)](DEPLOY-VPS.md#upgrading-an-existing-server-2026-12-09-parts-aj).
+
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

@@ -202,6 +202,124 @@ docker compose down -v
 - [ ] Join links show the public IP, not localhost
 
 
+## Upgrading an existing server (2026-12-09: Parts A–J)
+
+This release is the class-continuity work of Dec 8–9 (branch
+`claude/hopeful-fermat-ghtct8`, Parts A–J in
+[CURRENT_STATE.md](CURRENT_STATE.md)). Most of it is web code that arrives
+with the rebuild. Three things need a step on the server; do them in the
+order below, **outside class hours** (LiveKit restarts, so classes in
+progress drop for a few seconds and rejoin on their own).
+
+### What changes, and what each needs
+
+| Part | Change | Server step |
+|---|---|---|
+| A–D, F, G, H | Admin teacher status, login fixes, staff talk, drop log, teacher fast recovery, student frozen view and banner, teacher slow-network step-down, whiteboard offline queue, student retry cap | None: rebuild only |
+| E | TURN over TLS on port 443 | **Not part of this upgrade.** Opt-in, needs its own OK and DNS: [TURN-443.md](TURN-443.md) |
+| I | LiveKit no longer offers Docker's bridge address (172.17.0.1) to browsers | Regenerate `infra/livekit.yaml` and restart LiveKit (step 2). Media nodes: edit their config by hand (step 2b) |
+| J1, J2 | Connection logs from class pages (kept 5 days), Settings → Connection logs for full admins | Database migration `20261209120000_client_log`, applied by the web container when it starts. New table only; nothing changed or deleted |
+| J3 | Server logs kept 5 days, capped at 2 GB | Run `scripts/configure-log-retention.sh` as root once per server, then recreate the containers (steps 3–4) |
+
+No new ports, no new containers, no Caddy change, no new `.env` values
+required. Optional `.env` values: `LIVEKIT_EXCLUDE_IPS` (default
+`172.17.0.0/16`), `CLIENT_LOG_RETENTION_DAYS` (default 5),
+`LOG_RETENTION_DAYS` (default 5), `LOG_MAX_DISK` (default `2G`).
+`LOG_MAX_SIZE` and `LOG_MAX_FILES` are no longer used; delete them from
+`.env` if present.
+
+**Disk:** the journal may use up to `LOG_MAX_DISK` (2 GB). Check
+`df -h /` first; keep at least 3 GB free. The `ClientLog` table stays small
+(roughly 50–150 events per person per class, deleted after 5 days).
+
+### Steps (main server)
+
+1. **Back up and pull.**
+   ```bash
+   cd classroom
+   ./scripts/backup-db.sh
+   git pull
+   ```
+2. **LiveKit config (Part I).** Regenerate the config (keys are kept, only
+   the new `rtc.ips.excludes` block is added):
+   ```bash
+   ./scripts/sync-livekit-keys.sh
+   grep -A3 'ips:' infra/livekit.yaml      # shows "- 172.17.0.0/16"
+   ```
+   Check the server's real network card is **not** in that range:
+   `ip -4 addr` must show the public (or VPC) address outside 172.17.x.x.
+   If the server's own address is in 172.17.0.0/16, set
+   `LIVEKIT_EXCLUDE_IPS=none` in `.env` and run the script again.
+
+   2b. **Media nodes only** (`docker-compose.media.yml`): their
+   `infra/livekit-media.yaml` is copied by hand, so add under `rtc:`:
+   ```yaml
+     ips:
+       excludes:
+         - 172.17.0.0/16
+   ```
+3. **Server log retention (Part J3).** As root, once per server (main and
+   each media node):
+   ```bash
+   sudo ./scripts/configure-log-retention.sh
+   ```
+   It writes `/etc/systemd/journald.conf.d/egurukul-retention.conf`
+   (keep 5 days, rotate daily, at most 2 GB, persistent), restarts
+   `systemd-journald` and deletes journal entries older than 5 days. This
+   applies to the whole host journal, system logs included. Needs a
+   systemd host (Ubuntu / Debian: yes).
+4. **Rebuild and recreate.** Recreating moves every container to the
+   journald log driver; their old json-file logs are removed with the old
+   containers (save them first if you need them:
+   `docker compose logs --no-color > old-logs.txt`).
+   ```bash
+   docker compose --profile tls up --build -d --force-recreate   # HTTPS servers
+   # or, bare-IP servers:
+   docker compose up --build -d --force-recreate
+   ```
+   Media node: `docker compose -f docker-compose.media.yml --profile media up -d --force-recreate`.
+
+### Checks after the upgrade
+
+- `docker compose ps`: all services up. `docker compose logs web | tail`
+  shows the migration `20261209120000_client_log` applied (or "No pending
+  migrations" on a second start).
+- Logs: `docker inspect -f '{{.HostConfig.LogConfig.Type}}' $(docker compose ps -q web)`
+  prints `journald`; `docker compose logs --tail 5 web` still works;
+  `journalctl --disk-usage` is under 2 GB.
+- LiveKit: `docker compose logs livekit | grep -i error` is empty. In a
+  class, Chrome's `chrome://webrtc-internals` shows no `172.17.0.1`
+  candidate.
+- Connection logs: join a class as teacher and as a student, then sign in as
+  the **full** administrator → Settings → **Connection logs**, search the
+  class code: both people are listed with a timeline. A sub-admin sees no
+  Connection logs card.
+- Teacher drop (optional, Part G): switch the teacher's Wi-Fi off for ~20 s
+  during a class; students see "Your teacher's connection is weak.
+  Reconnecting…" over the last frame, and the teacher's video returns a few
+  seconds after the Wi-Fi does ([REGRESSION_GUARDS.md](REGRESSION_GUARDS.md)
+  lists the full device checks).
+
+### Rollback
+
+- Code: check out the previous commit and run step 4 again. The
+  `ClientLog` table can stay (unused); nothing else in the database changed.
+- Logs back to the old setup: revert `docker-compose.yml` /
+  `docker-compose.media.yml` to `driver: json-file` with `max-size` /
+  `max-file`, recreate, and remove
+  `/etc/systemd/journald.conf.d/egurukul-retention.conf` (then
+  `sudo systemctl restart systemd-journald`).
+- LiveKit: `LIVEKIT_EXCLUDE_IPS=none` in `.env`, `./scripts/sync-livekit-keys.sh`,
+  `docker compose restart livekit`.
+
+### Android and Windows apps
+
+They are on hold and unchanged. They keep working with this server: the new
+endpoint (`/client-log`) and pulse topic (`t-pulse`) are optional for them
+([PROTOCOL.md](PROTOCOL.md)). Their users get none of the new class-page
+behaviour (retry cap, connection logs, frozen teacher view) until the apps
+are updated.
+
 ## Upgrading an existing server (2026-12-06)
 
 This release brings the admin mic in the live observe view (speak to the
