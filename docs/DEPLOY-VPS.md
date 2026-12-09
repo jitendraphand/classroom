@@ -177,9 +177,9 @@ That proxies Next.js and LiveKit **signaling** (WSS) through Caddy; WebRTC media
 
 Without a trusted cert, getUserMedia / Secure cookies may still be limited on some browsers.
 
-## 6. TURN (optional, restrictive NATs)
+## 6. TURN (optional, restrictive networks)
 
-If some students connect to signaling but never get media, add a TURN server and point LiveKit `rtc` / client iceServers at it. Not required for typical home/office NATs when `use_external_ip` / `node_ip` are set and UDP `50000–60000` is open.
+If some people connect (the class page opens) but never get audio or video, their network blocks WebRTC. LiveKit's built-in TURN on port 443 fixes that; it needs HTTPS through Caddy (a domain or sslip.io, not this bare-IP setup). Steps: [TURN-443.md](TURN-443.md). Not needed for typical home and office networks when `use_external_ip` / `node_ip` are set and UDP `50000–60000` is open.
 
 ## 7. Stop / wipe
 
@@ -200,6 +200,7 @@ docker compose down -v
 - [ ] `infra/livekit.yaml` has `rtc.ips.excludes` with `172.17.0.0/16` (Docker's bridge is never offered to browsers; `LIVEKIT_EXCLUDE_IPS` to change)
 - [ ] External `curl http://PUBLIC_IP:3000/api/health` healthy
 - [ ] Join links show the public IP, not localhost
+- [ ] Optional, TURN on 443: DNS for `TURN_DOMAIN`, 3478/udp open, 5349/tcp closed, `./scripts/check-turn443.sh` all PASS ([TURN-443.md](TURN-443.md))
 
 
 ## Upgrading an existing server (2026-12-09: Parts A–J)
@@ -216,7 +217,7 @@ progress drop for a few seconds and rejoin on their own).
 | Part | Change | Server step |
 |---|---|---|
 | A–D, F, G, H | Admin teacher status, login fixes, staff talk, drop log, teacher fast recovery, student frozen view and banner, teacher slow-network step-down, whiteboard offline queue, student retry cap | None: rebuild only |
-| E | TURN over TLS on port 443 | **Not part of this upgrade.** Opt-in, needs its own OK and DNS: [TURN-443.md](TURN-443.md) |
+| E | TURN over TLS on port 443 | **Not part of this upgrade.** Optional, needs its own OK, a DNS name and 3478/udp. Do it afterwards: [TURN on 443](#turn-over-tls-on-port-443-optional-part-e) below |
 | I | LiveKit no longer offers Docker's bridge address (172.17.0.1) to browsers | Regenerate `infra/livekit.yaml` and restart LiveKit (step 2). Media nodes: edit their config by hand (step 2b) |
 | J1, J2 | Connection logs from class pages (kept 5 days), Settings → Connection logs for full admins | Database migration `20261209120000_client_log`, applied by the web container when it starts. New table only; nothing changed or deleted |
 | J3 | Server logs kept 5 days, capped at 2 GB | Run `scripts/configure-log-retention.sh` as root once per server, then recreate the containers (steps 3–4) |
@@ -252,12 +253,16 @@ required. Optional `.env` values: `LIVEKIT_EXCLUDE_IPS` (default
    `LIVEKIT_EXCLUDE_IPS=none` in `.env` and run the script again.
 
    2b. **Media nodes only** (`docker-compose.media.yml`): their
-   `infra/livekit-media.yaml` is copied by hand, so add under `rtc:`:
+   `infra/livekit-media.yaml` was copied by hand, so either add under `rtc:`:
    ```yaml
      ips:
        excludes:
          - 172.17.0.0/16
    ```
+   or switch the node to `scripts/configure-media-node.sh`, which writes it
+   (keep the node's current key: see "Existing media nodes" in
+   [MULTI-SERVER.md](MULTI-SERVER.md)). Either way, `git pull` first: that
+   update also adds `infra/livekit-media.yaml` to `.gitignore`.
 3. **Server log retention (Part J3).** As root, once per server (main and
    each media node):
    ```bash
@@ -277,7 +282,8 @@ required. Optional `.env` values: `LIVEKIT_EXCLUDE_IPS` (default
    # or, bare-IP servers:
    docker compose up --build -d --force-recreate
    ```
-   Media node: `docker compose -f docker-compose.media.yml --profile media up -d --force-recreate`.
+   Media node: `docker compose -f docker-compose.media.yml --profile media up -d --force-recreate`
+   (after `configure-media-node.sh`, plain `docker compose up -d --force-recreate`).
 
 ### Checks after the upgrade
 
@@ -311,6 +317,27 @@ required. Optional `.env` values: `LIVEKIT_EXCLUDE_IPS` (default
   `sudo systemctl restart systemd-journald`).
 - LiveKit: `LIVEKIT_EXCLUDE_IPS=none` in `.env`, `./scripts/sync-livekit-keys.sh`,
   `docker compose restart livekit`.
+
+### TURN over TLS on port 443 (optional, Part E)
+
+For teachers and students on Wi-Fi that allows only web traffic (sign-in
+works, but no audio or video). Do it after the upgrade above, on a separate
+day with its own OK. Full steps, checks and rollback:
+[TURN-443.md](TURN-443.md). In short, on a server that already runs HTTPS
+through Caddy:
+
+1. DNS: `turn.<DOMAIN>` → the server IP (sslip.io: nothing to do).
+2. Firewall, cloud and host: open **3478/udp**; keep **5349/tcp closed**.
+3. `TURN443=1 DOMAIN=… PUBLIC_IP=… ./scripts/configure-domain-tls.sh`
+   (same values as the first setup; sslip.io: `TURN443=1 PUBLIC_IP=… ./scripts/configure-sslip-tls.sh`).
+4. `docker compose --profile tls up --build -d` (builds the layer4 Caddy once).
+5. `./scripts/check-turn443.sh`: every line PASS.
+
+After this, always use plain `docker compose …` commands: `.env` now has
+`COMPOSE_FILE`, which adds the layer4 Caddy. With `-f docker-compose.yml`
+the stock Caddy starts and the site goes down. Media nodes:
+`TURN443=1 ./scripts/configure-media-node.sh` (TURN-443.md, "Separate media
+servers").
 
 ### Android and Windows apps
 
