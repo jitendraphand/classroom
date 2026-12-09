@@ -105,3 +105,19 @@ test('TeacherNetGuard wiring', () => {
   assert.match(g, /startTicker\(/);
   assert.doesNotMatch(g, /TMPNET/);
 });
+
+// ---- G5: board changes made offline are kept and sent on reconnect ----
+
+test('WhiteboardHost: an unsent change marks the board owed; the whole board goes out when connected', () => {
+  const s = src('components/classroom/Whiteboard.tsx');
+  const pub = s.slice(s.indexOf('const publish = useCallback('), s.indexOf('const sendSnapshot = useCallback('));
+  // Offline: stop trying (no 1.6 s retry then drop) and owe a resync.
+  assert.match(pub, /if \(room\.state !== ConnectionState\.Connected\) break;/);
+  assert.match(pub, /resyncRef\.current = true;/);
+  // A fresh mount owes the board too (rejoin with a slow connect).
+  assert.match(s, /const resyncRef = useRef\(true\);/);
+  // Resync on every connection change, with a 2 s safety check, and refresh the server copy.
+  assert.match(s, /room\.on\(RoomEvent\.ConnectionStateChanged, onState\)/);
+  assert.match(s, /action: 'snap', packets: packetsToB64\(packets\)/);
+  assert.match(s, /data-testid="wb-offline"/);
+});

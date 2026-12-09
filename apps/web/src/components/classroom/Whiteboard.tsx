@@ -12,7 +12,7 @@
  *   after every reconnect; students allowed to draw publish ops on `wb`
  *   (HTTP `/whiteboard` ops remains a fallback).
  */
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
 import { ConnectionState, RoomEvent, type RemoteParticipant } from 'livekit-client';
 import { MEETING_BAR_PX } from '@/lib/shareChrome';
@@ -163,6 +163,16 @@ export function WhiteboardHost({
     };
   }, [session, code]);
 
+  /**
+   * Offline board (Dec 9, Part G5). A change that cannot be sent is not
+   * dropped any more: the board is marked as owed, and the whole board goes
+   * out once the connection is back (it holds every queued change, in order).
+   * A fresh mount owes it too: after a rejoin the first snapshots used to give
+   * up before the new connection was ready, and students kept a stale board.
+   */
+  const resyncRef = useRef(true);
+  const [offline, setOffline] = useState(false);
+  const [unsent, setUnsent] = useState(false);
   const publish = useCallback(
     async (packets: Uint8Array[], to?: string[]) => {
       // Students never publish board data; only the teacher host calls this.
@@ -170,10 +180,8 @@ export function WhiteboardHost({
       for (const data of packets) {
         let sent = false;
         for (let attempt = 0; attempt < 8 && !sent; attempt++) {
-          if (room.state !== ConnectionState.Connected) {
-            await pause();
-            continue;
-          }
+          // Offline: keep the change on the board; the resync sends it.
+          if (room.state !== ConnectionState.Connected) break;
           try {
             await room.localParticipant.publishData(data as Uint8Array<ArrayBuffer>, {
               reliable: true,
@@ -186,6 +194,14 @@ export function WhiteboardHost({
             if (attempt >= 7) console.warn('whiteboard publish', e);
             else await pause();
           }
+        }
+        if (!sent) {
+          // A snapshot for one student: they ask again. Anything else: resync all.
+          if (!to) {
+            resyncRef.current = true;
+            setUnsent(true);
+          }
+          return;
         }
       }
     },
@@ -272,6 +288,41 @@ export function WhiteboardHost({
     };
   }, [room, code, session, sendSnapshot]);
 
+  // Send the owed board as soon as the connection is up (also checked every
+  // 2 s in case a state change was missed), and refresh the server's copy.
+  useEffect(() => {
+    let flushing = false;
+    const flush = async () => {
+      const up = room.state === ConnectionState.Connected;
+      setOffline(!up);
+      if (!up || !resyncRef.current || flushing) return;
+      flushing = true;
+      resyncRef.current = false;
+      try {
+        const packets = await session.snapshotPackets();
+        await publish(packets);
+        if (!resyncRef.current) {
+          setUnsent(false);
+          void roomFetch(code, '/whiteboard', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'snap', packets: packetsToB64(packets) }),
+          }).catch(() => undefined);
+        }
+      } finally {
+        flushing = false;
+      }
+    };
+    const onState = () => void flush();
+    room.on(RoomEvent.ConnectionStateChanged, onState);
+    const iv = window.setInterval(onState, 2000);
+    onState();
+    return () => {
+      room.off(RoomEvent.ConnectionStateChanged, onState);
+      window.clearInterval(iv);
+    };
+  }, [room, session, publish, code]);
+
   const stop = useCallback(() => {
     stoppedRef.current = true;
     clearSavedBoard(code);
@@ -285,6 +336,16 @@ export function WhiteboardHost({
   return (
     <div className="fixed bottom-0 left-0 top-0 z-40 flex bg-[#0b0f14]" style={{ right: MEETING_BAR_PX, top: 0 }} data-testid="wb-host">
       <div className="relative min-w-0 flex-1">
+        {(offline || unsent) && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="wb-offline"
+            className="pointer-events-none absolute bottom-3 left-1/2 z-[5] max-w-[min(90%,28rem)] -translate-x-1/2 rounded-full border border-amber-300/40 bg-black/80 px-4 py-1.5 text-center text-xs font-semibold text-amber-100"
+          >
+            {offline ? 'You are offline. Keep writing: the board is sent to the class when you reconnect.' : 'Sending your board to the class…'}
+          </div>
+        )}
         <WhiteboardBoard session={session} mode="edit" identity={identity} onSend={(ops) => void publish(opsPackets(ops))} onLaser={publishLaser} onTyping={publishTyping} onClose={stop} hideStop uploadImage={uploadImage} pdfOnServer={pdfOnServer} officeOnServer={officeOnServer} />
       </div>
     </div>

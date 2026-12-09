@@ -150,6 +150,7 @@ This is how the product works **today**, area by area, in short.
   - 30 s of good samples → one step up. A relapse within 60 s doubles the wait (max 2 min). For 30 s after a step up only loss and RTT count, because the browser's bandwidth estimate needs ~25 s to climb back. LiveKit's rating counts only at levels 0–1 (it rates switched-off layers as poor).
   - The teacher sees what was done ("Your internet is slow. Student videos are paused…"), and "Your internet is better" when back to normal. The level carries over a rejoin.
   - Measured with the teacher's upload throttled: 250 kbit/s → level 1 after 9 s, level 2 after 17 s, back to normal ~1 min after the throttle ends; 80 kbit/s → level 3 after 24 s, one relapse to level 2 on the way back.
+- **Whiteboard while the teacher is offline (Part G5):** a board change that cannot be sent is kept, not dropped (before: retried for 1.6 s, then lost). The board is marked as owed and sent whole (every queued change, in order) as soon as the connection is up, including after a rejoin, whose first snapshots used to give up before the new connection was ready. The server's stored copy is refreshed at the same time. The teacher sees "You are offline. Keep writing…" on the board. Measured with real cuts: 10 s and 40 s → all strokes drawn during the cut reach the student ~3 s after the network returns.
 - **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
 
 ## Admin
@@ -209,5 +210,6 @@ This is how the product works **today**, area by area, in short.
 | G2 | Teacher recovers faster: 15 s stuck limit, rejoin waits for LiveKit and reuses the held token, camera parked across the remount, stable LiveKitRoom handlers |
 | G3 | Students see the teacher's last frame and a "reconnecting" banner during a teacher drop (teacher pulse `t-pulse`) |
 | G4 | Teacher on a slow network: student videos, then camera quality, then the camera step down on their own, with a notice; back up when the network recovers |
+| G5 | Whiteboard changes made while the teacher is offline are kept and sent when the connection is back |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).
