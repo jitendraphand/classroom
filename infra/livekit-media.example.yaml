@@ -8,6 +8,10 @@ rtc:
   port_range_end: 60000
   # Alternative: single-port UDP mux (comment port_range_* and set udp_port: 7882).
   use_external_ip: true
+  # Never offer Docker's bridge address (docker0) as an ICE candidate (Part I).
+  ips:
+    excludes:
+      - 172.17.0.0/16
 keys:
   # REPLACE: api key: secret (never commit real values)
   APIxxxxxxxx: change-me-to-a-long-random-secret

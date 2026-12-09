@@ -21,6 +21,14 @@ rtc:
   # false for local demos; true (or set LIVEKIT_NODE_IP) on a public VPS
   use_external_ip: __USE_EXTERNAL_IP__
 __NODE_IP_LINE__
+  # Part I (Dec 9): never offer Docker's bridge address (docker0, 172.17.0.1)
+  # as an ICE candidate. Production logs showed it in every offer; browsers
+  # tried it first and timed out before using the public address, which
+  # slowed joins on poor networks. Set LIVEKIT_EXCLUDE_IPS in .env (comma
+  # separated CIDRs, or "none") to change the list. Do not exclude the range
+  # of the server's real network card (e.g. a cloud VPC on 172.31.0.0/16):
+  # LiveKit maps that address to the public IP.
+__IPS_BLOCK__
 redis:
   address: 127.0.0.1:6379
 keys:

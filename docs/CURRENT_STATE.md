@@ -194,6 +194,7 @@ This is how the product works **today**, area by area, in short.
   - `infra/Caddyfile`;
   - `scripts/configure-domain-tls.sh`.
   - Current caps: 1 MiB by default, 8 MiB for board snapshots and imports, 21 MB for chat files, 41 MB for PDF/Office.
+- **ICE addresses (Part I):** LiveKit never offers Docker's bridge address (172.17.0.1) to browsers: `rtc.ips.excludes` in the generated `infra/livekit.yaml` (`LIVEKIT_EXCLUDE_IPS`, default `172.17.0.0/16`) and in the media-node template. Before, every offer carried it and browsers tried it first. Takes effect only after `scripts/sync-livekit-keys.sh` and a LiveKit restart on each server (not deployed). TURN on 443 (Part E) and the server size are still waiting on the owner's choice.
 - **Backups:** `scripts/backup-db.sh`.
 - **Chat retention:** chat is kept 24 h after a class ends.
 
@@ -213,5 +214,6 @@ This is how the product works **today**, area by area, in short.
 | G4 | Teacher on a slow network: student videos, then camera quality, then the camera step down on their own, with a notice; back up when the network recovers |
 | G5 | Whiteboard changes made while the teacher is offline are kept and sent when the connection is back |
 | H | A student whose connect fails 5 times in a row stops retrying and sees what to try (another network or browser), with Try again |
+| I | LiveKit config: Docker's bridge address is no longer offered to browsers (needs a key sync and LiveKit restart on the server) |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

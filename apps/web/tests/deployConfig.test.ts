@@ -37,3 +37,14 @@ for (const mode of ['public-ip', 'domain-tls', 'sslip-tls']) {
     }
   });
 }
+
+test('Part I: LiveKit never offers the Docker bridge address as an ICE candidate', () => {
+  const root = join(process.cwd(), '..', '..');
+  const tpl = readFileSync(join(root, 'infra/livekit.example.yaml'), 'utf8');
+  const media = readFileSync(join(root, 'infra/livekit-media.example.yaml'), 'utf8');
+  const sync = readFileSync(join(root, 'scripts/sync-livekit-keys.sh'), 'utf8');
+  assert.match(tpl, /^__IPS_BLOCK__$/m);
+  assert.match(sync, /LIVEKIT_EXCLUDE_IPS:-172\.17\.0\.0\/16/);
+  assert.match(sync, /\/__IPS_BLOCK__\//);
+  assert.match(media, /ips:\n\s+excludes:\n\s+- 172\.17\.0\.0\/16/);
+});

@@ -196,6 +196,7 @@ docker compose down -v
 - [ ] 5432/6379 **not** public
 - [ ] `./scripts/sync-livekit-keys.sh` after every LiveKit secret or IP change
 - [ ] `infra/livekit.yaml` shows `use_external_ip: true` (and `node_ip` if set)
+- [ ] `infra/livekit.yaml` has `rtc.ips.excludes` with `172.17.0.0/16` (Docker's bridge is never offered to browsers; `LIVEKIT_EXCLUDE_IPS` to change)
 - [ ] External `curl http://PUBLIC_IP:3000/api/health` healthy
 - [ ] Join links show the public IP, not localhost
 
