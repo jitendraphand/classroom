@@ -53,7 +53,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useRouter } from 'next/navigation';
 import { keepShareAudio } from '@/lib/audioPolicy';
 import {
-  STUCK_RECONNECT_MS,
+  stuckReconnectMs,
+  teacherRejoinDelayMs,
+  REJOIN_TOKEN_TIMEOUT_MS,
+  tokenReusableForRejoin,
+  livekitAnswers,
   classroomReconnectPolicy,
   connectRetryDelayMs,
   isOwnStaleDuplicate,
@@ -157,7 +161,7 @@ import { TeacherMediaDemand } from './TeacherMediaDemand';
 import { ClassInfoButton } from './ClassInfoButton';
 import { FeedbackForm } from './FeedbackForm';
 import { SpotlightFloat } from './SpotlightFloat';
-import { clientConnectDelayMs, isNegotiationError } from '@/lib/joinPacingLogic';
+import { clientConnectDelayMs, isCancelledConnect, isNegotiationError } from '@/lib/joinPacingLogic';
 import {
   nextStudentVideoMode,
   parseStudentVideoMode,
@@ -4362,6 +4366,42 @@ export function ClassroomRoom({ code }: { code: string }) {
    * network, fetches a fresh token and mounts a new Room, retrying with
    * backoff until it works or the class is over.
    */
+  /** Newest token this tab holds; a teacher rejoin reconnects with it (Part G2). */
+  const tokenRef = useRef<TokenPayload | null>(null);
+  useEffect(() => {
+    if (tokenData) tokenRef.current = tokenData;
+  }, [tokenData]);
+  const tokenCheckRef = useRef(false);
+  /**
+   * Teacher rejoin without waiting on HTTP: the fresh token is fetched in the
+   * background. An ended class or a stopped sign-in still ends this tab; a
+   * good answer is kept for the next rejoin without remounting now.
+   */
+  const checkTeacherToken = useCallback(async () => {
+    if (tokenCheckRef.current) return;
+    tokenCheckRef.current = true;
+    try {
+      const res = await roomFetch(code, '/token');
+      const outcome = rejoinOutcome(res.status);
+      if (outcome === 'retry') return;
+      const body = await res.json().catch(() => ({}));
+      if (outcome === 'ended') {
+        noteClassEnded(code);
+        setClassEnded(true);
+        setTokenData(null);
+      } else if (outcome === 'stop') {
+        setError(res.status === 401 ? 'Your sign-in on this device has ended. Sign in again to go back to the class.' : body.error || 'Could not rejoin the class');
+        setTokenData(null);
+      } else if (body?.token) {
+        tokenRef.current = body as TokenPayload;
+      }
+    } catch {
+      // Network still down: the next rejoin checks again.
+    } finally {
+      tokenCheckRef.current = false;
+    }
+  }, [code]);
+
   const rejoin = useCallback(async (opts?: { connectFailures?: number }) => {
     const r = rejoinRef.current;
     if (r.running) return;
@@ -4372,7 +4412,12 @@ export function ClassroomRoom({ code }: { code: string }) {
       for (let attempt = 0; !r.unmounted; attempt++) {
         // A failed connect backs off by how many connects failed in a row (the
         // SFU is likely overloaded); other rejoins use the normal schedule.
-        const wait = failures > 0 ? connectRetryDelayMs(failures + attempt) : rejoinDelayMs(attempt);
+        // The teacher (one per class) always uses the short teacher schedule.
+        const wait = isTeacher
+          ? teacherRejoinDelayMs(attempt)
+          : failures > 0
+            ? connectRetryDelayMs(failures + attempt)
+            : rejoinDelayMs(attempt);
         await new Promise((res) => window.setTimeout(res, wait));
         if (r.unmounted) return;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -4386,9 +4431,34 @@ export function ClassroomRoom({ code }: { code: string }) {
           });
           continue;
         }
+        const held = tokenRef.current;
+        if (isTeacher && held && tokenReusableForRejoin(held.token, Date.now())) {
+          // Start the new connection only once LiveKit answers; probe again
+          // about every second until then (lib/rejoinPolicy livekitAnswers).
+          if (!(await livekitAnswers(held.url))) {
+            attempt = 0;
+            continue;
+          }
+          if (r.unmounted) return;
+          everConnectedRef.current = false;
+          setTokenData(held);
+          connectedAtRef.current = Date.now();
+          setConnKey((k) => k + 1);
+          void checkTeacherToken();
+          return;
+        }
         let res: Response | null = null;
         try {
-          res = await roomFetch(code, '/token');
+          // A request sent while the network is cut must not hang on TCP retry
+          // back-off after it returns: give up and try again (Part G2).
+          // AbortController + timer, not AbortSignal.timeout: older iPads lack it.
+          const ac = new AbortController();
+          const timer = window.setTimeout(() => ac.abort(), REJOIN_TOKEN_TIMEOUT_MS);
+          try {
+            res = await roomFetch(code, '/token', { signal: ac.signal });
+          } finally {
+            window.clearTimeout(timer);
+          }
         } catch {
           res = null;
         }
@@ -4424,7 +4494,7 @@ export function ClassroomRoom({ code }: { code: string }) {
       r.running = false;
       setRejoining(false);
     }
-  }, [code]);
+  }, [code, isTeacher, checkTeacherToken]);
 
   const onDisconnected = useCallback(
     (reason?: DisconnectReason) => {
@@ -4518,6 +4588,32 @@ export function ClassroomRoom({ code }: { code: string }) {
       }
     },
     [isTeacher, rejoin, code]
+  );
+
+  /**
+   * Stable on purpose: LiveKitRoom lists onError among its connect effect's
+   * dependencies, so a new function on each render called room.connect() again.
+   * While the room was down that started a stray connect on the old Room after
+   * every re-render (seen 13 ms after each disconnect in the Dec 9 cut tests).
+   */
+  const onRoomConnected = useCallback(() => {
+    everConnectedRef.current = true;
+    connectFailuresRef.current = 0;
+  }, []);
+  const onRoomError = useCallback(
+    (e: Error) => {
+      console.error('LiveKit', e);
+      // Our own abort of a connect (a rejoin remounting) is not a failure.
+      if (isCancelledConnect(e)) return;
+      // Join wave: the first connect (or its negotiation) timed out. Retry
+      // with a fresh token (and a fresh pacing slot) after a backoff that
+      // grows with each consecutive failure, so an overloaded SFU is not hammered.
+      if (!everConnectedRef.current && (isNegotiationError(e) || e?.name === 'ConnectionError')) {
+        connectFailuresRef.current += 1;
+        void rejoin({ connectFailures: connectFailuresRef.current });
+      }
+    },
+    [rejoin]
   );
 
   /**
@@ -4833,25 +4929,12 @@ export function ClassroomRoom({ code }: { code: string }) {
       // students' cameras. The teacher keeps auto-subscribe (sampled cameras).
       connectOptions={{ peerConnectionTimeout: 20_000, autoSubscribe: isTeacher }}
       className="h-dvh-safe overflow-hidden"
-      onConnected={() => {
-        everConnectedRef.current = true;
-        connectFailuresRef.current = 0;
-      }}
-      onError={(e) => {
-        console.error('LiveKit', e);
-        // Join wave: the first connect (or its negotiation) timed out. Retry
-        // quickly with a fresh token instead of leaving the student stuck.
-        // Retry with a fresh token (and a fresh pacing slot) after a backoff that
-        // grows with each consecutive failure, so an overloaded SFU is not hammered.
-        if (!everConnectedRef.current && (isNegotiationError(e) || e?.name === 'ConnectionError')) {
-          connectFailuresRef.current += 1;
-          void rejoin({ connectFailures: connectFailuresRef.current });
-        }
-      }}
+      onConnected={onRoomConnected}
+      onError={onRoomError}
       onDisconnected={onDisconnected}
     >
       {!isTeacher && <StudentLeaveOnPageHide />}
-      <ReconnectWatchdog onStuck={() => void rejoin()} />
+      <ReconnectWatchdog stuckMs={stuckReconnectMs(isTeacher)} onStuck={() => void rejoin()} />
       <ResumeGuard onBigDrop={() => void rejoin()} />
       {rejoining && (
         <div className="pointer-events-none fixed left-1/2 top-2 z-[80] -translate-x-1/2 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black" data-testid="rejoining">
@@ -5027,7 +5110,7 @@ function ResumeGuard({ onBigDrop }: { onBigDrop: () => void }) {
   return null;
 }
 
-function ReconnectWatchdog({ onStuck }: { onStuck: () => void }) {
+function ReconnectWatchdog({ onStuck, stuckMs }: { onStuck: () => void; stuckMs: number }) {
   const room = useRoomContext();
   const cb = useRef(onStuck);
   cb.current = onStuck;
@@ -5042,7 +5125,7 @@ function ReconnectWatchdog({ onStuck }: { onStuck: () => void }) {
         return;
       }
       since ??= Date.now();
-      if (Date.now() - since > STUCK_RECONNECT_MS) {
+      if (Date.now() - since > stuckMs) {
         since = null;
         void room.disconnect(false).catch(() => undefined);
         cb.current();
@@ -5056,7 +5139,7 @@ function ReconnectWatchdog({ onStuck }: { onStuck: () => void }) {
       window.clearInterval(iv);
       window.removeEventListener('online', onOnline);
     };
-  }, [room]);
+  }, [room, stuckMs]);
   return null;
 }
 

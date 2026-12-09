@@ -88,6 +88,18 @@ export function isNegotiationError(e: unknown): boolean {
   return name === 'NegotiationError' || /negotiat|timed out|timeout/i.test(msg);
 }
 
+/**
+ * Our own abort of a connect in progress (a rejoin unmounting the previous
+ * Room) surfaces as ConnectionError "Cancelled". It is not a failed connect:
+ * treating it as one started another rejoin, which aborted the next connect,
+ * in a loop every ~3.5 s while the network was down (Dec 9, Part G2).
+ */
+export function isCancelledConnect(e: unknown): boolean {
+  if (!e || typeof e !== 'object') return false;
+  const o = e as { reasonName?: unknown; reason?: unknown; message?: unknown };
+  return o.reasonName === 'Cancelled' || o.reason === 3 || /client initiated disconnect/i.test(String(o.message ?? ''));
+}
+
 /** Retry a publish on a negotiation timeout: up to `retries` more tries, 0.5–1.5 s apart. */
 export async function withNegotiationRetry<T>(
   run: () => Promise<T>,

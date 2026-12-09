@@ -1,4 +1,4 @@
-# Current state (as of 2026-12-08)
+# Current state (as of 2026-12-09)
 
 This is how the product works **today**, area by area, in short.
 - Deeper detail is in the topic docs linked from each section.
@@ -137,7 +137,12 @@ This is how the product works **today**, area by area, in short.
 - **Reconnects (Part G):**
   - A short drop resumes the LiveKit session. A session too big to resume (≥200 m-lines, `lib/resumeGuard`) skips the resume and rejoins straight away; LiveKit refuses resume messages over 2 MiB.
   - A rejoin restores the person's own mic and camera choice (`lib/mediaChoice`); a student's mic always comes back off.
-  - A reconnect stuck for 25 s is torn down and rejoined (`ReconnectWatchdog`).
+  - A reconnect stuck for 25 s (teacher: 15 s) is torn down and rejoined (`ReconnectWatchdog`, `lib/rejoinPolicy`).
+- **Teacher drop (Part G2):**
+  - The teacher's rejoin starts at once and retries about every second. It waits until the LiveKit server answers a plain `GET /` (`livekitAnswers`), then reconnects with the token it already holds (≥2 min left). A fresh token is fetched in the background; an ended class or a signed-out device still stops the tab.
+  - Why: after a cut, requests to the app stayed stuck behind TCP back-off and the browser's per-host limit for 20 s or more. Measured with a real cut of the teacher's traffic: 60 s cut → the students see the teacher again 6–8 s after the network returns (before: 12–30 s, sometimes never); 25–30 s cut → 6–11 s; 8 s cut → LiveKit's own resume, no rejoin.
+  - The camera stream is parked for 8 s when the class view unmounts and taken back on the next mount (same camera only; `lib/cameraPark`).
+  - `LiveKitRoom` gets stable `onError` / `onConnected` handlers: a new `onError` on every render made the library call `room.connect()` again, which restarted a dropped Room behind the rejoin's back. Our own aborted connect (`Cancelled`) is not treated as a failed connect.
 - **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
 
 ## Admin
@@ -194,5 +199,6 @@ This is how the product works **today**, area by area, in short.
 | E | TURN over TLS on 443 (opt-in config + docs, not deployed) |
 | F | A student page no longer crashes on a hand or draw signal that arrives before the roster |
 | G1 | No more track churn: student cameras stay published across page turns (server mute, not grant), phone mics stay published when muted; big sessions rejoin instead of failing a resume; a rejoin keeps the teacher's camera and mute state |
+| G2 | Teacher recovers faster: 15 s stuck limit, rejoin waits for LiveKit and reuses the held token, camera parked across the remount, stable LiveKitRoom handlers |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

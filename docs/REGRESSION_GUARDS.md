@@ -23,6 +23,8 @@ Run the checks in the sections your change touches **before** asking to merge to
 | **React dev double mount** | Dec 8 Part D: duplicate "reload" drops | Effects that send something once need a dedupe key |
 | **Unpublish / republish to pause media** | Dec 8: every page turn and phone mute published a new track; the teacher's session description passed 2 MiB and resumes failed (Part G) | Pause or mute a published track; never take a source out of a grant for page or sample changes. `tests/dec9churn.test.ts` |
 | **Class view remount on rejoin** | Dec 8–9: after a rejoin the teacher's camera came back off and a self-muted teacher came back unmuted | Media choices live in `lib/mediaChoice` (a student's mic always returns off). Test a forced rejoin in a browser. |
+| **Inline `onError` on `LiveKitRoom`** | Dec 9 Part G2: `onError` is in the library's connect-effect deps; a new function each render called `room.connect()` again and restarted a dropped Room behind the rejoin | Keep `onError`/`onConnected` stable (`useCallback`). `tests/dec9continuity.test.ts` |
+| **Testing a network drop with `setOffline`** | Dec 9: Playwright's offline mode does not cut WebRTC, so the "drop" never reached the students | Cut the teacher's traffic for real (e.g. run the teacher browser as its own Linux user and drop that user's packets with iptables) |
 | **Live room status** | Dec 8 Part D: live rooms are `WAITING`, not `LIVE` | Filter live rooms with `status: { not: 'ENDED' }` |
 
 ## Per device

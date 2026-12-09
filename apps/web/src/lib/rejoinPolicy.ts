@@ -84,6 +84,93 @@ export function isOwnStaleDuplicate(opts: { rejoining: boolean; connectedAt: num
 /** A room stuck in Reconnecting/SignalReconnecting this long is torn down and rejoined. */
 export const STUCK_RECONNECT_MS = 25_000;
 
+/**
+ * Teacher continuity (Dec 9, Part G2). There is one teacher per class, so the
+ * stampede reasons behind the student timings do not apply, and every second
+ * the teacher is away the class stops:
+ * - a stuck reconnect is torn down after 15 s, not 25 s;
+ * - the first rejoin attempt starts at once (100–300 ms), and later attempts
+ *   back off to at most 3 s, not 30 s;
+ * - a rejoin's token request gives up after 5 s. Without a limit, a request
+ *   sent while the network was cut hung on TCP retry back-off and the class
+ *   came back about 8 s after the network did (60 s cut test, Dec 9).
+ */
+export const TEACHER_STUCK_RECONNECT_MS = 15_000;
+export const TEACHER_REJOIN_MAX_DELAY_MS = 3_000;
+export const REJOIN_TOKEN_TIMEOUT_MS = 5_000;
+
+/**
+ * A teacher rejoin reconnects with the token it already holds while that token
+ * has at least this long left, instead of asking the server for a new one
+ * first. After a network cut the browser's HTTP requests to the app can stay
+ * stuck behind TCP retry back-off and the per-host connection limit for 20 s
+ * or more after the network is back (60 s cut test, Dec 9); LiveKit's own
+ * connection does not wait on them. A fresh token is still fetched in the
+ * background, so an ended class or a newer sign-in still stops this tab.
+ */
+export const TEACHER_TOKEN_REUSE_MARGIN_S = 120;
+
+/** Seconds since the epoch at which a LiveKit JWT expires, or null when unreadable. */
+export function jwtExpiry(token: string): number | null {
+  const part = token.split('.')[1];
+  if (!part) return null;
+  try {
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))) as { exp?: unknown };
+    return typeof json.exp === 'number' && Number.isFinite(json.exp) ? json.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Can this token be reused for a teacher rejoin right now? */
+export function tokenReusableForRejoin(token: string | undefined, nowMs: number, marginS = TEACHER_TOKEN_REUSE_MARGIN_S): boolean {
+  if (!token) return false;
+  const exp = jwtExpiry(token);
+  return exp != null && exp - nowMs / 1000 > marginS;
+}
+
+/**
+ * Does the LiveKit server answer right now? A plain GET to its root (LiveKit
+ * replies "OK"); opaque (no-cors) is enough, only reaching it matters. A
+ * teacher rejoin waits for this before it starts a new connection: a connect
+ * begun while the network is cut sits in TCP retry back-off and could take
+ * 15 s or more after the network is back (Dec 9 cut tests).
+ */
+export const LIVEKIT_PROBE_TIMEOUT_MS = 2_500;
+export function livekitProbeUrl(wsUrl: string): string | null {
+  try {
+    const u = new URL(wsUrl.replace(/^ws(s?):/i, 'http$1:'));
+    return `${u.origin}/`;
+  } catch {
+    return null;
+  }
+}
+export async function livekitAnswers(wsUrl: string, timeoutMs = LIVEKIT_PROBE_TIMEOUT_MS): Promise<boolean> {
+  const url = livekitProbeUrl(wsUrl);
+  if (!url) return true; // cannot tell: do not block the rejoin
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    await fetch(url, { mode: 'no-cors', cache: 'no-store', signal: ac.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function stuckReconnectMs(isTeacher: boolean): number {
+  return isTeacher ? TEACHER_STUCK_RECONNECT_MS : STUCK_RECONNECT_MS;
+}
+
+export function teacherRejoinDelayMs(attempt: number, rand: () => number = Math.random): number {
+  if (attempt <= 0) return Math.round(100 + rand() * 200);
+  const base = Math.min(TEACHER_REJOIN_MAX_DELAY_MS, 500 * 2 ** Math.min(8, attempt));
+  return Math.round(base * (0.75 + rand() * 0.5));
+}
+
 /** HTTP status from /token → what to do. */
 export function rejoinOutcome(status: number): 'ok' | 'ended' | 'stop' | 'retry' {
   if (status >= 200 && status < 300) return 'ok';

@@ -5,6 +5,7 @@
  * student in the visible sample with the panel shown) and microphone,
  * following the SFU grant. (Split out of ClassroomRoom.tsx.)
  */
+import { parkCamera, takeParkedCamera } from '@/lib/cameraPark';
 import { useLocalParticipant, useRoomContext } from '@livekit/components-react';
 import {
   Track,
@@ -211,6 +212,16 @@ export function SelectivePublisher({
   const camChoiceKey = choiceKey(useCameraChoice());
   const openedChoiceRef = useRef('');
 
+  // Set before the camera effect's cleanup runs on unmount (effects clean up
+  // in order), so that cleanup can park the camera for a rejoin.
+  const unmountingRef = useRef(false);
+  useEffect(() => {
+    unmountingRef.current = false;
+    return () => {
+      unmountingRef.current = true;
+    };
+  }, []);
+
   // Camera capture (separate from microphone so denying one never blocks the other).
   useEffect(() => {
     let cancelled = false;
@@ -239,59 +250,65 @@ export function SelectivePublisher({
         return;
       }
 
-      // iPhone / iPad Safari rejects getUserMedia in the background: wait until visible.
-      // Computers open it at once (share toolbar while the class tab is hidden, #113).
-      if (waitForVisibleNow()) return;
+      // Rejoin: take back the camera the previous mount parked (lib/cameraPark).
+      stream = takeParkedCamera(camChoiceKey);
+      if (stream) openedChoiceRef.current = camChoiceKey;
 
-      const secure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
-      const hasDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
-      const pre = await queryMediaPermission('camera');
-      if (cancelled) return;
-      if (!secure || !hasDevices) {
-        setLocalCamStream(null);
-        onCameraErrorRef.current?.(cameraErrorMessage(null));
-        onCameraIssueRef.current?.(
-          buildMediaIssue({ media: 'camera', permState: pre.state, secureContext: secure, hasMediaDevices: hasDevices })
-        );
-        return;
-      }
-      if (pre.state === 'denied') {
-        setLocalCamStream(null);
-        onCameraErrorRef.current?.(cameraErrorMessage({ name: 'NotAllowedError' }));
-        onCameraIssueRef.current?.(buildMediaIssue({ media: 'camera', permState: 'denied' }));
-        return;
-      }
+      if (!stream) {
+        // iPhone / iPad Safari rejects getUserMedia in the background: wait until visible.
+        // Computers open it at once (share toolbar while the class tab is hidden, #113).
+        if (waitForVisibleNow()) return;
 
-      try {
-        const base = cameraProfile(isTeacher).capture as MediaTrackConstraints;
-        const choice = getCameraChoice();
-        try {
-          stream = await withPermissionPrompt(() =>
-            navigator.mediaDevices.getUserMedia({ video: cameraConstraints(base, choice), audio: false })
-          );
-        } catch (e) {
-          // The chosen camera is gone (unplugged): fall back to the default one.
-          if (!choice || (e as { name?: string })?.name !== 'OverconstrainedError') throw e;
-          stream = await withPermissionPrompt(() => navigator.mediaDevices.getUserMedia({ video: base, audio: false }));
-        }
-        openedChoiceRef.current = camChoiceKey;
-      } catch (deviceErr) {
-        console.warn('camera unavailable', deviceErr);
-        if (!cancelled) {
+        const secure = typeof window === 'undefined' ? true : window.isSecureContext !== false;
+        const hasDevices = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+        const pre = await queryMediaPermission('camera');
+        if (cancelled) return;
+        if (!secure || !hasDevices) {
           setLocalCamStream(null);
-          const post = await queryMediaPermission('camera');
-          onCameraErrorRef.current?.(cameraErrorMessage(deviceErr));
+          onCameraErrorRef.current?.(cameraErrorMessage(null));
           onCameraIssueRef.current?.(
-            buildMediaIssue({
-              media: 'camera',
-              err: deviceErr,
-              permState: post.state === 'unknown' ? pre.state : post.state,
-              secureContext: secure,
-              hasMediaDevices: hasDevices,
-            })
+            buildMediaIssue({ media: 'camera', permState: pre.state, secureContext: secure, hasMediaDevices: hasDevices })
           );
+          return;
         }
-        return;
+        if (pre.state === 'denied') {
+          setLocalCamStream(null);
+          onCameraErrorRef.current?.(cameraErrorMessage({ name: 'NotAllowedError' }));
+          onCameraIssueRef.current?.(buildMediaIssue({ media: 'camera', permState: 'denied' }));
+          return;
+        }
+
+        try {
+          const base = cameraProfile(isTeacher).capture as MediaTrackConstraints;
+          const choice = getCameraChoice();
+          try {
+            stream = await withPermissionPrompt(() =>
+              navigator.mediaDevices.getUserMedia({ video: cameraConstraints(base, choice), audio: false })
+            );
+          } catch (e) {
+            // The chosen camera is gone (unplugged): fall back to the default one.
+            if (!choice || (e as { name?: string })?.name !== 'OverconstrainedError') throw e;
+            stream = await withPermissionPrompt(() => navigator.mediaDevices.getUserMedia({ video: base, audio: false }));
+          }
+          openedChoiceRef.current = camChoiceKey;
+        } catch (deviceErr) {
+          console.warn('camera unavailable', deviceErr);
+          if (!cancelled) {
+            setLocalCamStream(null);
+            const post = await queryMediaPermission('camera');
+            onCameraErrorRef.current?.(cameraErrorMessage(deviceErr));
+            onCameraIssueRef.current?.(
+              buildMediaIssue({
+                media: 'camera',
+                err: deviceErr,
+                permState: post.state === 'unknown' ? pre.state : post.state,
+                secureContext: secure,
+                hasMediaDevices: hasDevices,
+              })
+            );
+          }
+          return;
+        }
       }
       if (cancelled) {
         stream.getTracks().forEach((t) => t.stop());
@@ -328,7 +345,13 @@ export function SelectivePublisher({
     return () => {
       cancelled = true;
       if (recoverTimer) window.clearTimeout(recoverTimer);
-      stream?.getTracks().forEach((t) => t.stop());
+      // Unmounting with the camera still wanted (a rejoin): park it briefly
+      // for the next mount instead of closing the device.
+      if (stream && unmountingRef.current && camDesiredRef.current && camNeededRef.current) {
+        parkCamera(stream, openedChoiceRef.current);
+      } else {
+        stream?.getTracks().forEach((t) => t.stop());
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camDesired, camDeviceNeeded, camRetryTick, camRecoveryTick, camChoiceKey]);
