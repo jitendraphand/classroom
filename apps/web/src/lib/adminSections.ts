@@ -40,12 +40,14 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { href: '/admin/system/years', title: 'Academic years', body: 'Year labels such as 2026-27, stored on every class.', view: ['manageSchool'] },
   { href: '/admin/system/settings', title: 'Class size and microphones', body: 'Optional limits. Leave them empty for no limit.', view: ['manageSchool'] },
   { href: '/admin/system/media', title: 'Microphone and camera problems', body: 'Anonymous reports of blocked microphones and cameras, by device and browser.', view: ['manageSchool'] },
+  { href: '/admin/system/connection-logs', title: 'Connection logs', body: 'What each teacher\'s and student\'s class page saw (network, device, mic and camera, failures), last 5 days. Full administrators only.', view: 'SYSTEM' },
   { href: '/admin/system/admins', title: 'Sub-administrators', body: 'Create another administrator with every privilege except managing admin accounts, or give staff a smaller set of permissions.', view: 'SYSTEM' },
 ];
 
 /** Per-page needs where a page is stricter than its section (Settings children). */
 const PAGE_VIEW: { prefix: string; view: Need }[] = [
   { prefix: '/admin/system/admins', view: 'SYSTEM' },
+  { prefix: '/admin/system/connection-logs', view: 'SYSTEM' },
   { prefix: '/admin/system/years', view: ['manageSchool'] },
   { prefix: '/admin/system/settings', view: ['manageSchool'] },
   { prefix: '/admin/system/media', view: ['manageSchool'] },

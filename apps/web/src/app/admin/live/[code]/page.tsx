@@ -7,7 +7,7 @@ import { RoomEvent, Track, VideoQuality, type RemoteParticipant, type RemoteTrac
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AdminShell } from '@/components/admin/AdminShell';
+import { AdminShell, useAdminMe } from '@/components/admin/AdminShell';
 import { EndClassDialog, requestAdminEndClass } from '@/components/admin/EndClassDialog';
 import { StaffTalkControls } from '@/components/admin/StaffTalkControls';
 import { Button } from '@/components/ui/Button';
@@ -71,6 +71,7 @@ export default function AdminObservePage() {
 }
 
 function Observer({ code }: { code: string }) {
+  const me = useAdminMe();
   const [info, setInfo] = useState<{ class: LiveClass; students: Student[] } | null>(null);
   const [ended, setEnded] = useState(false);
   const [error, setError] = useState('');
@@ -384,6 +385,15 @@ function Observer({ code }: { code: string }) {
             <div className="mt-2">
               <TeacherDropList drops={c.teacherDrops} />
             </div>
+          )}
+          {me?.kind === 'SYSTEM' && (
+            <Link
+              data-testid="live-connection-logs"
+              href={`/admin/system/connection-logs?class=${encodeURIComponent(code)}`}
+              className="mt-1 inline-block text-xs text-brand-300 hover:underline"
+            >
+              Connection logs for this class
+            </Link>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -202,6 +202,7 @@ This is how the product works **today**, area by area, in short.
   - Never stored: chat, audio, video, page text, names, IP addresses, device IDs or labels, error messages (error class names only). Students are stored by their Student row (`who`); the admin page shows the school ID. Values are flat numbers, booleans or short codes; anything else is dropped on the device and again on the server.
   - Caps: 200 events per person per 10 min on the device (the rest counted as `dropped`), 40 events and 24 KB per post, 12 posts per minute per person.
   - Deleted after 5 days (`CLIENT_LOG_RETENTION_DAYS`, minimum 1) by the retention sweep, which now runs hourly (it was every 6 h).
+  - Reading (J2): **Settings → Connection logs** (`/admin/system/connection-logs`, `GET /api/admin/client-logs`), full (system) administrators only: sub-admins never see the card and the API answers 403. Search by school ID, teacher name or email, or class code; people are listed with most problems first; a person's timeline (newest 3,000 events, grouped by class) reads as plain sentences with problems in amber and a "Problems only" filter. Students appear as "Student <school ID>" with grade, division and campus, never by name. The Live view links to the class's logs for full admins.
 
 ## On the work branch, not yet on `main` (Dec 8)
 
@@ -221,5 +222,6 @@ This is how the product works **today**, area by area, in short.
 | H | A student whose connect fails 5 times in a row stops retrying and sees what to try (another network or browser), with Try again |
 | I | LiveKit config: Docker's bridge address is no longer offered to browsers (needs a key sync and LiveKit restart on the server) |
 | J1 | Connection logs collected from teachers' and students' class pages, kept 5 days (admin page in J2) |
+| J2 | Settings → Connection logs: search and per-person timeline, full admins only |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

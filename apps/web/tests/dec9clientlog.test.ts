@@ -95,3 +95,42 @@ test('Part J: the class page logs connection, media intent vs outcome and retrie
   assert.match(src('components/classroom/SelectivePublisher.tsx'), /phase: 'fail', dev: 'cam'/);
   assert.match(tel, /getICEConnectionState/);
 });
+
+import { describeClientLog, isClientLogProblem } from '../src/lib/clientLogLogic';
+import { allowed, pageAccess, visibleSettingsItems } from '../src/lib/adminSections';
+
+test('Part J2: problems are flagged, normal events are not', () => {
+  assert.equal(isClientLogProblem('connfail', { err: 'ConnectionError' }), true);
+  assert.equal(isClientLogProblem('perm', { dev: 'camera', state: 'denied' }), true);
+  assert.equal(isClientLogProblem('perm', { dev: 'camera', state: 'granted' }), false);
+  assert.equal(isClientLogProblem('media', { phase: 'fail', dev: 'cam' }), true);
+  assert.equal(isClientLogProblem('media', { phase: 'got', dev: 'camera' }), false);
+  assert.equal(isClientLogProblem('disc', { reason: 'CLIENT_INITIATED' }), false);
+  assert.equal(isClientLogProblem('disc', { reason: 'SIGNAL_CLOSE' }), true);
+  assert.equal(isClientLogProblem('quality', { q: 'poor' }), true);
+  assert.equal(isClientLogProblem('netlevel', { from: 0, to: 1 }), true);
+  assert.equal(isClientLogProblem('netlevel', { from: 2, to: 1 }), false);
+});
+
+test('Part J2: every kind reads as a plain sentence', () => {
+  assert.equal(describeClientLog('perm', { dev: 'microphone', state: 'denied' }), 'Microphone permission: denied');
+  assert.equal(describeClientLog('media', { phase: 'want', mic: true, cam: false }), 'Asked for mic on, camera off');
+  assert.equal(describeClientLog('media', { phase: 'got', dev: 'camera', how: 'publish' }), 'camera started');
+  assert.equal(describeClientLog('media', { phase: 'fail', dev: 'cam', step: 'open', err: 'NotReadableError' }), 'cam failed at open: NotReadableError');
+  assert.match(describeClientLog('connfail', { err: 'ConnectionError', n: 3 }), /3 in a row/);
+  assert.match(describeClientLog('cantconnect', { n: 5 }), /after 5 failed connects/);
+});
+
+test('Part J2: connection logs are for full (system) administrators only', () => {
+  const allPrivs = { manageTeachers: true, schedule: true, monitorLive: true, viewReports: true, manageSchool: true, speakInClass: true };
+  assert.ok(visibleSettingsItems(allPrivs as never, 'SYSTEM').some((i) => i.href === '/admin/system/connection-logs'));
+  assert.ok(!visibleSettingsItems(allPrivs as never, 'SUB').some((i) => i.href === '/admin/system/connection-logs'));
+  assert.equal(allowed('SYSTEM', allPrivs as never, 'SUB'), false);
+  assert.deepEqual(pageAccess('/admin/system/connection-logs', allPrivs as never, 'SUB'), { ok: false, needs: 'System administrator' });
+  assert.deepEqual(pageAccess('/admin/system/connection-logs', {} as never, 'SYSTEM'), { ok: true });
+  assert.match(src('app/api/admin/client-logs/route.ts'), /requireAdminApi\('SYSTEM'\)/);
+  // Students are labelled by school ID, never by name.
+  const q = src('lib/clientLogQuery.ts');
+  assert.match(q, /label: `Student \$\{s\.externalId\}`/);
+  assert.doesNotMatch(q, /student\.findMany\(\{[^}]*select: \{[^}]*name: true/);
+});

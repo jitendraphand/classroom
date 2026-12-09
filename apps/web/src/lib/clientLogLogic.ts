@@ -124,3 +124,90 @@ export function clientLogRetentionDays(env: Record<string, string | undefined> =
   const n = Number(raw);
   return raw && Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 5;
 }
+
+// ---------------------------------------------------------------- admin view (J2)
+
+type D = Record<string, unknown> | null | undefined;
+const str = (v: unknown) => (v == null ? '' : String(v));
+
+/** Events an admin should notice first (shown in amber, counted per person). */
+export function isClientLogProblem(kind: string, d: D): boolean {
+  switch (kind) {
+    case 'connfail':
+    case 'cantconnect':
+    case 'gum':
+    case 'dropped':
+      return true;
+    case 'disc':
+      return !['CLIENT_INITIATED', 'none', 'ROOM_DELETED'].includes(str(d?.reason));
+    case 'media':
+      return d?.phase === 'fail';
+    case 'quality':
+      return d?.q === 'poor' || d?.q === 'lost';
+    case 'perm':
+      return d?.state === 'denied';
+    case 'online':
+      return d?.on === false;
+    case 'reconn':
+      return d?.phase === 'media' || d?.phase === 'signal' || (d?.phase === 'ice' && (d?.pub === 'failed' || d?.sub === 'failed'));
+    case 'netlevel':
+      return Number(d?.to) > Number(d?.from);
+    default:
+      return false;
+  }
+}
+
+/** One plain-English line per event for the admin timeline. */
+export function describeClientLog(kind: string, d: D): string {
+  switch (kind) {
+    case 'device':
+      return `${str(d?.browser)} on ${str(d?.os)}${d?.mobile ? ' (phone/tablet)' : ''}, ${str(d?.cores)} cores, ${Number(d?.mem) > 0 ? `${str(d?.mem)} GB` : 'memory unknown'}, screen ${str(d?.sw)}×${str(d?.sh)}`;
+    case 'net':
+      if (d?.api === false) return `Network: ${d?.online ? 'online' : 'offline'} (type not reported by this browser)`;
+      return `Network: ${str(d?.type) || 'type unknown'}, ${str(d?.eff) || '?'}, ~${str(d?.down)} Mbit/s, RTT ~${str(d?.rtt)} ms${d?.save ? ', data saver on' : ''}`;
+    case 'online':
+      return d?.on ? 'Device back online' : 'Device went offline';
+    case 'perm':
+      return `${d?.dev === 'microphone' ? 'Microphone' : 'Camera'} permission: ${str(d?.state)}`;
+    case 'conn':
+      return `Connection: ${str(d?.state)}`;
+    case 'disc':
+      return `Disconnected (${str(d?.reason)})`;
+    case 'reconn':
+      if (d?.phase === 'ice') return `ICE: send ${str(d?.pub)}, receive ${str(d?.sub)}`;
+      if (d?.phase === 'done') return 'Reconnected';
+      return `Reconnecting (${str(d?.phase)})`;
+    case 'quality':
+      return `Connection quality: ${str(d?.q)}`;
+    case 'media': {
+      if (d?.phase === 'want') {
+        const parts = (['mic', 'cam', 'screen'] as const)
+          .filter((k) => d && k in d)
+          .map((k) => `${k === 'cam' ? 'camera' : k === 'mic' ? 'mic' : 'screen share'} ${d?.[k] ? 'on' : 'off'}`);
+        return `Asked for ${parts.join(', ')}`;
+      }
+      if (d?.phase === 'got') {
+        const how: Record<string, string> = { publish: 'started', unpublish: 'stopped', mute: 'muted', unmute: 'unmuted' };
+        return `${str(d?.dev)} ${how[str(d?.how)] ?? str(d?.how)}`;
+      }
+      if (d?.phase === 'fail') return `${str(d?.dev)} failed at ${str(d?.step)}: ${str(d?.err)}`;
+      return `${str(d?.dev)} ${d?.on ? 'on' : 'off'}: ${d?.ok ? 'ok' : str(d?.err)}`;
+    }
+    case 'gum':
+      return `Could not open camera or microphone: ${str(d?.err)}`;
+    case 'connfail':
+      return `Connect failed (${str(d?.err)}), ${str(d?.n)} in a row`;
+    case 'retry':
+      return `Rejoining: attempt ${Number(d?.attempt) + 1}, waited ${Math.round(Number(d?.wait) / 100) / 10} s${d?.online === false ? ', device offline' : ''}`;
+    case 'cantconnect':
+      return `Stopped retrying after ${str(d?.n)} failed connects ("can't connect" screen shown)`;
+    case 'netlevel':
+      return `Slow-network level ${str(d?.from)} → ${str(d?.to)}${d?.why ? ` (${str(d?.why)})` : ''}`;
+    case 'hidden':
+      return d?.on ? 'Class page hidden (other tab or app)' : 'Class page visible again';
+    case 'dropped':
+      return `${str(d?.n)} events not logged (too many in 10 minutes)`;
+    default:
+      return kind;
+  }
+}
