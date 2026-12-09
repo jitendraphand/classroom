@@ -81,6 +81,11 @@ if [[ -z "${TURN443:-}" ]]; then
   TURN443="$(grep -E '^TURN443=' "$ENV_FILE" | tail -1 | cut -d= -f2- || true)"
 fi
 TURN443="${TURN443:-0}"
+if [[ "$TURN443" != "0" && "$TURN443" != "1" ]]; then
+  echo "TURN443 must be 1 (on) or 0 (off)" >&2
+  exit 1
+fi
+TURN_COMPOSE_FILE="docker-compose.yml:docker-compose.turn443.yml"
 TURN_GLOBAL=""
 TURN_SITES=""
 if [[ "$TURN443" == "1" ]]; then
@@ -90,6 +95,18 @@ if [[ "$TURN443" == "1" ]]; then
   TURN_DOMAIN="${TURN_DOMAIN:-turn.${DOMAIN}}"
   upsert TURN443 1
   upsert TURN_DOMAIN "$TURN_DOMAIN"
+  # Every `docker compose` command in this folder now includes the overlay
+  # (Caddy with the layer4 plugin). Without it the stock Caddy would refuse
+  # this Caddyfile and the site would go down.
+  upsert COMPOSE_FILE "$TURN_COMPOSE_FILE"
+  if command -v getent >/dev/null 2>&1; then
+    turn_ip="$(getent ahostsv4 "$TURN_DOMAIN" 2>/dev/null | awk '{print $1; exit}' || true)"
+    if [[ -z "$turn_ip" ]]; then
+      echo "Warning: ${TURN_DOMAIN} does not resolve yet. Add DNS ${TURN_DOMAIN} → ${PUBLIC_IP} before starting (Let's Encrypt needs it)." >&2
+    elif [[ "$turn_ip" != "$PUBLIC_IP" ]]; then
+      echo "Warning: ${TURN_DOMAIN} resolves to ${turn_ip}, expected ${PUBLIC_IP}." >&2
+    fi
+  fi
   TURN_GLOBAL="
 	# TURN over TLS on 443 (TURN443=1, docs/TURN-443.md). Needs the Caddy image
 	# with the layer4 plugin (docker-compose.turn443.yml). layer4 owns :443:
@@ -142,6 +159,12 @@ ${TURN_DOMAIN} {
 }"
 else
   upsert TURN443 0
+  # Drop the overlay we added (leave any COMPOSE_FILE the admin set by hand).
+  if grep -qx "COMPOSE_FILE=${TURN_COMPOSE_FILE}" "$ENV_FILE"; then
+    ( umask 077; grep -vx "COMPOSE_FILE=${TURN_COMPOSE_FILE}" "$ENV_FILE" > "$ENV_FILE.tmp" )
+    mv "$ENV_FILE.tmp" "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+  fi
 fi
 
 EMAIL_LINE="# email admin@example.com  # set ACME_EMAIL=… when running configure-domain-tls.sh"
@@ -160,7 +183,8 @@ cat > "$CADDYFILE" << CADDY
 # Bring up with TLS profile:
 #   docker compose --profile tls up --build -d
 #
-# Firewall: open 80/tcp, 443/tcp, 7881/tcp, 50000–60000/udp, and for TURN 5349/tcp + 3478/udp.
+# Firewall: open 80/tcp, 443/tcp, 7881/tcp, 50000–60000/udp; with TURN443 also 3478/udp
+# (keep 5349/tcp closed: Caddy reaches LiveKit's TURN on loopback).
 # Do NOT expose 3000 or 7880 publicly when using Caddy (signaling via WSS on livekit host).
 # Media (WebRTC UDP/TCP) stays direct to LiveKit — Caddy cannot terminate UDP.
 
@@ -254,13 +278,13 @@ echo
 echo "DNS (required for Let's Encrypt):"
 echo "  ${DOMAIN}         → ${PUBLIC_IP}  (A or AAAA)"
 echo "  ${LIVEKIT_HOST}   → ${PUBLIC_IP}  (A or AAAA)"
+[[ "$TURN443" == "1" ]] && echo "  ${TURN_DOMAIN}   → ${PUBLIC_IP}  (A or AAAA)"
 echo
 echo "Next:"
+echo "  docker compose --profile tls up --build -d"
 if [[ "$TURN443" == "1" ]]; then
-  echo "  docker compose -f docker-compose.yml -f docker-compose.turn443.yml --profile tls up --build -d"
-  echo "  (TURN over TLS on 443: DNS ${TURN_DOMAIN} → ${PUBLIC_IP} too; see docs/TURN-443.md)"
-else
-  echo "  docker compose --profile tls up --build -d"
+  echo "  (TURN over TLS on 443: COMPOSE_FILE in .env adds docker-compose.turn443.yml to every"
+  echo "   docker compose command here. DNS ${TURN_DOMAIN} → ${PUBLIC_IP} too. Then: ./scripts/check-turn443.sh)"
 fi
 echo
 echo "Firewall reminder (with Caddy):"

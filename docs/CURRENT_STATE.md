@@ -153,6 +153,8 @@ This is how the product works **today**, area by area, in short.
   - Measured with the teacher's upload throttled: 250 kbit/s → level 1 after 9 s, level 2 after 17 s, back to normal ~1 min after the throttle ends; 80 kbit/s → level 3 after 24 s, one relapse to level 2 on the way back.
 - **Whiteboard while the teacher is offline (Part G5):** a board change that cannot be sent is kept, not dropped (before: retried for 1.6 s, then lost). The board is marked as owed and sent whole (every queued change, in order) as soon as the connection is up, including after a rejoin, whose first snapshots used to give up before the new connection was ready. The server's stored copy is refreshed at the same time. The teacher sees "You are offline. Keep writing…" on the board. Measured with real cuts: 10 s and 40 s → all strokes drawn during the cut reach the student ~3 s after the network returns.
 - **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
+  - Turning it on is one script run: `TURN443=1 ./scripts/configure-domain-tls.sh` writes the TURN block, the layer4 Caddyfile and `COMPOSE_FILE=docker-compose.yml:docker-compose.turn443.yml` into `.env`, so a plain `docker compose up` uses the layer4 Caddy image. `TURN443=0` removes all three, but leaves a `COMPOSE_FILE` the admin set by hand.
+  - `scripts/check-turn443.sh` is read-only. After start-up it checks the config, DNS and the certificate, and sends a real STUN request over TLS on 443 to prove LiveKit's TURN answers there, not the website. It also checks UDP 3478, the website, and LiveKit signalling.
 
 ## Admin
 
