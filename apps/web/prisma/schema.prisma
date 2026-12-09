@@ -507,3 +507,25 @@ model SchoolSetting {
   maxStudentsPerClass Int?
   updatedAt           DateTime @updatedAt
 }
+
+/// Part J (Dec 9): connection log events from teachers' and students' browsers
+/// (lib/clientLogLogic). Technical facts only, no names or content. Deleted
+/// after CLIENT_LOG_RETENTION_DAYS (default 5) by lib/retention. Full admins only.
+model ClientLog {
+  id             BigInt   @id @default(autoincrement())
+  createdAt      DateTime @default(now())
+  /// Client event time (clamped to the server clock ±10 min).
+  at             DateTime
+  roomCode       String
+  classSessionId String?
+  /// TEACHER or STUDENT
+  role           String
+  /// Teacher.id, Student.id, or "p:<Participant.id>" for a student without a Student row.
+  who            String
+  kind           String
+  data           Json?
+
+  @@index([who, at])
+  @@index([roomCode, at])
+  @@index([createdAt])
+}

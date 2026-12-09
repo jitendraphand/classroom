@@ -14,8 +14,10 @@
  */
 import { prisma } from './db';
 import { runIfLeader } from './leaderLock';
+import { pruneClientLogs } from './clientLogStore';
 
-const EVERY_MS = 6 * 60 * 60 * 1000;
+/** Hourly, so connection logs (Part J) never stay much past their 5 days. */
+const EVERY_MS = 60 * 60 * 1000;
 const BATCH = 2_000;
 
 export function participantRetentionDays(env: Record<string, string | undefined> = process.env): number {
@@ -66,6 +68,8 @@ export function startRetentionJob() {
       if (n) console.log(`[retention] removed ${n} old participant row(s)`);
       const m = await pruneEndedChat();
       if (m) console.log(`[retention] removed ${m} chat message(s) of ended classes`);
+      const c = await pruneClientLogs();
+      if (c) console.log(`[retention] removed ${c} connection log event(s)`);
     }).catch((e) => console.error('[retention]', e instanceof Error ? e.message : e));
   };
   const first = setTimeout(tick, 5 * 60_000);

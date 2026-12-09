@@ -125,6 +125,7 @@ browser sends them, so the apps' own HTTP clients pass as non-browser callers.
 | `/messages` (+ `/messages/stream`) | chat history and sending |
 | `/whiteboard`, `/whiteboard/asset`, `/draw` | board on/off, snapshots, board pictures, student drawing permission |
 | `/end`, `/leave` | end the class / leave it running |
+| `POST /api/rooms/<code>/client-log` `{e: [{t, k, d?}]}` | Part J connection log (teacher or admitted student; who comes from the session). ≤40 events, ≤24 KB, 12 posts/min per person. `k` is one of the kinds in `lib/clientLogLogic`; `d` holds at most 10 flat keys of numbers, booleans or short codes (no free text). Unknown kinds and values are dropped. Optional for the Android and Windows apps |
 | `GET /api/desktop/windows` | Windows app: latest/minimum version and download link |
 | `GET /api/desktop/android` | Android app: same, from `ANDROID_APP_LATEST`, `_MINIMUM`, `_URL` |
 

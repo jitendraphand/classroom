@@ -1,4 +1,5 @@
 'use client';
+import { clog, errorName } from '@/lib/clientLog';
 
 /**
  * Publishes this participant's camera (only while allowed: teacher, or a
@@ -293,6 +294,7 @@ export function SelectivePublisher({
           openedChoiceRef.current = camChoiceKey;
         } catch (deviceErr) {
           console.warn('camera unavailable', deviceErr);
+        clog('media', { phase: 'fail', dev: 'cam', step: 'open', err: errorName(deviceErr) });
           if (!cancelled) {
             setLocalCamStream(null);
             const post = await queryMediaPermission('camera');
@@ -517,6 +519,7 @@ export function SelectivePublisher({
         });
       } catch (e) {
         console.warn('publish video', e);
+        clog('media', { phase: 'fail', dev: 'cam', step: 'publish', err: errorName(e) });
         await unpublishThenStop(participant, track);
         return;
       }
@@ -546,6 +549,7 @@ export function SelectivePublisher({
       else if (!send && !track.isUpstreamPaused) await track.pauseUpstream();
     } catch (e) {
       console.warn('camera on demand', e);
+        clog('media', { phase: 'fail', dev: 'cam', step: 'open', err: errorName(e) });
     }
   };
   useEffect(() => {
@@ -745,6 +749,7 @@ export function SelectivePublisher({
           );
         } catch (e) {
           console.warn('mic', e);
+        clog('media', { phase: 'fail', dev: 'mic', step: 'publish', err: errorName(e) });
           if (!cancelled) {
             const post = await queryMediaPermission('microphone');
             onMicIssueRef.current?.(
@@ -777,6 +782,7 @@ export function SelectivePublisher({
         if (mine && !cancelled) watchMicSend(mine, unmuteAtRef.current || performance.now());
       } catch (e) {
         console.warn('mic unmute', e);
+        clog('media', { phase: 'fail', dev: 'mic', step: 'unmute', err: errorName(e) });
         // A released mic that cannot re-open in place: publish a fresh one.
         const mine = micTrackRef.current;
         if (mine && releasedMics.has(mine) && !cancelled) {

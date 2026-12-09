@@ -165,6 +165,8 @@ import { ClassInfoButton } from './ClassInfoButton';
 import { FeedbackForm } from './FeedbackForm';
 import { SpotlightFloat } from './SpotlightFloat';
 import { clientConnectDelayMs, isCancelledConnect, isNegotiationError } from '@/lib/joinPacingLogic';
+import { clog, errorName, startClientLog, stopClientLog } from '@/lib/clientLog';
+import { ClientTelemetry } from './ClientTelemetry';
 import {
   nextStudentVideoMode,
   parseStudentVideoMode,
@@ -1035,8 +1037,12 @@ function RoomInner({
   const [camOn, setCamOn] = useState(startMedia.cam);
   useEffect(() => {
     rememberMediaChoice(code, { mic: micOn, cam: camOn });
+    clog('media', { phase: 'want', mic: micOn, cam: camOn });
   }, [code, micOn, camOn]);
   const [screenOn, setScreenOn] = useState(false);
+  useEffect(() => {
+    clog('media', { phase: 'want', screen: screenOn });
+  }, [screenOn]);
   // Slide snapshots for students in "Audio only" (lib/slideSnapshot).
   useShareSnapshots({ room, code, active: isTeacher && screenOn });
   const [chatUnread, setChatUnread] = useState(0);
@@ -1988,6 +1994,7 @@ function RoomInner({
       const controls = await controlsPromise.catch(() => null);
       controls?.close();
       console.warn('screen share', e);
+      clog('media', { phase: 'fail', dev: 'screen', step: 'publish', err: errorName(e) });
       setScreenOn(false);
       setHudNotice(screenShareErrorMessage(e));
       return;
@@ -2209,6 +2216,7 @@ function RoomInner({
       shareSurfaceRef.current = '';
       setShareSurface('');
       console.warn('screen share', e);
+      clog('media', { phase: 'fail', dev: 'screen', step: 'publish', err: errorName(e) });
       setScreenOn(false);
       setHudNotice(screenShareErrorMessage(e));
       return;
@@ -4334,6 +4342,17 @@ export function ClassroomRoom({ code }: { code: string }) {
    * - 'session': this browser's staff session was replaced or revoked.
    * Rendering the notice unmounts LiveKitRoom, which disconnects it.
    */
+  /** Part J: start the connection log once we know who this tab is. */
+  const logRoleRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!tokenData) return;
+    const role = isTeacher ? 'teacher' : 'student';
+    if (logRoleRef.current === role) return;
+    logRoleRef.current = role;
+    startClientLog(code, role);
+  }, [code, isTeacher, tokenData]);
+  useEffect(() => () => stopClientLog(), []);
+
   const [handoff, setHandoff] = useState<null | 'device' | 'session'>(null);
   const [takingBack, setTakingBack] = useState(false);
 
@@ -4424,6 +4443,7 @@ export function ClassroomRoom({ code }: { code: string }) {
           : failures > 0
             ? connectRetryDelayMs(failures + attempt)
             : rejoinDelayMs(attempt);
+        clog('retry', { attempt, failures, wait: Math.round(wait), online: navigator.onLine });
         await new Promise((res) => window.setTimeout(res, wait));
         if (r.unmounted) return;
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -4616,9 +4636,11 @@ export function ClassroomRoom({ code }: { code: string }) {
       // grows with each consecutive failure, so an overloaded SFU is not hammered.
       if (!everConnectedRef.current && (isNegotiationError(e) || e?.name === 'ConnectionError')) {
         connectFailuresRef.current += 1;
+        clog('connfail', { err: e?.name ?? 'Error', n: connectFailuresRef.current, neg: isNegotiationError(e) });
         if (stopRetrying(isTeacher, connectFailuresRef.current)) {
           // Part H: stop hitting the SFU; show what to try (cantConnect screen).
           console.warn('connect failed', connectFailuresRef.current, 'times in a row; stopped retrying');
+          clog('cantconnect', { n: connectFailuresRef.current });
           setCantConnect(true);
           setTokenData(null);
           return;
@@ -4979,6 +5001,7 @@ export function ClassroomRoom({ code }: { code: string }) {
       {!isTeacher && <StudentLeaveOnPageHide />}
       <ReconnectWatchdog stuckMs={stuckReconnectMs(isTeacher)} onStuck={() => void rejoin()} />
       <ResumeGuard onBigDrop={() => void rejoin()} />
+      <ClientTelemetry />
       {isTeacher && <TeacherPulse />}
       {isTeacher && <TeacherNetGuard />}
       {rejoining && (

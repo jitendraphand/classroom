@@ -197,6 +197,11 @@ This is how the product works **today**, area by area, in short.
 - **ICE addresses (Part I):** LiveKit never offers Docker's bridge address (172.17.0.1) to browsers: `rtc.ips.excludes` in the generated `infra/livekit.yaml` (`LIVEKIT_EXCLUDE_IPS`, default `172.17.0.0/16`) and in the media-node template. Before, every offer carried it and browsers tried it first. Takes effect only after `scripts/sync-livekit-keys.sh` and a LiveKit restart on each server (not deployed). TURN on 443 (Part E) and the server size are still waiting on the owner's choice.
 - **Backups:** `scripts/backup-db.sh`.
 - **Chat retention:** chat is kept 24 h after a class ends.
+- **Connection logs (Part J, owner's choices Dec 9: teachers and students, admin page, full admins only):**
+  - Every class page (teacher and student) sends small technical events every 20 s and when the page is hidden (`lib/clientLog`, `ClientTelemetry`, `POST /client-log`, table `ClientLog`): device (browser and OS major version, phone or not, cores, memory, screen), network type and speed and online/offline, camera and mic permission state, LiveKit connection state, disconnect reason, reconnecting, ICE state, own connection quality, mic/camera/screen intent ("want") and outcome ("got": published, muted…) and failures (error name), connect failures, rejoin attempts, the Part H screen, the teacher's Part G4 level, page hidden/visible.
+  - Never stored: chat, audio, video, page text, names, IP addresses, device IDs or labels, error messages (error class names only). Students are stored by their Student row (`who`); the admin page shows the school ID. Values are flat numbers, booleans or short codes; anything else is dropped on the device and again on the server.
+  - Caps: 200 events per person per 10 min on the device (the rest counted as `dropped`), 40 events and 24 KB per post, 12 posts per minute per person.
+  - Deleted after 5 days (`CLIENT_LOG_RETENTION_DAYS`, minimum 1) by the retention sweep, which now runs hourly (it was every 6 h).
 
 ## On the work branch, not yet on `main` (Dec 8)
 
@@ -215,5 +220,6 @@ This is how the product works **today**, area by area, in short.
 | G5 | Whiteboard changes made while the teacher is offline are kept and sent when the connection is back |
 | H | A student whose connect fails 5 times in a row stops retrying and sees what to try (another network or browser), with Try again |
 | I | LiveKit config: Docker's bridge address is no longer offered to browsers (needs a key sync and LiveKit restart on the server) |
+| J1 | Connection logs collected from teachers' and students' class pages, kept 5 days (admin page in J2) |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

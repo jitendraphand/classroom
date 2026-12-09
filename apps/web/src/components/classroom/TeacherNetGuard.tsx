@@ -1,5 +1,6 @@
 'use client';
 
+import { clog } from '@/lib/clientLog';
 import { useEffect, useRef, useState } from 'react';
 import { useRoomContext } from '@livekit/components-react';
 import {
@@ -209,6 +210,7 @@ export function TeacherNetGuard() {
           carriedLevel = after;
           setLevel(after);
           console.info('teacher network step', before, '->', after, w.join(', ') || 'good');
+          clog('netlevel', { from: before, to: after, why: w.join(' ').slice(0, 60) || 'good' });
           if (after === 0) setRecoveredAt(Date.now());
         }
         if (s.connected) await apply(after);
