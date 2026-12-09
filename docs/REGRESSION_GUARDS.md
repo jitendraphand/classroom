@@ -93,6 +93,7 @@ Lesson: `d9aa9a0` (desktop fullscreen enforcement) broke iPad teaching.
 - [ ] **Teacher hold (Part G3):** while the teacher's network is cut, a student sees the teacher's last frame and the amber banner within ~3 s; it clears when the teacher's video plays again. The teacher pressing Leave shows no banner.
 - [ ] **Teacher slow network (Part G4):** throttle the teacher's upload for a minute with a real limit (a router or hotspot bandwidth limit, or `tc` on Linux; DevTools throttling does not affect WebRTC). The teacher sees the amber notice and steps down; voice stays clear; students keep hearing the teacher and seeing the board or share. Remove the throttle: within ~2 min the notice turns to "Your internet is better" and student videos and the camera come back.
 - [ ] **Board offline (Part G5):** with the whiteboard open, cut the teacher's network for ~40 s and draw during the cut. The board shows the amber offline chip; after the network returns every stroke appears on the students' boards within a few seconds.
+- [ ] **Student retry cap (Part H):** block LiveKit for one student only (firewall rule or a network that blocks it) and open the join link. After 5 failed tries (~1.5–3 min) the "We can't connect you" screen shows and no more tries are made. Unblock and press Try again: the student joins.
 - [ ] **No track churn (Part G):** with 8 student cameras, turn the video pages 15+ times: LiveKit shows one camera track per student, not a new one per turn.
 
 ## Full run

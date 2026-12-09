@@ -144,6 +144,7 @@ This is how the product works **today**, area by area, in short.
   - The camera stream is parked for 8 s when the class view unmounts and taken back on the next mount (same camera only; `lib/cameraPark`).
   - `LiveKitRoom` gets stable `onError` / `onConnected` handlers: a new `onError` on every render made the library call `room.connect()` again, which restarted a dropped Room behind the rejoin's back. Our own aborted connect (`Cancelled`) is not treated as a failed connect.
   - Students keep the last frame of the teacher's screen or camera with a banner ("Your teacher's connection is weak. Reconnecting…") within ~3 s of the teacher going silent (`TeacherHold`, `lib/teacherHoldLogic`). The teacher's page sends a 1-per-second lossy pulse (`t-pulse`, `lib/teacherPulse`) because LiveKit's connection quality stayed "excellent" through the cut. The frame shows for up to 45 s, then the banner alone. It clears when the teacher's video plays again. A real Leave (CLIENT_INITIATED) shows no banner.
+- **Student retry cap (Part H):** a student whose connect fails 5 times in a row (no successful connect in between) stops retrying on their own and sees "We can't connect you to the class" with what to try: another network, Chrome or an updated browser, or wait a minute (`data-testid="cant-connect"`, `STUDENT_CONNECT_FAIL_CAP`, `stopRetrying` in `lib/rejoinPolicy`). "Try again" starts a fresh count. Teachers are never capped. Why: Dec 8 logs showed students on blocked networks retrying for the whole class, each try a full join on the SFU. Measured with LiveKit blocked for one student: the screen after 82 s (5 tries), no further tries, and "Try again" joins once the network is back.
 - **Teacher on a slow network (Part G4, `TeacherNetGuard`, `lib/netDegrade`):**
   - Every 2 s (worker timer, so also while the teacher is in another tab) the teacher's page reads its own WebRTC stats: fresh upload loss and RTT, the camera's bandwidth limit, download loss, and LiveKit's rating.
   - 6 s of bad samples → one step down: 1 student videos paused at the SFU; 2 teacher camera sent at its lowest layer only; 3 teacher camera paused (publication kept). Voice, board and screen share are never touched.
@@ -211,5 +212,6 @@ This is how the product works **today**, area by area, in short.
 | G3 | Students see the teacher's last frame and a "reconnecting" banner during a teacher drop (teacher pulse `t-pulse`) |
 | G4 | Teacher on a slow network: student videos, then camera quality, then the camera step down on their own, with a notice; back up when the network recovers |
 | G5 | Whiteboard changes made while the teacher is offline are kept and sent when the connection is back |
+| H | A student whose connect fails 5 times in a row stops retrying and sees what to try (another network or browser), with Try again |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).

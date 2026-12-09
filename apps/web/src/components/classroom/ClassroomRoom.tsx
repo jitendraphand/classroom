@@ -59,6 +59,7 @@ import {
   teacherRejoinDelayMs,
   REJOIN_TOKEN_TIMEOUT_MS,
   tokenReusableForRejoin,
+  stopRetrying,
   livekitAnswers,
   classroomReconnectPolicy,
   connectRetryDelayMs,
@@ -4355,6 +4356,8 @@ export function ClassroomRoom({ code }: { code: string }) {
   const everConnectedRef = useRef(false);
   /** Consecutive failed first connects (reset on Connected): drives connectRetryDelayMs. */
   const connectFailuresRef = useRef(0);
+  /** Student: connects failed STUDENT_CONNECT_FAIL_CAP times in a row (Part H). */
+  const [cantConnect, setCantConnect] = useState(false);
   useEffect(() => {
     const r = rejoinRef.current;
     r.unmounted = false;
@@ -4613,10 +4616,17 @@ export function ClassroomRoom({ code }: { code: string }) {
       // grows with each consecutive failure, so an overloaded SFU is not hammered.
       if (!everConnectedRef.current && (isNegotiationError(e) || e?.name === 'ConnectionError')) {
         connectFailuresRef.current += 1;
+        if (stopRetrying(isTeacher, connectFailuresRef.current)) {
+          // Part H: stop hitting the SFU; show what to try (cantConnect screen).
+          console.warn('connect failed', connectFailuresRef.current, 'times in a row; stopped retrying');
+          setCantConnect(true);
+          setTokenData(null);
+          return;
+        }
         void rejoin({ connectFailures: connectFailuresRef.current });
       }
     },
-    [rejoin]
+    [rejoin, isTeacher]
   );
 
   /**
@@ -4852,6 +4862,36 @@ export function ClassroomRoom({ code }: { code: string }) {
               </Button>
             )}
           </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (cantConnect) {
+    return (
+      <main data-testid="cant-connect" className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
+        <h1 className="text-lg font-semibold text-slate-100">We can&apos;t connect you to the class</h1>
+        <ul className="max-w-md list-disc space-y-1 pl-5 text-left text-sm text-slate-300">
+          <li>Switch to another network: mobile data instead of Wi-Fi, or the other way round.</li>
+          <li>Some school or office Wi-Fi blocks video classes. Try another network if you can.</li>
+          <li>Open the class in Chrome, or update this browser.</li>
+          <li>The class may be very busy right now. Wait a minute, then try again.</li>
+        </ul>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button
+            data-testid="cant-connect-retry"
+            disabled={retrying}
+            onClick={() => {
+              connectFailuresRef.current = 0;
+              setCantConnect(false);
+              void retryJoin();
+            }}
+          >
+            {retrying ? 'Trying…' : 'Try again'}
+          </Button>
+          <Button variant="secondary" onClick={() => void goHomeAfterEnd()}>
+            Home
+          </Button>
         </div>
       </main>
     );

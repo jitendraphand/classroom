@@ -52,6 +52,18 @@ export function connectRetryDelayMs(failures: number, rand: () => number = Math.
 }
 
 /**
+ * Part H (Dec 9): a student whose connects keep failing stops retrying on
+ * their own after this many in a row (~2–3 min with the backoff above) and
+ * sees what to try instead (another network or browser). Dec 8 logs had
+ * students retrying for the whole class, each attempt a full join on the
+ * SFU. "Try again" starts a fresh count. Teachers are never capped.
+ */
+export const STUDENT_CONNECT_FAIL_CAP = 5;
+export function stopRetrying(isTeacher: boolean, failures: number): boolean {
+  return !isTeacher && failures >= STUDENT_CONNECT_FAIL_CAP;
+}
+
+/**
  * livekit-client ReconnectPolicy: jittered exponential backoff for the SDK's
  * own resume / full-reconnect attempts. The SDK default retries on a fixed
  * schedule, so thousands of clients dropped together retry in lockstep (and
