@@ -1,6 +1,7 @@
 'use client';
 
 import { sessionMLines, tooBigToResume } from '@/lib/resumeGuard';
+import { TeacherHold, TeacherPulse } from './TeacherHold';
 import { forgetMediaChoice, initialMedia, recallMediaChoice, rememberMediaChoice } from '@/lib/mediaChoice';
 import {
   classEndedCopy,
@@ -3316,6 +3317,7 @@ function RoomInner({
           camRetryTick={camRetryTick}
           micRetryTick={micRetryTick}
         />
+        <TeacherHold teacherIdentities={teacherIdentities} frameWanted={showTeacherScreen || teacherOnStage} />
         <StudentMediaPrivacy
           teacherIdentities={teacherIdentities}
           studentIdentities={studentIdentities}
@@ -4936,6 +4938,7 @@ export function ClassroomRoom({ code }: { code: string }) {
       {!isTeacher && <StudentLeaveOnPageHide />}
       <ReconnectWatchdog stuckMs={stuckReconnectMs(isTeacher)} onStuck={() => void rejoin()} />
       <ResumeGuard onBigDrop={() => void rejoin()} />
+      {isTeacher && <TeacherPulse />}
       {rejoining && (
         <div className="pointer-events-none fixed left-1/2 top-2 z-[80] -translate-x-1/2 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black" data-testid="rejoining">
           Reconnecting to class…

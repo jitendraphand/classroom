@@ -68,6 +68,7 @@ Every packet is UTF-8 JSON with `v: 1`.
 | `cls-state` | server | `state` `{spread}` (refetch `/state` within `spread` ms), `mute` `{muted}` (to the named students) | `lib/roomNudge.ts`, `lib/pollPolicy.ts` |
 | `draw` | server | legacy stroke relay (`pts`, `del`, `clear`); since Nov 2026 `/draw` accepts strokes only while the whiteboard is open and no client draws them on a screen share | `lib/drawLogic.ts` |
 | `cls-snap` | server | `{v: 1, ver}`: a new slide snapshot exists (`ver` = its version, `0` = cleared); audio-only students then `GET /snapshot` | `lib/slideSnapshot.ts` |
+| `t-pulse` | teacher (web) | `{"v":1}` once a second, lossy (Dec 9, Part G3). Students who stop hearing it for 3 s show the teacher's last frame with a "reconnecting" banner. Accepted from a teacher identity only. Clients that never send it (the native teacher apps, on hold) never trigger the banner: students wait for a first pulse. | `lib/teacherPulse.ts` |
 
 HTTP polls are a safety net only: while LiveKit is connected the teacher
 polls `/state` every 60 s and students every 60-120 s; pushes do the rest

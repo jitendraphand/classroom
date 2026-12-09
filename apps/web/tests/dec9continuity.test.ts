@@ -14,6 +14,15 @@ import {
 } from '../src/lib/rejoinPolicy';
 import { isCancelledConnect } from '../src/lib/joinPacingLogic';
 import { CAMERA_PARK_MS, parkCamera, takeParkedCamera } from '../src/lib/cameraPark';
+import {
+  HOLD_FRAME_MAX_MS,
+  HOLD_RELEASE_AFTER_MS,
+  teacherLinkTrouble,
+  canReleaseHold,
+  showHoldFrame,
+  holdBannerText,
+} from '../src/lib/teacherHoldLogic';
+import { PULSE_TOPIC, PULSE_STALL_MS, pulsePayload, pulseStalled } from '../src/lib/teacherPulse';
 
 const src = (p: string) => readFileSync(join(__dirname, '..', 'src', p), 'utf8');
 
@@ -117,3 +126,53 @@ test('SelectivePublisher parks the camera across a rejoin', () => {
   assert.match(s, /parkCamera\(/);
 });
 
+// ---- G3: students keep a frozen picture with a banner ----
+
+const base = { connected: true, teacherPresent: true, teacherWasPresent: true, teacherQualityLost: false, teacherLeftOnPurpose: false };
+
+test('hold starts on a weak or dropped teacher, never on a deliberate leave', () => {
+  assert.equal(teacherLinkTrouble(base), false);
+  assert.equal(teacherLinkTrouble({ ...base, teacherQualityLost: true }), true);
+  assert.equal(teacherLinkTrouble({ ...base, teacherPresent: false }), true, 'dropped out of the room');
+  assert.equal(teacherLinkTrouble({ ...base, teacherPresent: false, teacherLeftOnPurpose: true }), false);
+  assert.equal(teacherLinkTrouble({ ...base, teacherPresent: false, teacherWasPresent: false }), false, 'teacher not here yet');
+  assert.equal(teacherLinkTrouble({ ...base, connected: false, teacherQualityLost: true }), false, 'own drop has its own notice');
+});
+
+test('hold release: when the video plays, or a few seconds after the teacher is back', () => {
+  assert.equal(canReleaseHold({ trouble: true, teacherVideoPlaying: true, okForMs: 99_999 }), false);
+  assert.equal(canReleaseHold({ trouble: false, teacherVideoPlaying: true, okForMs: 0 }), true);
+  assert.equal(canReleaseHold({ trouble: false, teacherVideoPlaying: false, okForMs: HOLD_RELEASE_AFTER_MS - 1 }), false);
+  assert.equal(canReleaseHold({ trouble: false, teacherVideoPlaying: false, okForMs: HOLD_RELEASE_AFTER_MS }), true);
+});
+
+test('frozen frame for a while, then the banner alone with calmer text', () => {
+  assert.equal(showHoldFrame({ hasFrame: true, frameWanted: true, holdForMs: 1000 }), true);
+  assert.equal(showHoldFrame({ hasFrame: true, frameWanted: false, holdForMs: 1000 }), false);
+  assert.equal(showHoldFrame({ hasFrame: false, frameWanted: true, holdForMs: 1000 }), false);
+  assert.equal(showHoldFrame({ hasFrame: true, frameWanted: true, holdForMs: HOLD_FRAME_MAX_MS + 1 }), false);
+  assert.match(holdBannerText(1000), /Reconnecting/);
+  assert.match(holdBannerText(HOLD_FRAME_MAX_MS + 1), /continues as soon as they are back/);
+});
+
+test('teacher pulse: tiny packet, stall only after one was heard', () => {
+  assert.equal(PULSE_TOPIC, 't-pulse');
+  assert.equal(new TextDecoder().decode(pulsePayload()), '{"v":1}');
+  assert.equal(pulseStalled({ seen: false, lastAt: 0, now: 1e9 }), false, 'native apps send none: no false hold');
+  assert.equal(pulseStalled({ seen: true, lastAt: 0, now: PULSE_STALL_MS - 1 }), false);
+  assert.equal(pulseStalled({ seen: true, lastAt: 0, now: PULSE_STALL_MS }), true);
+});
+
+test('TeacherHold wiring: students only, pulse from teachers only', () => {
+  const room = src('components/classroom/ClassroomRoom.tsx');
+  assert.match(room, /\{isTeacher && <TeacherPulse \/>\}/);
+  assert.match(room, /<TeacherHold teacherIdentities=\{teacherIdentities\}/);
+  const hold = src('components/classroom/TeacherHold.tsx');
+  assert.match(hold, /data-testid="teacher-hold"/);
+  assert.match(hold, /data-testid="teacher-hold-frame"/);
+  assert.match(hold, /senderKind\(p\?\.identity\) !== 'teacher'/);
+  assert.match(hold, /DisconnectReason\.CLIENT_INITIATED/);
+  assert.match(hold, /reliable: false/);
+  // No debug logging left behind.
+  assert.doesNotMatch(hold, /TMPHOLD/);
+});
