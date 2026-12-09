@@ -2,6 +2,7 @@
 
 import { sessionMLines, tooBigToResume } from '@/lib/resumeGuard';
 import { TeacherHold, TeacherPulse } from './TeacherHold';
+import { TeacherNetGuard } from './TeacherNetGuard';
 import { forgetMediaChoice, initialMedia, recallMediaChoice, rememberMediaChoice } from '@/lib/mediaChoice';
 import {
   classEndedCopy,
@@ -4939,6 +4940,7 @@ export function ClassroomRoom({ code }: { code: string }) {
       <ReconnectWatchdog stuckMs={stuckReconnectMs(isTeacher)} onStuck={() => void rejoin()} />
       <ResumeGuard onBigDrop={() => void rejoin()} />
       {isTeacher && <TeacherPulse />}
+      {isTeacher && <TeacherNetGuard />}
       {rejoining && (
         <div className="pointer-events-none fixed left-1/2 top-2 z-[80] -translate-x-1/2 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black" data-testid="rejoining">
           Reconnecting to class…

@@ -91,6 +91,7 @@ Lesson: `d9aa9a0` (desktop fullscreen enforcement) broke iPad teaching.
 - [ ] **Lip sync:** camera and mic share stream `av`. LiveKit config has `room.sync_streams: true`.
 - [ ] **Teacher drop (Part G):** take the teacher's network away for ~10 s and ~35 s. The teacher comes back with the same camera and mic state (muted stays muted), and the students see the teacher's video again.
 - [ ] **Teacher hold (Part G3):** while the teacher's network is cut, a student sees the teacher's last frame and the amber banner within ~3 s; it clears when the teacher's video plays again. The teacher pressing Leave shows no banner.
+- [ ] **Teacher slow network (Part G4):** throttle the teacher's upload for a minute with a real limit (a router or hotspot bandwidth limit, or `tc` on Linux; DevTools throttling does not affect WebRTC). The teacher sees the amber notice and steps down; voice stays clear; students keep hearing the teacher and seeing the board or share. Remove the throttle: within ~2 min the notice turns to "Your internet is better" and student videos and the camera come back.
 - [ ] **No track churn (Part G):** with 8 student cameras, turn the video pages 15+ times: LiveKit shows one camera track per student, not a new one per turn.
 
 ## Full run

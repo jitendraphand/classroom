@@ -144,6 +144,12 @@ This is how the product works **today**, area by area, in short.
   - The camera stream is parked for 8 s when the class view unmounts and taken back on the next mount (same camera only; `lib/cameraPark`).
   - `LiveKitRoom` gets stable `onError` / `onConnected` handlers: a new `onError` on every render made the library call `room.connect()` again, which restarted a dropped Room behind the rejoin's back. Our own aborted connect (`Cancelled`) is not treated as a failed connect.
   - Students keep the last frame of the teacher's screen or camera with a banner ("Your teacher's connection is weak. Reconnecting…") within ~3 s of the teacher going silent (`TeacherHold`, `lib/teacherHoldLogic`). The teacher's page sends a 1-per-second lossy pulse (`t-pulse`, `lib/teacherPulse`) because LiveKit's connection quality stayed "excellent" through the cut. The frame shows for up to 45 s, then the banner alone. It clears when the teacher's video plays again. A real Leave (CLIENT_INITIATED) shows no banner.
+- **Teacher on a slow network (Part G4, `TeacherNetGuard`, `lib/netDegrade`):**
+  - Every 2 s (worker timer, so also while the teacher is in another tab) the teacher's page reads its own WebRTC stats: fresh upload loss and RTT, the camera's bandwidth limit, download loss, and LiveKit's rating.
+  - 6 s of bad samples → one step down: 1 student videos paused at the SFU; 2 teacher camera sent at its lowest layer only; 3 teacher camera paused (publication kept). Voice, board and screen share are never touched.
+  - 30 s of good samples → one step up. A relapse within 60 s doubles the wait (max 2 min). For 30 s after a step up only loss and RTT count, because the browser's bandwidth estimate needs ~25 s to climb back. LiveKit's rating counts only at levels 0–1 (it rates switched-off layers as poor).
+  - The teacher sees what was done ("Your internet is slow. Student videos are paused…"), and "Your internet is better" when back to normal. The level carries over a rejoin.
+  - Measured with the teacher's upload throttled: 250 kbit/s → level 1 after 9 s, level 2 after 17 s, back to normal ~1 min after the throttle ends; 80 kbit/s → level 3 after 24 s, one relapse to level 2 on the way back.
 - **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
 
 ## Admin
@@ -202,5 +208,6 @@ This is how the product works **today**, area by area, in short.
 | G1 | No more track churn: student cameras stay published across page turns (server mute, not grant), phone mics stay published when muted; big sessions rejoin instead of failing a resume; a rejoin keeps the teacher's camera and mute state |
 | G2 | Teacher recovers faster: 15 s stuck limit, rejoin waits for LiveKit and reuses the held token, camera parked across the remount, stable LiveKitRoom handlers |
 | G3 | Students see the teacher's last frame and a "reconnecting" banner during a teacher drop (teacher pulse `t-pulse`) |
+| G4 | Teacher on a slow network: student videos, then camera quality, then the camera step down on their own, with a notice; back up when the network recovers |
 
 Details: [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md) (A, C, D) and [TURN-443.md](TURN-443.md) (E).
