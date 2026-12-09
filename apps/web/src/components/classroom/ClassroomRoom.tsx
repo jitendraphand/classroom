@@ -4375,7 +4375,9 @@ export function ClassroomRoom({ code }: { code: string }) {
   const everConnectedRef = useRef(false);
   /** Consecutive failed first connects (reset on Connected): drives connectRetryDelayMs. */
   const connectFailuresRef = useRef(0);
-  /** Student: connects failed STUDENT_CONNECT_FAIL_CAP times in a row (Part H). */
+  /** When the first of the current run of failed connects happened (Part H give-up time). */
+  const firstConnectFailAtRef = useRef(0);
+  /** Student: connects kept failing for STUDENT_CONNECT_GIVE_UP_MS (Part H, lib/rejoinPolicy stopRetrying). */
   const [cantConnect, setCantConnect] = useState(false);
   useEffect(() => {
     const r = rejoinRef.current;
@@ -4636,11 +4638,13 @@ export function ClassroomRoom({ code }: { code: string }) {
       // grows with each consecutive failure, so an overloaded SFU is not hammered.
       if (!everConnectedRef.current && (isNegotiationError(e) || e?.name === 'ConnectionError')) {
         connectFailuresRef.current += 1;
+        if (connectFailuresRef.current === 1) firstConnectFailAtRef.current = Date.now();
+        const failingForMs = Date.now() - firstConnectFailAtRef.current;
         clog('connfail', { err: e?.name ?? 'Error', n: connectFailuresRef.current, neg: isNegotiationError(e) });
-        if (stopRetrying(isTeacher, connectFailuresRef.current)) {
+        if (stopRetrying(isTeacher, connectFailuresRef.current, failingForMs)) {
           // Part H: stop hitting the SFU; show what to try (cantConnect screen).
           console.warn('connect failed', connectFailuresRef.current, 'times in a row; stopped retrying');
-          clog('cantconnect', { n: connectFailuresRef.current });
+          clog('cantconnect', { n: connectFailuresRef.current, ms: failingForMs });
           setCantConnect(true);
           setTokenData(null);
           return;

@@ -53,14 +53,22 @@ export function connectRetryDelayMs(failures: number, rand: () => number = Math.
 
 /**
  * Part H (Dec 9): a student whose connects keep failing stops retrying on
- * their own after this many in a row (~2–3 min with the backoff above) and
- * sees what to try instead (another network or browser). Dec 8 logs had
- * students retrying for the whole class, each attempt a full join on the
- * SFU. "Try again" starts a fresh count. Teachers are never capped.
+ * their own and sees what to try instead (another network or browser). Dec 8
+ * logs had students retrying for the whole class, each attempt a full join on
+ * the SFU. "Try again" starts a fresh count. Teachers are never capped.
+ *
+ * Both limits must be reached: at least STUDENT_CONNECT_FAIL_CAP failures in
+ * a row AND at least STUDENT_CONNECT_GIVE_UP_MS since the first of them.
+ * Counting failures alone was wrong (fixed Dec 9): with the backoff above the
+ * waits before the 5th failure add up to only 15–30 s, so when the SFU refused
+ * connects at once (busy class start, a brief network drop) a student gave up
+ * after ~15–30 s instead of minutes. Connects that time out (20 s each) still
+ * end at about 2.5 min, not much later than before.
  */
 export const STUDENT_CONNECT_FAIL_CAP = 5;
-export function stopRetrying(isTeacher: boolean, failures: number): boolean {
-  return !isTeacher && failures >= STUDENT_CONNECT_FAIL_CAP;
+export const STUDENT_CONNECT_GIVE_UP_MS = 150_000;
+export function stopRetrying(isTeacher: boolean, failures: number, sinceFirstFailureMs: number): boolean {
+  return !isTeacher && failures >= STUDENT_CONNECT_FAIL_CAP && sinceFirstFailureMs >= STUDENT_CONNECT_GIVE_UP_MS;
 }
 
 /**
