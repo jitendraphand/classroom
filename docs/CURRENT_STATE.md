@@ -165,7 +165,9 @@ This is how the product works **today**, area by area, in short.
   - Why reworked: on Dec 9 (first day live) teachers spent 56% of class time stepped down; 85% of the 336 step-downs had no loss or high RTT behind them, only LiveKit "poor" (45% of the time with the camera on, 3% with it off) and/or a briefly bandwidth-limited camera, and the first step paused student videos, which does not help an upload problem. See DECISIONS.md.
   - Measured Dec 9 (first version) with the teacher's upload throttled: 250 kbit/s → first step after 9 s; 80 kbit/s → camera paused after 24 s. With the Dec 10 timings expect ~10–25 s to the first step.
 - **Whiteboard while the teacher is offline (Part G5):** a board change that cannot be sent is kept, not dropped (before: retried for 1.6 s, then lost). The board is marked as owed and sent whole (every queued change, in order) as soon as the connection is up, including after a rejoin, whose first snapshots used to give up before the new connection was ready. The server's stored copy is refreshed at the same time. The teacher sees "You are offline. Keep writing…" on the board. Measured with real cuts: 10 s and 40 s → all strokes drawn during the cut reach the student ~3 s after the network returns.
-- **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
+- **TURN:** TURN over TLS on port 443 (Part E) is on `main`, opt-in, and **not switched on** on the school's server. See [TURN-443.md](TURN-443.md).
+  - Dec 9 logs: no connection in the whole day went through a relay (there is none to use). 25 students connected over TCP only. Two of them show the cost of having no relay: one Samsung Internet student failed 99 joins with ICE stuck in "checking" (UDP blocked), and one iPhone student on TCP only dropped again and again.
+  - Dec 10 (Part 3): the scripts were dry-run again on a throwaway copy. The main-server and media-node configs generate correctly, the pinned layer4 Caddy (v2.11.9) accepts both Caddyfiles, and `TURN443=0` removes what `TURN443=1` added. Switching it on is a server change and needs the owner's OK.
   - Turning it on is one script run: `TURN443=1 ./scripts/configure-domain-tls.sh` writes the TURN block, the layer4 Caddyfile and `COMPOSE_FILE=docker-compose.yml:docker-compose.turn443.yml` into `.env`, so a plain `docker compose up` uses the layer4 Caddy image. `TURN443=0` removes all three, but leaves a `COMPOSE_FILE` the admin set by hand.
   - Media nodes: `scripts/configure-media-node.sh` writes the node's `infra/livekit-media.yaml` (now gitignored; before, the hand-made copy with the node's secret could be committed by mistake). It also generates the node's own key pair in its `.env`, and with `TURN443=1` writes a layer4 Caddyfile plus the `docker-compose.media-turn443.yml` overlay. It prints the `LIVEKIT_SERVERS` line with the key and secret as placeholders. The main and media scripts share the TURN, layer4 and ICE-exclude pieces in `scripts/lib/livekit.sh`.
   - `scripts/check-turn443.sh` (with `MEDIA=1` on a media node) is read-only. After start-up it checks the config, DNS and the certificate, and sends a real STUN request over TLS on 443 to prove LiveKit's TURN answers there, not the website. It also checks UDP 3478, the website, and LiveKit signalling.
@@ -221,7 +223,7 @@ This is how the product works **today**, area by area, in short.
   - Deleted after 5 days (`CLIENT_LOG_RETENTION_DAYS`, minimum 1) by the retention sweep, which now runs hourly (it was every 6 h).
   - Reading (J2): **Settings → Connection logs** (`/admin/system/connection-logs`, `GET /api/admin/client-logs`), full (system) administrators only: sub-admins never see the card and the API answers 403. Search by school ID, teacher name or email, or class code; people are listed with most problems first; a person's timeline (newest 3,000 events, grouped by class) reads as plain sentences with problems in amber and a "Problems only" filter. Students appear as "Student <school ID>" with grade, division and campus, never by name. The Live view links to the class's logs for full admins.
 
-## On the work branch, not yet on `main` (Dec 8)
+## Dec 8–9 parts (on `main`)
 
 | Part | What it does |
 |---|---|
@@ -229,7 +231,7 @@ This is how the product works **today**, area by area, in short.
 | B | Staff login works on awkward devices: timeouts, blocked cookies, in-app browsers, old browsers |
 | C | Admin talk is robust: a private talk ends if the admin's connection drops, the admin mic reconnects on its own, and the teacher's own mute is kept |
 | D | Teacher drop log in Admin; "Try again" on a failed class load; second-device warning with takeover at sign-in |
-| E | TURN over TLS on 443 (opt-in config + docs, not deployed) |
+| E | TURN over TLS on 443 (opt-in config + docs; not switched on, Dec 10) |
 | F | A student page no longer crashes on a hand or draw signal that arrives before the roster |
 | G1 | No more track churn: student cameras stay published across page turns (server mute, not grant), phone mics stay published when muted; big sessions rejoin instead of failing a resume; a rejoin keeps the teacher's camera and mute state |
 | G2 | Teacher recovers faster: 15 s stuck limit, rejoin waits for LiveKit and reuses the held token, camera parked across the remount, stable LiveKitRoom handlers |
