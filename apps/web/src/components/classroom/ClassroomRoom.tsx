@@ -1,6 +1,6 @@
 'use client';
 
-import { sessionMLines, tooBigToResume } from '@/lib/resumeGuard';
+import { measureSession } from '@/lib/resumeGuard';
 import { TeacherHold, TeacherPulse } from './TeacherHold';
 import { TeacherNetGuard } from './TeacherNetGuard';
 import { forgetMediaChoice, initialMedia, recallMediaChoice, rememberMediaChoice } from '@/lib/mediaChoice';
@@ -5158,16 +5158,21 @@ function ResumeGuard({ onBigDrop }: { onBigDrop: () => void }) {
   useEffect(() => {
     if (!room) return;
     let big = false;
+    let last = { mlines: 0, kb: 0 };
     const measure = () => {
       if (room.state !== ConnectionState.Connected) return;
-      const n = sessionMLines((room as unknown as { engine?: Parameters<typeof sessionMLines>[0] }).engine);
-      const now = tooBigToResume(n);
-      if (now && !big) console.info('resume guard: session too big to resume; a drop will rejoin', n);
-      big = now;
+      const m = measureSession((room as unknown as { engine?: Parameters<typeof measureSession>[0] }).engine);
+      if (m.big && !big) {
+        console.info('resume guard: session too big to resume; a drop will rejoin', m.mlines, m.kb);
+        clog('resume', { phase: 'big', mlines: m.mlines, kb: m.kb });
+      }
+      last = { mlines: m.mlines, kb: m.kb };
+      big = m.big;
     };
     const onDrop = () => {
       if (!big) return;
       big = false;
+      clog('resume', { phase: 'rejoin', mlines: last.mlines, kb: last.kb });
       void room.disconnect(false).catch(() => undefined);
       cb.current();
     };

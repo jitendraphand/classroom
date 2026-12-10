@@ -26,6 +26,7 @@ export const CLIENT_LOG_KINDS = [
   'cantconnect', // student retry cap reached (Part H)
   'netlevel', // teacher slow-network level change (Part G4)
   'hidden', // page hidden / visible
+  'resume', // resume guard: session size (m-lines, KB of descriptions) when it turns big, and at a big drop
   'dropped', // events dropped by the client-side cap
 ] as const;
 export type ClientLogKind = (typeof CLIENT_LOG_KINDS)[number];
@@ -152,6 +153,8 @@ export function isClientLogProblem(kind: string, d: D): boolean {
       return d?.phase === 'media' || d?.phase === 'signal' || (d?.phase === 'ice' && (d?.pub === 'failed' || d?.sub === 'failed'));
     case 'netlevel':
       return Number(d?.to) > Number(d?.from);
+    case 'resume':
+      return d?.phase === 'rejoin';
     default:
       return false;
   }
@@ -205,6 +208,10 @@ export function describeClientLog(kind: string, d: D): string {
       return `Slow-network level ${str(d?.from)} → ${str(d?.to)}${
         d && 'up' in d ? ` (camera ${['normal', 'low', 'paused'][Number(d.up)] ?? str(d.up)}, student videos ${Number(d.down) ? 'paused' : 'on'})` : ''
       }${d?.why ? `: ${str(d?.why)}` : ''}`;
+    case 'resume':
+      return d?.phase === 'rejoin'
+        ? `Dropped with a session too big to resume (${str(d?.mlines)} tracks, ${str(d?.kb)} KB): rejoining fresh`
+        : `Session too big to resume (${str(d?.mlines)} tracks, ${str(d?.kb)} KB): the next drop will rejoin`;
     case 'hidden':
       return d?.on ? 'Class page hidden (other tab or app)' : 'Class page visible again';
     case 'dropped':
