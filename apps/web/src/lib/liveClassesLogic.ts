@@ -98,3 +98,31 @@ export function parseObserverMode(raw: unknown): 'preview' | 'observe' | null {
 export const OBSERVER_HEARTBEAT_MS = 15_000;
 /** Disconnect observer media when the browser tab stays hidden this long. */
 export const OBSERVER_HIDDEN_DISCONNECT_MS = 60_000;
+
+/**
+ * Dec 10 (Part 4): a class still open whose media room has nobody in it: no
+ * student connected and the teacher away (≥20 s, lib/teacherLinkLogic).
+ * The admin decides: the card says so and offers End; the class is never
+ * ended automatically (a teacher on a bad network may still come back).
+ * Only from the media server's own count; an attendance fallback count can
+ * lag, so it never marks a room empty.
+ */
+export type EmptyRoomView = {
+  /** When the teacher was last seen (ms epoch), or null when unknown. */
+  since: number | null;
+  ageMs: number | null;
+};
+
+export function emptyRoomView(c: Pick<LiveClass, 'countSource' | 'studentCount' | 'teacher'>): EmptyRoomView | null {
+  if (c.countSource !== 'livekit' || c.studentCount !== 0) return null;
+  if (!c.teacher || c.teacher.status !== 'away') return null;
+  return { since: c.teacher.since, ageMs: c.teacher.ageMs };
+}
+
+/** "Room empty — teacher dropped · 12 min". */
+export function emptyRoomLabel(v: EmptyRoomView): string {
+  const base = 'Room empty — teacher dropped';
+  if (v.ageMs == null) return base;
+  const min = Math.floor(v.ageMs / 60_000);
+  return `${base} · ${min < 1 ? 'under 1 min' : `${min} min`}`;
+}

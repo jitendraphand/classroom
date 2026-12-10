@@ -84,6 +84,7 @@ Lesson: `d9aa9a0` (desktop fullscreen enforcement) broke iPad teaching.
   - Remove → "Join again" → back in;
   - Leave → come back → straight in.
 - [ ] **Attendance:** a student who never connected is absent.
+- [ ] **Empty room (Dec 10):** start a class with no students, then close the teacher's tab without pressing Leave. Within ~25 s the admin's Live card shows "Room empty — teacher dropped" with End class. A few minutes later the class is still listed (never auto-ended). End asks for confirmation.
 - [ ] **Mic blocked (Dec 10):** on a phone, block the microphone for the class site in the browser, then join as a student. Within a few seconds the teacher's roster shows "Mic blocked" on that student. Allow the mic again in the browser: the chip goes away. The student's notice lists numbered steps that match the browser (Samsung Internet gets its own).
 - [ ] **Whiteboard:**
   - a late joiner sees the board;

@@ -6,7 +6,7 @@ import { EndClassDialog, requestAdminEndClass } from '@/components/admin/EndClas
 import { EmptyState } from '@/components/ui/EmptyState';
 import { IconUsers, IconVideo } from '@/components/ui/Icons';
 import { api } from '@/lib/clientFetch';
-import { formatElapsed, type LiveClass } from '@/lib/liveClassesLogic';
+import { emptyRoomLabel, emptyRoomView, formatElapsed, type LiveClass } from '@/lib/liveClassesLogic';
 import { dropCause, teacherLinkStatus, teacherStatusLabel, type TeacherStatusView } from '@/lib/teacherLinkLogic';
 import { formatTime } from '@/lib/timeFormat';
 import { useSessionEnded } from '@/hooks/useSessionEnded';
@@ -122,6 +122,7 @@ export function OngoingClasses() {
     };
   }, [load, sessionEnded, stopped]);
 
+  const emptyCount = (filtered ?? []).filter((c) => emptyRoomView(c)).length;
   return (
     <section aria-labelledby="ongoing-heading" className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -147,6 +148,11 @@ export function OngoingClasses() {
           sort={sorting.sort}
           onSort={sorting.onSort}
         />
+      )}
+      {emptyCount > 0 && (
+        <p data-testid="live-empty-count" className="rounded-xl border border-rose-400/30 bg-rose-500/10 px-4 py-2 text-sm text-rose-100">
+          {emptyCount === 1 ? '1 class has' : `${emptyCount} classes have`} an empty room: the teacher dropped and no students are connected. Each card has an End class button; nothing ends on its own.
+        </p>
       )}
       {error && (
         <p className="rounded-xl border border-red-400/30 bg-red-500/10 px-4 py-2 text-sm text-danger-fg" role="alert">
@@ -223,6 +229,7 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
   const elapsed = formatElapsed(now - new Date(c.startedAt).getTime());
   const students = `${c.studentCount} student${c.studentCount === 1 ? '' : 's'}`;
   const [menuOpen, setMenuOpen] = useState(false);
+  const empty = emptyRoomView(c);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -232,7 +239,10 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
   }, [menuOpen]);
 
   return (
-    <article className="group relative flex h-full flex-col overflow-visible rounded-2xl border border-white/10 bg-surface-2 transition hover:border-brand-400/60">
+    <article
+      data-empty={empty ? '1' : undefined}
+      className={`group relative flex h-full flex-col overflow-visible rounded-2xl border bg-surface-2 transition hover:border-brand-400/60 ${empty ? 'border-rose-400/50' : 'border-white/10'}`}
+    >
       <Link
         href={`/admin/live/${encodeURIComponent(c.code)}`}
         data-testid="live-class-card"
@@ -273,6 +283,27 @@ function LiveClassCard({ c, now, onAskEnd }: { c: LiveClass; now: number; onAskE
         </div>
       </div>
       </Link>
+      {empty && (
+        <div
+          data-testid="live-card-empty"
+          className="mx-3 mb-3 flex items-center justify-between gap-2 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-100"
+          title="No students and no teacher are connected. The class stays open until someone ends it; the teacher can still come back."
+        >
+          <span className="min-w-0 truncate font-medium">{emptyRoomLabel(empty)}</span>
+          <button
+            type="button"
+            data-testid="live-card-empty-end"
+            className="shrink-0 rounded-lg bg-rose-500/80 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onAskEnd();
+            }}
+          >
+            End class
+          </button>
+        </div>
+      )}
       <div className="absolute right-2 top-2 z-10">
         <button
           type="button"

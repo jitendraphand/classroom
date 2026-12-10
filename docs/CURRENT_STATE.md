@@ -181,6 +181,10 @@ This is how the product works **today**, area by area, in short.
   - zero-stream overview cards;
   - "Give a substitute" for late classes;
   - End class for everyone, with a confirmation.
+  - **Empty room (Dec 10, Part 4):** a class whose media room has nobody in it (no student connected, by the media server's count, and the teacher "Away") gets a red border. It also gets a strip, "Room empty — teacher dropped · N min", with its own End class button. A line above the cards counts these classes (`emptyRoomView` in `lib/liveClassesLogic`).
+    - Never ended automatically: the admin decides, because a teacher on a bad network may still come back. The attendance fallback count never marks a room empty.
+    - Why: on Dec 9 an empty class stayed "Live" until the admin noticed it. LiveKit closes an empty room after 5 min (`empty_timeout`), but the class itself stays open.
+    - Not changed: the server still sends `cls-state` nudges to a room LiveKit has closed. Dec 9 logged 12 such failed sends in the whole day; each is caught and nothing waits on it.
 - **Observe page** (`/admin/live/<code>`):
   - a hidden, listen-only observer, with a student grid and an audio toggle.
   - With the **Speak in class** privilege: Speak to class, or Talk privately with the teacher. One talk per class; it ends after 10 min of silence, on Stop or on leaving the page.
