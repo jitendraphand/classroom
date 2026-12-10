@@ -112,6 +112,8 @@ This is how the product works **today**, area by area, in short.
 
 ## Students in class
 
+- **No page translation (Dec 10):** the class page (`app/classroom/[code]/layout.tsx`) carries `<meta name="google" content="notranslate">`, a `translate="no"` wrapper, and `NoTranslate` marks `<html>` with `translate="no"` and `notranslate` while the page is open (removed when you leave it; other pages can still be translated).
+  - Why: Chrome's translate replaces React's text nodes; React then throws `NotFoundError: removeChild` and the class page crashed (4 cases on Dec 9, Android). `tests/dec10notranslate.test.ts`.
 - **Layout:** one layout on every device.
   - The right-side control panel becomes a bottom row on portrait phones.
   - The teacher's video floats.
