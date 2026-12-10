@@ -101,6 +101,12 @@ This is how the product works **today**, area by area, in short.
   - **Word, PowerPoint and Excel files**, converted by the isolated `office-convert` LibreOffice container.
 - **Annotation by students:** only when the teacher grants it per student (the pen icon in the roster). Students have no "ask to draw" button.
 - **Stop / Pause:** Pause keeps the board in this tab and shows a "Resume board" button. Stop clears the board.
+- **Server copy of the board (Dec 10, Part 5; `lib/wbSnapStore`):** the teacher's page saves the board to the server (late joiners and reconnecting students load it when the teacher's device cannot answer).
+  - Only one save runs at a time. Changes made during a save are saved once, after it.
+  - Bigger boards are saved less often: every 5 s under 100 KB, 10 s under 300 KB, 20 s above.
+  - A failed save waits 10 s, 20 s, 40 s, then 60 s at most before the next try. A save still running after 25 s is given up.
+  - Why: on Dec 9 one class with a big board (83–480 KB per save) had 74 saves time out after 30 s. New saves kept starting every 5 s while old ones were still uploading, on the teacher's upload that also carries voice and camera.
+  - Measured locally with saves forced to fail: tries at +10 s, +20 s, +40 s; after recovery, back to one save about every 6 s.
 - **Export:** PNG of the visible band, or PDF of the whole board.
 - **iPad:** the board blocks text selection and the iOS callout, so the Pencil doesn't select page text.
 

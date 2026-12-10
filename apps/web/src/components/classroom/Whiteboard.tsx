@@ -18,7 +18,8 @@ import { ConnectionState, RoomEvent, type RemoteParticipant } from 'livekit-clie
 import { MEETING_BAR_PX } from '@/lib/shareChrome';
 import { WhiteboardBoard } from '@/lib/whiteboard/WhiteboardBoard';
 import { setAssetUrlResolver } from '@/lib/whiteboard/render';
-import { SNAP_STORE_MS, WhiteboardSession, b64ToPackets, laserPacket, opsPackets, packetsToB64, typingPacket } from '@/lib/whiteboard/session';
+import { WhiteboardSession, b64ToPackets, laserPacket, opsPackets, packetsToB64, typingPacket } from '@/lib/whiteboard/session';
+import { createWbSnapStore } from '@/lib/wbSnapStore';
 import { WB_TOPIC, cleanDoc, encodePacket, isOwnRelayEcho, studentOpAllowed, type Op, type Packet } from '@/lib/whiteboard/model';
 import { canPublishRoomData } from '@/lib/dataPublish';
 import { roomApiUrl, roomFetch } from '@/lib/classroomClient';
@@ -231,21 +232,28 @@ export function WhiteboardHost({
 
   // Keep the latest snapshot on the server too (Redis): a student whose request the
   // teacher's device cannot answer (teacher reconnecting, other web instance /
-  // media node) still gets the board. At most once per SNAP_STORE_MS while it changes.
+  // media node) still gets the board. Dec 10 (Part 5, lib/wbSnapStore): one
+  // save at a time, bigger boards less often, backing off after failures.
   useEffect(() => {
-    let t: number | null = null;
-    const store = async () => {
-      t = null;
-      const packets = packetsToB64(await session.snapshotPackets());
-      void roomFetch(code, '/whiteboard', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'snap', packets }) }).catch(() => undefined);
-    };
-    const off = session.subscribe(() => {
-      if (t === null) t = window.setTimeout(() => void store(), SNAP_STORE_MS);
+    const store = createWbSnapStore({
+      build: async () => packetsToB64(await session.snapshotPackets()),
+      send: async (packets, signal) => {
+        const r = await roomFetch(code, '/whiteboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'snap', packets }),
+          signal,
+        });
+        return r.ok;
+      },
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (t) => window.clearTimeout(t as number),
     });
-    t = window.setTimeout(() => void store(), 1500);
+    const off = session.subscribe(() => store.changed());
+    store.saveSoon(1500);
     return () => {
       off();
-      if (t !== null) window.clearTimeout(t);
+      store.dispose();
     };
   }, [session, code]);
 
