@@ -77,6 +77,7 @@ export async function clearRoomRedis(code: string) {
     keys.hands(code),
     keys.handsAt(code),
     keys.focus(code),
+    keys.micBlocked(code),
     keys.drawRequests(code),
     keys.drawHolder(code),
     keys.drawHolders(code),

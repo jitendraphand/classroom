@@ -19,6 +19,7 @@ import { formatStudentAudienceOf, studentPlaceLabel } from '@/lib/audienceLabels
 import { loadAudienceLabels } from '@/lib/audienceLabelStore';
 import { manualStudentJoinAllowed } from '@/lib/schoolConfig';
 import { decodeFocus } from '@/lib/focusStatus';
+import { decodeMicBlocked } from '@/lib/micBlocked';
 import { currentHolders, drawRequests } from '@/lib/drawServer';
 import { studentRosterPresence } from '@/lib/studentPresence';
 import { selectTeacherVideos } from '@/lib/droppedVideos';
@@ -182,7 +183,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const loadShared = async () => {
   await ensureSampleFresh(code);
   // Independent reads, issued together (ioredis pipelines them on one socket).
-  const [[{ visible }, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw], [settings, spotlightId, micBook, obsRes], whiteboard, youtube] = await Promise.all([Promise.all([
+  const [[{ visible }, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, micBlockedRaw], [settings, spotlightId, micBook, obsRes], whiteboard, youtube] = await Promise.all([Promise.all([
     getVisibleSample(code),
     redis.smembers(keys.muted(code)),
     redis.smembers(keys.hands(code)),
@@ -194,6 +195,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     drawRequests(code, redis),
     redis.get(keys.desktopInk(code)),
     redis.get(keys.videoPanel(code)),
+    // Dec 10: students whose mic is blocked on their device, teacher only.
+    isTeacher ? redis.hgetall(keys.micBlocked(code)) : Promise.resolve({} as Record<string, string>),
   ]), Promise.all([
     getSchoolSettings(),
     redis.get(keys.spotlight(code)),
@@ -201,10 +204,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     listActiveObservers(code).catch(() => ({ observers: [] as string[], transitionedToInactive: false })),
   ]), whiteboardOn(code), readYt(code, room.sessionId)]);
   if (obsRes.transitionedToInactive) void syncObserverCameras(code, false);
-  return { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, youtube, activeObservers: obsRes.observers };
+  return { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, micBlockedRaw, settings, spotlightId, micBook, whiteboard, youtube, activeObservers: obsRes.observers };
   };
   // Students: one computation per room version per worker, shared by every request.
-  const { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, settings, spotlightId, micBook, whiteboard, youtube, activeObservers } =
+  const { visible, mutedIds, handList, handTimes, stageRaw, focusRaw, drawHolders, drawReqs, desktopInkRaw, panelRaw, micBlockedRaw, settings, spotlightId, micBook, whiteboard, youtube, activeObservers } =
     isTeacher ? await loadShared() : await memo(`state-shared:${code}:${ver}`, cacheMs, loadShared);
   const drawingIds = new Set(drawHolders.map((h) => h.participantId));
   // Back-compat single holder: a drawing student sees their own allow (timer).
@@ -400,6 +403,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
             studentId: p.studentId,
             /** Camera on (student's report): the teacher may only unmute these. */
             camOn: camMap.get(p.livekitIdentity) === true,
+            /** Dec 10: the mic is blocked on the student's device (issue kind), or null. */
+            micBlocked: decodeMicBlocked(micBlockedRaw[p.id]),
           }
         : {}),
       drawing: p.role === 'STUDENT' && drawingIds.has(p.id),

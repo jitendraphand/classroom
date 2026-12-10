@@ -54,6 +54,8 @@ export const keys = {
   rotateLock: (code: string) => `room:${code}:rotate-lock`,
   /** Hash participant id → JSON focus status (fullscreen / left / away / unsupported) */
   focus: (code: string) => `room:${code}:focus`,
+  /** Hash participant id → JSON {k: issue kind, t} while their mic is blocked on the device (Dec 10). */
+  micBlocked: (code: string) => `room:${code}:mic-blocked`,
   /** Set of participant ids with raised hands */
   hands: (code: string) => `room:${code}:hands`,
   /** Hash participant id -> ms when the hand went up (roster order). Kept beside `hands`. */

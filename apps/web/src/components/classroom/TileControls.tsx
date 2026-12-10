@@ -25,6 +25,8 @@ export type TileView = {
   hand?: TileAction;
   /** Camera sign; `on` from the server when the class page knows it. */
   cam?: TileAction & { on: boolean };
+  /** Teacher view (Dec 10): the student's mic is blocked on their device; the tooltip text. */
+  micBlocked?: string;
 };
 
 type Resolver = (identity: string) => TileView | null;
@@ -81,6 +83,17 @@ export function TileBar({ identity, large = false, className }: { identity: stri
         >
           {camOn ? <IconCam size={sz} /> : <IconCamOff size={sz} />}
         </TileButton>
+        {v?.micBlocked && (
+          <span
+            className="tile-mic-blocked grid h-[18px] min-w-[18px] place-items-center rounded-full bg-amber-400 px-1 text-[11px] font-bold leading-none text-slate-900"
+            role="img"
+            aria-label={v.micBlocked}
+            title={v.micBlocked}
+            data-testid="tile-mic-blocked"
+          >
+            !
+          </span>
+        )}
         <MicBadge
           identity={identity}
           className={cn('mic-badge-inline', large && 'mic-badge-lg')}

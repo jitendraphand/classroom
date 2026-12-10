@@ -126,14 +126,32 @@ export function WaitingPermissionsCard() {
       {(camIssue || micIssue) && (
         <div className="mt-2.5 space-y-1.5 text-[11px] leading-relaxed text-amber-100/90">
           {camIssue && (
-            <p>
-              <strong className="text-amber-200">{camIssue.title}:</strong> {camIssue.hint}
-            </p>
+            <div>
+              <strong className="text-amber-200">{camIssue.title}:</strong>{' '}
+              {camIssue.steps && camIssue.steps.length > 1 ? (
+                <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+                  {camIssue.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+              ) : (
+                camIssue.hint
+              )}
+            </div>
           )}
           {micIssue && (
-            <p>
-              <strong className="text-amber-200">{micIssue.title}:</strong> {micIssue.hint}
-            </p>
+            <div>
+              <strong className="text-amber-200">{micIssue.title}:</strong>{' '}
+              {micIssue.steps && micIssue.steps.length > 1 ? (
+                <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+                  {micIssue.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+              ) : (
+                micIssue.hint
+              )}
+            </div>
           )}
         </div>
       )}

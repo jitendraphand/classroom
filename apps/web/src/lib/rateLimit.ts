@@ -91,6 +91,8 @@ export async function overRateLimit(key: string, limit: number, windowS: number)
 export const STUDENT_ACTION_LIMITS = {
   hand: { limit: 30, windowS: 60 },
   drawRequest: { limit: 20, windowS: 60 },
+  /** Mic-blocked reports (Dec 10): one per change of state, a few retries. */
+  micBlocked: { limit: 20, windowS: 60 },
 } as const;
 
 export type StudentAction = keyof typeof STUDENT_ACTION_LIMITS;

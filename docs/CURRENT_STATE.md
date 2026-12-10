@@ -1,4 +1,4 @@
-# Current state (as of 2026-12-09)
+# Current state (as of 2026-12-10)
 
 This is how the product works **today**, area by area, in short.
 - Deeper detail is in the topic docs linked from each section.
@@ -124,6 +124,12 @@ This is how the product works **today**, area by area, in short.
   - 320×180 at 12 fps, ≤120 kbps.
   - It *sends* only when the camera is on the teacher's current page, pinned, speaking or spotlighted. Off the page it stays published but paused, held by a server mute (Part G); the grant always allows the camera.
   - The device closes after 10 s when nothing needs it (camera standby). The publication is kept (muted) and the picture is swapped back in place when needed.
+- **Mic blocked on the student's device (Dec 10, Part 2):**
+  - The student's page tells the server (`POST /mic-blocked`, `useMicBlockedReport`) when the mic is blocked, and again when it works. It reports on joining if the browser setting already says "blocked", when a try to use the mic fails, and when the setting changes.
+  - The block counts as cleared only on proof: the browser setting turns to "allowed", or the mic actually goes live. Dismissing the notice or turning the mic off does not clear it.
+  - The teacher sees a chip on the student's roster row ("Mic blocked", "Mic busy", "No mic", "Mic not allowed"), with a tooltip saying what it means. When the student has a tile on screen, it also gets an amber "!" next to the mic. These come from `/state` `micBlocked`, for the teacher only.
+  - The student sees the fix as numbered steps (`permissionDeniedSteps`). Samsung Internet has its own steps, because it has no tune icon.
+  - Why: on Dec 9, 218 students joined with the mic blocked (161 on Android Chrome). The teacher only saw a student who stayed silent after being unmuted.
 - **Student mic on phones and tablets:** self-mute keeps the publication, muted, with the mic device released (no call audio mode). Unmute re-opens the device inside the same publication (Part G).
 
 ## Media

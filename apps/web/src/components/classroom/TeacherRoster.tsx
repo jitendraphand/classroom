@@ -32,6 +32,7 @@ import { filterPeople } from '@/lib/peopleSearch';
 import { ROSTER_PAGE, rosterWindow } from '@/lib/rosterWindow';
 import { rosterMicState, type RosterMicState } from '@/lib/speakingRules';
 import { MAX_SPOTLIGHTS } from '@/lib/spotlights';
+import { micBlockedLabel, micBlockedTitle, type MicBlockKind } from '@/lib/micBlocked';
 import { DEFAULT_MIC_RULE, MIC_RULES, MIC_RULE_LABEL, type MicRule } from '@/lib/micRules';
 
 export type TeacherRosterPerson = {
@@ -44,6 +45,8 @@ export type TeacherRosterPerson = {
   drawing?: boolean;
   focus?: FocusStatus;
   focusIphone?: boolean;
+  /** Dec 10: mic blocked on the student's device (issue kind). */
+  micBlocked?: MicBlockKind | null;
   reconnecting?: boolean;
   late?: boolean;
   mutedByTeacher?: boolean;
@@ -241,6 +244,7 @@ export function TeacherRoster({
             const raised = !!p.handRaised;
             const spot = spotIds.has(p.id);
             const focus = focusLabel(p.focus, p.focusIphone);
+            const micBlock = micBlockedLabel(p.micBlocked);
             return (
               <li
                 key={p.id}
@@ -269,7 +273,7 @@ export function TeacherRoster({
                     name keeps its room and the row icons always fit. */}
                 <span className="roster-main">
                   <span className="roster-name" title={p.displayName}>{p.displayName}</span>
-                  {(spot || focus || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
+                  {(spot || focus || micBlock || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
                     <span className="roster-chips">
                       {spot && (
                         <span className="roster-chip roster-chip-spot" data-testid="roster-spot-tag" title="In the spotlight">
@@ -282,6 +286,11 @@ export function TeacherRoster({
                           title={focus}
                         >
                           {focus}
+                        </span>
+                      )}
+                      {micBlock && (
+                        <span className="roster-chip roster-chip-warn" data-testid="roster-mic-blocked" title={micBlockedTitle(p.micBlocked)}>
+                          {micBlock}
                         </span>
                       )}
                       {(reconnectingIds.has(p.livekitIdentity) || p.reconnecting) && (

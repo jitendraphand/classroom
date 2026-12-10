@@ -18,6 +18,8 @@ export type MediaErrorKind =
 
 export type PermissionBrowserKind =
   | 'chrome-android'
+  /** Samsung Internet on Android (Dec 10): its permission menus differ from Chrome's. */
+  | 'samsung-android'
   | 'ios-safari'
   /** Chrome (or Edge) on iPhone / iPad (Dec 7: Chrome is the recommended browser; its steps differ from Safari's). */
   | 'ios-chrome'
@@ -35,6 +37,8 @@ export type MediaAccessIssue = {
   message: string;
   hint: string;
   canRetry: boolean;
+  /** The hint as numbered steps, when it is the "how to unblock" hint (Dec 10). */
+  steps?: string[];
   /** For the anonymous block report (Dec 1): DOMException name and permission state. */
   errName?: string;
   permState?: string;
@@ -60,36 +64,83 @@ export function detectPermissionBrowser(ua: string, maxTouchPoints = 0): Permiss
   const isIOS =
     /iPhone|iPad|iPod|CriOS|FxiOS/i.test(ua) || (/Macintosh/i.test(ua) && maxTouchPoints > 1);
   if (isIOS) return /CriOS|EdgiOS/i.test(ua) ? 'ios-chrome' : 'ios-safari';
-  if (/Android/i.test(ua) && /Chrome|Chromium|EdgA|SamsungBrowser/i.test(ua)) return 'chrome-android';
+  if (/Android/i.test(ua) && /SamsungBrowser/i.test(ua)) return 'samsung-android';
+  if (/Android/i.test(ua) && /Chrome|Chromium|EdgA/i.test(ua)) return 'chrome-android';
   if (/Firefox|FxiOS/i.test(ua)) return 'firefox';
   if (/Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Android/i.test(ua)) return 'safari-mac';
   if (/Chrome|Chromium|Edg\//i.test(ua)) return 'desktop-chromium';
   return 'other';
 }
 
-export function permissionDeniedHint(media: MediaKind, browser: PermissionBrowserKind): string {
+/**
+ * Numbered fix steps (Dec 10, Part 2): the Dec 9 logs had 218 students join
+ * with the mic blocked, 161 of them on Android Chrome, and one sentence of
+ * arrows was hard to follow on a phone. Two places can block it: the site
+ * setting in the browser, and the device's own setting for the browser app
+ * (Nov 27: both are named, because a block in the device settings never
+ * shows a popup either). Samsung Internet has no tune icon, so it gets its
+ * own steps.
+ */
+export function permissionDeniedSteps(media: MediaKind, browser: PermissionBrowserKind): string[] {
   const label = media === 'camera' ? 'Camera' : 'Microphone';
-  // Two places can block it: the site setting in the browser, and the device's
-  // own setting for the browser app (Nov 27: both are named, because a block in
-  // the device settings never shows a popup either).
+  const lower = label.toLowerCase();
   switch (browser) {
     case 'in-app':
-      return `This app's built-in browser cannot use the ${label.toLowerCase()}. Open the class link in Chrome (on iPhone/iPad, Chrome or Safari): use the app's ⋮ or share menu → "Open in Chrome" or "Open in browser".`;
+      return [
+        `This app's built-in browser cannot use the ${lower}. Open the class link in Chrome (on iPhone/iPad, Chrome or Safari).`,
+        `Use the app's ⋮ or share menu → "Open in Chrome" or "Open in browser".`,
+      ];
     case 'chrome-android':
-      return `Tap the tune/lock icon to the left of the address bar → Permissions → ${label} → Allow (or "Reset permissions"). If it is already allowed: Android Settings → Apps → Chrome → Permissions → ${label} → Allow. Then tap Try again.`;
+      return [
+        `Tap the tune/lock icon to the left of the address bar → Permissions → ${label} → Allow (or "Reset permissions").`,
+        `Still blocked? Android Settings → Apps → Chrome → Permissions → ${label} → Allow.`,
+        `Come back here and tap Try again.`,
+      ];
+    case 'samsung-android':
+      return [
+        `Tap the lock icon in the address bar → Permissions → ${label} → Allow. No lock icon? Tap ≡ (menu) → Settings → Sites and downloads → Site permissions → ${label} → allow this site.`,
+        `Still blocked? Android Settings → Apps → Samsung Internet → Permissions → ${label} → Allow.`,
+        `Come back here and tap Try again.`,
+      ];
     case 'ios-chrome':
-      return `Open the Settings app → Chrome (newer iOS: Apps → Chrome; for Edge: Edge) → turn on ${label}. Then reload this page and tap Try again. If Chrome asks again, tap Allow.`;
+      return [
+        `Open the Settings app → Chrome (newer iOS: Apps → Chrome; for Edge: Edge) → turn on ${label}.`,
+        `Come back, reload this page and tap Try again. If Chrome asks, tap Allow.`,
+      ];
     case 'ios-safari':
-      return `Tap "aA" in the address bar → Website Settings → ${label} → Allow. Also check Settings → Safari → ${label} → Allow (or Settings → Chrome → ${label} for Chrome). Then tap Try again.`;
+      return [
+        `Tap "aA" in the address bar → Website Settings → ${label} → Allow.`,
+        `Still blocked? Settings → Safari → ${label} → Allow (or Settings → Chrome → ${label} for Chrome).`,
+        `Come back here and tap Try again.`,
+      ];
     case 'desktop-chromium':
-      return `Click the tune/lock icon on the left of the address bar → ${label} → Allow (or "Reset permission"), then reload. Also check the computer's privacy settings (Windows: Settings → Privacy → ${label}; Mac: System Settings → Privacy & Security → ${label} → your browser).`;
+      return [
+        `Click the tune/lock icon on the left of the address bar → ${label} → Allow (or "Reset permission"), then reload.`,
+        `Still blocked? Check the computer's privacy settings (Windows: Settings → Privacy → ${label}; Mac: System Settings → Privacy & Security → ${label} → your browser).`,
+      ];
     case 'firefox':
-      return `Click the crossed-out ${label.toLowerCase()} icon in the address bar → remove the block, then click Try again. Also check the computer's privacy settings for ${label.toLowerCase()} access.`;
+      return [
+        `Click the crossed-out ${lower} icon in the address bar → remove the block.`,
+        `Still blocked? Check the computer's privacy settings for ${lower} access.`,
+        `Click Try again.`,
+      ];
     case 'safari-mac':
-      return `Safari → Settings for This Website → ${label} → Allow. Also check System Settings → Privacy & Security → ${label} → Safari. Then click Try again.`;
+      return [
+        `Safari → Settings for This Website → ${label} → Allow.`,
+        `Still blocked? System Settings → Privacy & Security → ${label} → Safari.`,
+        `Click Try again.`,
+      ];
     default:
-      return `Allow ${label.toLowerCase()} for this site in your browser's settings, and for the browser in your device's privacy settings, then tap Try again.`;
+      return [
+        `Allow ${lower} for this site in your browser's settings.`,
+        `Allow it for the browser in your device's privacy settings.`,
+        `Tap Try again.`,
+      ];
   }
+}
+
+export function permissionDeniedHint(media: MediaKind, browser: PermissionBrowserKind): string {
+  return permissionDeniedSteps(media, browser).join(' ');
 }
 
 export function classifyMediaError(
@@ -447,8 +498,13 @@ export async function requestSeparatePermission(
 export function buildMediaIssue(opts: Parameters<typeof buildMediaIssueInner>[0]): MediaAccessIssue {
   const issue = buildMediaIssueInner(opts);
   const e = opts.err as { name?: unknown } | null | undefined;
+  const ua = opts.ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  const touch = opts.maxTouchPoints ?? (typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0);
+  const browser = detectPermissionBrowser(ua, touch);
+  const steps = issue.hint === permissionDeniedHint(opts.media, browser) ? permissionDeniedSteps(opts.media, browser) : undefined;
   return {
     ...issue,
+    ...(steps ? { steps } : {}),
     errName: e && typeof e === 'object' && typeof e.name === 'string' ? e.name : 'none',
     permState: opts.permState ?? 'unknown',
   };

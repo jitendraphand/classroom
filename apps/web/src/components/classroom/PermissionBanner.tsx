@@ -45,7 +45,15 @@ export function PermissionBanner({
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="font-semibold text-amber-200">{issue.title}</p>
               <p className="text-slate-200">{issue.message}</p>
-              <p className="text-[11px] text-slate-300">{issue.hint}</p>
+              {issue.steps && issue.steps.length > 1 ? (
+                <ol data-testid={`permission-steps-${issue.media}`} className="list-decimal space-y-0.5 pl-4 text-[11px] text-slate-300">
+                  {issue.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-[11px] text-slate-300">{issue.hint}</p>
+              )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {issue.canRetry && retry && (

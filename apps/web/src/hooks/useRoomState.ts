@@ -77,6 +77,8 @@ export type RoomState = {
   admitted: ({
     focus?: import('@/lib/focusStatus').FocusStatus;
     focusIphone?: boolean;
+    /** Teacher view (Dec 10): the mic is blocked on this student's device (issue kind). */
+    micBlocked?: import('@/lib/micBlocked').MicBlockKind | null;
     id: string;
     displayName: string;
     role: string;

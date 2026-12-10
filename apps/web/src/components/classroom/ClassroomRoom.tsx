@@ -85,6 +85,8 @@ import { WhiteboardHost, WhiteboardViewer, forgetBoardOfOtherClass, hasSavedBoar
 import { useChatThread } from './chatThread';
 // Chat UI loads on first open (the thread hook above keeps unread counts live).
 const ChatView = dynamic(() => import('./Chat').then((m) => m.ChatView), { ssr: false });
+import { useMicBlockedReport } from './useMicBlockedReport';
+import { micBlockedLabel, micBlockedTitle } from '@/lib/micBlocked';
 import { enterFullscreen, exitFullscreenIfActive, fullscreenSupported, isFullscreenNow, useStudentFocus } from './useStudentFocus';
 
 import { useScreenWakeLock } from './useScreenWakeLock';
@@ -737,7 +739,7 @@ function RoomInner({
   const router = useRouter();
   const room = useRoomContext();
   const micLive = useMicLive(room);
-  const { localParticipant } = useLocalParticipant();
+  const { localParticipant, isMicrophoneEnabled: localMicLive } = useLocalParticipant();
   const [studentVideoMode, setStudentVideoMode] = useState<StudentVideoMode>(() => {
     if (typeof window === 'undefined') return 'both';
     try {
@@ -1080,6 +1082,8 @@ function RoomInner({
   const [micIssue, setMicIssue] = useState<MediaAccessIssue | null>(null);
   const [camRetryTick, setCamRetryTick] = useState(0);
   const [micRetryTick, setMicRetryTick] = useState(0);
+  // Dec 10 (Part 2): the teacher sees a "Mic blocked" mark for this student.
+  useMicBlockedReport(code, !isTeacher, micIssue, localMicLive);
   useScreenWakeLock(true);
   const [hudNotice, setHudNotice] = useState('');
   const [hudOpen, setHudOpen] = useState(false);
@@ -3190,6 +3194,7 @@ function RoomInner({
         onClick: () => void (mic.action === 'ask' ? askUnmute(st.id) : mic.action === 'allow' ? unlockAndAsk(st.id) : muteStudent(st.id, true)),
       },
       chat: { label: `Private chat with ${st.displayName}`, onClick: () => openChatWith(st.id) },
+      ...(st.micBlocked ? { micBlocked: `${micBlockedLabel(st.micBlocked)}. ${micBlockedTitle(st.micBlocked)}` } : {}),
       hand: st.handRaised ? { label: `${st.displayName} raised a hand. Tap to lower it`, onClick: () => void lowerHand(st.id) } : undefined,
       cam: camOnNow
         ? { on: true, label: `${st.displayName}: camera on` }

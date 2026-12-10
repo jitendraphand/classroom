@@ -126,6 +126,7 @@ browser sends them, so the apps' own HTTP clients pass as non-browser callers.
 | `/whiteboard`, `/whiteboard/asset`, `/draw` | board on/off, snapshots, board pictures, student drawing permission |
 | `/end`, `/leave` | end the class / leave it running |
 | `POST /api/rooms/<code>/client-log` `{e: [{t, k, d?}]}` | Part J connection log (teacher or admitted student; who comes from the session). ≤40 events, ≤24 KB, 12 posts/min per person. `k` is one of the kinds in `lib/clientLogLogic`; `d` holds at most 10 flat keys of numbers, booleans or short codes (no free text). Unknown kinds and values are dropped. Optional for the Android and Windows apps |
+| `POST /api/rooms/<code>/mic-blocked` `{kind}` | Dec 10: an admitted student reports their own mic blocked on the device (`kind` = `denied`, `needs-gesture`, `not-found`, `in-use`, `insecure`, `unsupported`, `unknown`), or `{kind: null}` once it works. 20 posts/min. The teacher's `/state` carries `micBlocked` (that kind, or `null`) on each student in `admitted`. **Native apps (on hold):** the Android and Windows student apps do not send it yet, so their students never show the mark. The teacher apps ignore the new field until they add the chip |
 | `GET /api/desktop/windows` | Windows app: latest/minimum version and download link |
 | `GET /api/desktop/android` | Android app: same, from `ANDROID_APP_LATEST`, `_MINIMUM`, `_URL` |
 
