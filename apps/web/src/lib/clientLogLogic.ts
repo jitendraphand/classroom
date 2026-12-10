@@ -202,7 +202,9 @@ export function describeClientLog(kind: string, d: D): string {
     case 'cantconnect':
       return `Stopped retrying after ${str(d?.n)} failed connects ("can't connect" screen shown)`;
     case 'netlevel':
-      return `Slow-network level ${str(d?.from)} → ${str(d?.to)}${d?.why ? ` (${str(d?.why)})` : ''}`;
+      return `Slow-network level ${str(d?.from)} → ${str(d?.to)}${
+        d && 'up' in d ? ` (camera ${['normal', 'low', 'paused'][Number(d.up)] ?? str(d.up)}, student videos ${Number(d.down) ? 'paused' : 'on'})` : ''
+      }${d?.why ? `: ${str(d?.why)}` : ''}`;
     case 'hidden':
       return d?.on ? 'Class page hidden (other tab or app)' : 'Class page visible again';
     case 'dropped':

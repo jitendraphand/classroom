@@ -148,12 +148,16 @@ This is how the product works **today**, area by area, in short.
   - Why: Dec 8 logs showed students on blocked networks retrying for the whole class, each try a full join on the SFU.
   - Fixed Dec 9: the first version counted failures only. With the growing waits, the 5th failure came 15–30 s after the first when the SFU refused connects at once (a busy class start, a brief network drop), so students gave up far too early. Now: refused-at-once connects give up after 2.5–2.8 min (8–12 tries); timed-out connects (20 s each) after about 3–3.3 min (6–7 tries). `tests/dec9retrycap.test.ts` replays both.
   - Measured before the fix, with LiveKit blocked for one student: the screen after 82 s (5 timed-out tries), no further tries, and "Try again" joins once the network is back.
-- **Teacher on a slow network (Part G4, `TeacherNetGuard`, `lib/netDegrade`):**
-  - Every 2 s (worker timer, so also while the teacher is in another tab) the teacher's page reads its own WebRTC stats: fresh upload loss and RTT, the camera's bandwidth limit, download loss, and LiveKit's rating.
-  - 6 s of bad samples → one step down: 1 student videos paused at the SFU; 2 teacher camera sent at its lowest layer only; 3 teacher camera paused (publication kept). Voice, board and screen share are never touched.
-  - 30 s of good samples → one step up. A relapse within 60 s doubles the wait (max 2 min). For 30 s after a step up only loss and RTT count, because the browser's bandwidth estimate needs ~25 s to climb back. LiveKit's rating counts only at levels 0–1 (it rates switched-off layers as poor).
-  - The teacher sees what was done ("Your internet is slow. Student videos are paused…"), and "Your internet is better" when back to normal. The level carries over a rejoin.
-  - Measured with the teacher's upload throttled: 250 kbit/s → level 1 after 9 s, level 2 after 17 s, back to normal ~1 min after the throttle ends; 80 kbit/s → level 3 after 24 s, one relapse to level 2 on the way back.
+- **Teacher on a slow network (Part G4, reworked Dec 10; `TeacherNetGuard`, `lib/netDegrade`):**
+  - Every 2 s (worker timer, so also while the teacher is in another tab) the teacher's page reads its own WebRTC stats: fresh upload loss and RTT, the camera's bandwidth limit, and download loss. LiveKit's own connection rating is **not** used.
+  - Two independent tracks:
+    - **Upload** (upload loss ≥8%, RTT ≥800 ms, or the camera "bandwidth limited" for 15 s without a break): 1 teacher camera sent at its lowest layer only; 2 teacher camera paused (publication kept).
+    - **Download** (loss ≥8% on received video): student videos paused at the SFU.
+  - 10 s of trouble on a track → one step down on that track. Voice, board and screen share are never touched.
+  - 30 s of good samples → one step up. A relapse within 60 s doubles the wait (max 2 min). For 30 s after an upload step up only loss and RTT count, because the browser's bandwidth estimate needs ~25 s to climb back.
+  - The teacher sees what was done ("Your internet is slow: your camera is sent at low quality. Voice, board and screen share continue."), and "Your internet is better" when back to normal. The levels carry over a rejoin. Telemetry `netlevel` logs one combined level (0–3) plus `up` and `down`.
+  - Why reworked: on Dec 9 (first day live) teachers spent 56% of class time stepped down; 85% of the 336 step-downs had no loss or high RTT behind them, only LiveKit "poor" (45% of the time with the camera on, 3% with it off) and/or a briefly bandwidth-limited camera, and the first step paused student videos, which does not help an upload problem. See DECISIONS.md.
+  - Measured Dec 9 (first version) with the teacher's upload throttled: 250 kbit/s → first step after 9 s; 80 kbit/s → camera paused after 24 s. With the Dec 10 timings expect ~10–25 s to the first step.
 - **Whiteboard while the teacher is offline (Part G5):** a board change that cannot be sent is kept, not dropped (before: retried for 1.6 s, then lost). The board is marked as owed and sent whole (every queued change, in order) as soon as the connection is up, including after a rejoin, whose first snapshots used to give up before the new connection was ready. The server's stored copy is refreshed at the same time. The teacher sees "You are offline. Keep writing…" on the board. Measured with real cuts: 10 s and 40 s → all strokes drawn during the cut reach the student ~3 s after the network returns.
 - **TURN:** none on `main`. On the branch (Part E), TURN over TLS on port 443 is ready but opt-in and not deployed. See [TURN-443.md](TURN-443.md).
   - Turning it on is one script run: `TURN443=1 ./scripts/configure-domain-tls.sh` writes the TURN block, the layer4 Caddyfile and `COMPOSE_FILE=docker-compose.yml:docker-compose.turn443.yml` into `.env`, so a plain `docker compose up` uses the layer4 Caddy image. `TURN443=0` removes all three, but leaves a `COMPOSE_FILE` the admin set by hand.
@@ -224,7 +228,7 @@ This is how the product works **today**, area by area, in short.
 | G1 | No more track churn: student cameras stay published across page turns (server mute, not grant), phone mics stay published when muted; big sessions rejoin instead of failing a resume; a rejoin keeps the teacher's camera and mute state |
 | G2 | Teacher recovers faster: 15 s stuck limit, rejoin waits for LiveKit and reuses the held token, camera parked across the remount, stable LiveKitRoom handlers |
 | G3 | Students see the teacher's last frame and a "reconnecting" banner during a teacher drop (teacher pulse `t-pulse`) |
-| G4 | Teacher on a slow network: student videos, then camera quality, then the camera step down on their own, with a notice; back up when the network recovers |
+| G4 | Teacher on a slow network: upload trouble lowers then pauses the teacher camera, download trouble pauses student videos, with a notice; back up when the network recovers (reworked Dec 10) |
 | G5 | Whiteboard changes made while the teacher is offline are kept and sent when the connection is back |
 | H | A student whose connect fails 5 times in a row stops retrying and sees what to try (another network or browser), with Try again |
 | I | LiveKit config: Docker's bridge address is no longer offered to browsers (needs a key sync and LiveKit restart on the server) |

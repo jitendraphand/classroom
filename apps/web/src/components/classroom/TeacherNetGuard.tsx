@@ -14,14 +14,16 @@ import {
 import {
   initialNetState,
   netActions,
+  netLevelOf,
   netNotice,
   stepNet,
   badReasons,
   settling,
   NET_RECOVERED_NOTICE,
-  type NetLevel,
+  type DownLevel,
   type NetSample,
   type NetState,
+  type UpLevel,
 } from '@/lib/netDegrade';
 import { startTicker } from '@/lib/teacherPulse';
 import { senderKind } from '@/lib/realtimePackets';
@@ -30,8 +32,8 @@ import { enqueueLocalPublish } from './localPublish';
 const SAMPLE_EVERY_MS = 2_000;
 const RECOVERED_SHOW_MS = 6_000;
 
-/** The level survives a rejoin (a weak network often causes one). */
-let carriedLevel: NetLevel = 0;
+/** The levels survive a rejoin (a weak network often causes one). */
+let carried: { up: UpLevel; down: DownLevel } = { up: 0, down: 0 };
 
 type Counts = { lost: number; received: number };
 
@@ -100,9 +102,9 @@ function releaseStudentVideo(pub: RemoteTrackPublication) {
  */
 export function TeacherNetGuard() {
   const room = useRoomContext();
-  const [level, setLevel] = useState<NetLevel>(carriedLevel);
+  const [levels, setLevels] = useState(carried);
   const [recoveredAt, setRecoveredAt] = useState<number | null>(null);
-  const stateRef = useRef<NetState>(initialNetState(carriedLevel));
+  const stateRef = useRef<NetState>(initialNetState(carried));
 
   useEffect(() => {
     if (!room) return;
@@ -151,7 +153,8 @@ export function TeacherNetGuard() {
       return {
         at,
         connected,
-        lkQuality: String(room.localParticipant.connectionQuality ?? 'unknown') as NetSample['lkQuality'],
+        // LiveKit's own quality rating is not used (Dec 10): it rated the
+        // camera's layers, not the link, and stepped teachers down for nothing.
         // A bandwidth-limited camera only counts while it sends all its layers.
         camBandwidthLimited: up.bwLimited && !!camLive && lowCamera !== camLive,
         upLoss: up.loss,
@@ -160,8 +163,8 @@ export function TeacherNetGuard() {
       };
     };
 
-    const apply = async (lvl: NetLevel) => {
-      const act = netActions(lvl);
+    const apply = async (lv: { up: UpLevel; down: DownLevel }) => {
+      const act = netActions(lv);
       // 1. Student videos.
       if (act.studentVideosOff) {
         for (const pub of studentCameraPubs(room)) {
@@ -201,19 +204,23 @@ export function TeacherNetGuard() {
       try {
         const s = await sample();
         if (!alive) return;
-        const before = stateRef.current.level;
-        const settle = settling(stateRef.current, s.at);
-        const w = badReasons(s, before, settle);
-        stateRef.current = stepNet(stateRef.current, s);
-        const after = stateRef.current.level;
-        if (after !== before) {
-          carriedLevel = after;
-          setLevel(after);
-          console.info('teacher network step', before, '->', after, w.join(', ') || 'good');
-          clog('netlevel', { from: before, to: after, why: w.join(' ').slice(0, 60) || 'good' });
-          if (after === 0) setRecoveredAt(Date.now());
+        const prev = stateRef.current;
+        const camBwFor = prev.camBwSince == null || !s.camBandwidthLimited ? 0 : s.at - prev.camBwSince;
+        const w = badReasons(s, camBwFor, settling(prev, s.at));
+        const next = stepNet(prev, s);
+        stateRef.current = next;
+        if (next.up !== prev.up || next.down !== prev.down) {
+          const lv = { up: next.up, down: next.down };
+          carried = lv;
+          setLevels(lv);
+          const from = netLevelOf(prev);
+          const to = netLevelOf(next);
+          const why = [...(next.up !== prev.up ? w.up : []), ...(next.down !== prev.down ? w.down : [])].join(' ');
+          console.info('teacher network step', prev.up, prev.down, '->', next.up, next.down, why || 'good');
+          clog('netlevel', { from, to, up: next.up, down: next.down, why: why.slice(0, 60) || 'good' });
+          if (to === 0) setRecoveredAt(Date.now());
         }
-        if (s.connected) await apply(after);
+        if (s.connected) await apply({ up: next.up, down: next.down });
       } catch (e) {
         console.warn('teacher network guard', e);
       } finally {
@@ -237,7 +244,8 @@ export function TeacherNetGuard() {
     return () => window.clearTimeout(t);
   }, [recoveredAt]);
 
-  const text = netNotice(level) ?? (recoveredAt != null ? NET_RECOVERED_NOTICE : null);
+  const level = netLevelOf(levels);
+  const text = netNotice(levels) ?? (recoveredAt != null ? NET_RECOVERED_NOTICE : null);
   if (!text) return null;
   return (
     <div
