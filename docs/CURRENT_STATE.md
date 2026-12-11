@@ -222,6 +222,8 @@ This is how the product works **today**, area by area, in short.
 - **Joining (`/join-teacher`):** name, campus (active campuses) and the meeting code; `/join-teacher/<code>` fills the code in. No password, by the owner's choice: anyone with a running meeting's code joins straight in (`POST /api/join-teacher`, 20 tries a minute per address, `lib/staffJoin`).
   - A joiner gets an ordinary seat (role STUDENT, shown as "Name · Campus") and follows the student mic rules: joins muted, the presenter unmutes or unlocks. A class code is refused: only `staffMeeting` rooms.
   - Join stays disabled until the page is interactive: a tap before that sent the plain HTML form (a GET with the name in the address bar).
+- **In the meeting:** the classroom page reads `staffMeeting` from the room state and swaps its words (`lib/meetingWords`, `components/classroom/meetingMode`): teacher → presenter, student(s) → teacher(s), class → meeting (e.g. "Presenter is in the room", "Leave meeting"). No attendance button. A joiner who left rejoins through `/join-teacher/<code>`.
+- **Admin Live tab:** a "Staff meetings" list (presenter, code, number joined, start time) with End meeting, shown only while one runs (`GET/POST /api/admin/staff-meetings`, Monitor live privilege). Staff meetings never appear among the classes.
 - Coming in later parts: strictly one co-presenter at a time (share screen, mute/unmute/lock mics, remove people, and pass the role to someone else, which takes it from them; the presenter picks or changes the co-presenter at any time, and only the presenter ends the meeting; nobody can remove the presenter); higher video and share quality; presenter and co-presenter videos first.
 
 ## Servers

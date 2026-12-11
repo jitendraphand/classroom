@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { Avatar } from '@/components/ui/Avatar';
+import { useWords } from './meetingMode';
 
 type Props = {
   stream: MediaStream | null;
@@ -22,6 +23,7 @@ export function LocalPreview({
   hideSampleStatus = false,
   isTeacher = false,
 }: Props) {
+  const w = useWords();
   const ref = useRef<HTMLVideoElement>(null);
   const hasVideo = !!stream && stream.getVideoTracks().some((t) => t.enabled && t.readyState === 'live');
 
@@ -50,13 +52,13 @@ export function LocalPreview({
           </p>
           {!hideSampleStatus && (
             <p className="text-2xs text-slate-300">
-              {isTeacher
+              {w(isTeacher
                 ? inSample
                   ? 'Visible to students'
                   : 'Not visible to students'
                 : inSample
                   ? 'Publishing to teacher'
-                  : 'Local preview only'}
+                  : 'Local preview only')}
             </p>
           )}
         </div>

@@ -80,6 +80,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     return jsonOk({
       code: room.code,
       name: room.name,
+      staffMeeting: room.staffMeeting,
       status: 'ENDED',
       ended: true,
       ...(endedBy ? { endedBy } : {}),
@@ -114,6 +115,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     return jsonOk({
       code: room.code,
       name: room.name,
+      staffMeeting: room.staffMeeting,
       status: room.status,
       teacherName: room.teacher.name,
       teacherGender: teacherGenderOf(room.teacher.gender),
@@ -149,6 +151,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       return jsonOk({
         code: room.code,
         name: room.name,
+        staffMeeting: room.staffMeeting,
         status: room.status,
         teacherName: room.teacher.name,
         teacherGender: teacherGenderOf(room.teacher.gender),
@@ -439,6 +442,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
 
   return jsonOk({
     code: room.code,
+    /** Dec 11: a staff meeting, not a class (words, no class info). */
+    staffMeeting: room.staffMeeting,
     // Readable title (Nov 25): "Physics · Airport Campus · Grade 7 · …", not the stored codes.
     name: classInfo ? [classInfo.subject, classInfo.audience].filter(Boolean).join(' · ') || room.name : room.name,
     status: room.status,

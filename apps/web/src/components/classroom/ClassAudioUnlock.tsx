@@ -10,10 +10,12 @@
  */
 import { StartAudio, useRoomContext } from '@livekit/components-react';
 import { useEffect } from 'react';
+import { useWords } from './meetingMode';
 
 export const START_AUDIO_LABEL = 'Tap to turn on class sound';
 
 export function ClassAudioUnlock() {
+  const w = useWords();
   const room = useRoomContext();
   useEffect(() => {
     if (!room) return;
@@ -37,7 +39,7 @@ export function ClassAudioUnlock() {
   }, [room]);
   return (
     <StartAudio
-      label={START_AUDIO_LABEL}
+      label={w(START_AUDIO_LABEL)}
       className="fixed left-1/2 top-3 z-[80] -translate-x-1/2 rounded-full border border-amber-400/50 bg-surface-1/95 px-4 py-2 text-sm font-semibold text-amber-200 shadow-lift backdrop-blur"
     />
   );

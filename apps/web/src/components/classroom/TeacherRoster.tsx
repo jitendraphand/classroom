@@ -34,6 +34,7 @@ import { rosterMicState, type RosterMicState } from '@/lib/speakingRules';
 import { MAX_SPOTLIGHTS } from '@/lib/spotlights';
 import { micBlockedLabel, micBlockedTitle, type MicBlockKind } from '@/lib/micBlocked';
 import { DEFAULT_MIC_RULE, MIC_RULES, MIC_RULE_LABEL, type MicRule } from '@/lib/micRules';
+import { useWords } from './meetingMode';
 
 export type TeacherRosterPerson = {
   id: string;
@@ -111,6 +112,7 @@ export function TeacherRoster({
   micRule = DEFAULT_MIC_RULE,
   onMicRule,
 }: TeacherRosterProps) {
+  const w = useWords();
   const [rulesOpen, setRulesOpen] = useState(false);
   // Shown at once; the class state confirms it a moment later.
   const [pendingRule, setPendingRule] = useState<MicRule | null>(null);
@@ -188,7 +190,7 @@ export function TeacherRoster({
             onKeyDown={(e) => {
               if (e.key === 'Escape') setRosterQuery('');
             }}
-            aria-label="Search students"
+            aria-label={w('Search students')}
           />
           {rosterQuery.trim() && (
             <span className="chat-search-count">
@@ -232,8 +234,8 @@ export function TeacherRoster({
           {rosterStudents.length === 0 && (
             <EmptyState
               icon={<IconUsers size={22} />}
-              title="No students yet"
-              description="Admitted students will show up in this roster."
+              title={w('No students yet')}
+              description={w('Admitted students will show up in this roster.')}
               className="py-6"
             />
           )}

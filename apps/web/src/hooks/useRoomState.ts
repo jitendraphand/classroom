@@ -33,6 +33,8 @@ export type RosterInfo = {
 export type RoomState = {
   code: string;
   name: string;
+  /** Dec 11: a staff meeting (meeting words; teachers join at /join-teacher). */
+  staffMeeting?: boolean;
   status: string;
   ended?: boolean;
   /** Who ended the class, when known (admin end is surfaced to the teacher). */

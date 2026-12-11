@@ -1,6 +1,8 @@
 'use client';
 
 import { measureSession } from '@/lib/resumeGuard';
+import { setMeetingMode, useWords } from './meetingMode';
+import { staffJoinPath } from '@/lib/staffJoinPaths';
 import { TeacherHold, TeacherPulse } from './TeacherHold';
 import { TeacherNetGuard } from './TeacherNetGuard';
 import { forgetMediaChoice, initialMedia, recallMediaChoice, rememberMediaChoice } from '@/lib/mediaChoice';
@@ -258,6 +260,7 @@ function ParticipantGrid({
   /** Students the roster has already dropped. Their tracks are not shown. */
   hiddenIdentities?: readonly string[];
 }) {
+  const w = useWords();
   void _visibleIdentities;
   const hidden = new Set(hiddenIdentities);
   const tracks = useTracks(
@@ -320,9 +323,11 @@ function ParticipantGrid({
           icon={<IconVideo size={28} />}
           title="Waiting for live video"
           description={
-            isTeacher
-              ? 'Student cameras are in the Class panel. Share your screen to fill this stage.'
-              : 'When your teacher shares a camera or screen, it will appear here.'
+            w(
+              isTeacher
+                ? 'Student cameras are in the Class panel. Share your screen to fill this stage.'
+                : 'When your teacher shares a camera or screen, it will appear here.'
+            )
           }
           className="min-h-[28vh]"
         />
@@ -1164,6 +1169,11 @@ function RoomInner({
   /** Share controls start as the compact pill on every share. */
   const [hudCompact, setHudCompact] = useState(true);
   const { state, refresh } = useRoomState(code, 2000, room);
+  const w = useWords();
+  const staffMeeting = state ? !!state.staffMeeting : undefined;
+  useEffect(() => {
+    if (staffMeeting !== undefined) setMeetingMode(staffMeeting);
+  }, [staffMeeting]);
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   /**
@@ -3135,8 +3145,8 @@ function RoomInner({
           });
         }
       : undefined,
-    videoPanelLabel: isTeacher ? undefined : studentVideoModeLabel(studentVideoMode),
-    videoPanelShortLabel: isTeacher ? undefined : studentVideoModeShortLabel(studentVideoMode),
+    videoPanelLabel: isTeacher ? undefined : w(studentVideoModeLabel(studentVideoMode)),
+    videoPanelShortLabel: isTeacher ? undefined : w(studentVideoModeShortLabel(studentVideoMode)),
     onCycleVideoPanel: isTeacher ? undefined : () => setStudentVideoMode((m) => nextStudentVideoMode(m)),
     micWaitNote:
       !isTeacher && micWaiting
@@ -3302,12 +3312,7 @@ function RoomInner({
     });
     const covered = fsGate === 'block';
     const fsText = fullscreenGateText({ status: focus.status, everFullscreen: focus.everFullscreen });
-    const badge =
-      showTeacherScreen
-        ? 'Teacher screen'
-        : teacherHere
-          ? 'Teacher is in the room'
-          : 'Waiting for teacher…';
+    const badge = w(showTeacherScreen ? 'Teacher screen' : teacherHere ? 'Teacher is in the room' : 'Waiting for teacher…');
 
     return withDrawing(
       <main className="stage-fullscreen">
@@ -3397,8 +3402,8 @@ function RoomInner({
             aria-label={fsText.label}
           >
             <IconScreen size={36} className="text-brand-300" />
-            <span className="font-display text-xl font-semibold">{fsText.title}</span>
-            <span className="max-w-sm text-sm text-slate-400">{fsText.body}</span>
+            <span className="font-display text-xl font-semibold">{w(fsText.title)}</span>
+            <span className="max-w-sm text-sm text-slate-400">{w(fsText.body)}</span>
           </button>
         )}
         {fsGate === 'hint' && !fsHintOff && (
@@ -3407,7 +3412,7 @@ function RoomInner({
             role="status"
             data-testid="fullscreen-hint"
           >
-            <span className="max-w-sm">{fsText.body}</span>
+            <span className="max-w-sm">{w(fsText.body)}</span>
             <button
               type="button"
               className="rounded-lg bg-white/15 px-3 py-2 font-semibold"
@@ -3466,9 +3471,11 @@ function RoomInner({
             <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-ink-950 px-6 text-center text-slate-400">
               <IconVideo size={32} />
               <p className="max-w-sm text-sm">
-                {teacherHere
-                  ? 'Your teacher is here. Their screen will fill this view when they share it.'
-                  : 'Waiting for teacher…'}
+                {w(
+                  teacherHere
+                    ? 'Your teacher is here. Their screen will fill this view when they share it.'
+                    : 'Waiting for teacher…'
+                )}
               </p>
             </div>
           )}
@@ -3573,9 +3580,9 @@ function RoomInner({
         scheduledStart={state?.classInfo?.scheduledStart ?? null}
         scheduledEnd={state?.classInfo?.scheduledEnd ?? null}
         extra={[
-          { k: 'Class code', v: code },
+          { k: w('Class code'), v: code },
           { k: 'Videos shown', v: `${v.shown}/${v.total}` },
-          { k: 'Students', v: `${studentCount}` },
+          { k: w('Students'), v: `${studentCount}` },
           { k: 'Status', v: live },
         ]}
       />
@@ -3781,7 +3788,7 @@ function RoomInner({
         <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone={isTeacher ? 'brand' : 'neutral'}>
-                {isTeacher ? 'Teacher' : 'Student'}
+                {w(isTeacher ? 'Teacher' : 'Student')}
               </Badge>
               <Badge tone="success" pulse>
                 Live
@@ -3862,7 +3869,7 @@ function RoomInner({
           data-testid="teacher-notice"
           className="teacher-banner"
         >
-          <span className="flex-1">{hudNotice}</span>
+          <span className="flex-1">{w(hudNotice)}</span>
           <button
             type="button"
             className="rounded px-1.5 py-0.5 font-semibold text-amber-200 hover:underline"
@@ -4193,7 +4200,7 @@ function RoomInner({
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-surface-1 p-6 text-center shadow-lift"
           >
             <p id="full-ask-title" className="font-display text-lg font-semibold">
-              Start the class in full screen?
+              {w('Start the class in full screen?')}
             </p>
             <p className="mt-1 text-sm text-slate-400">More room for videos and the whiteboard. Press Esc to leave full screen.</p>
             <div className="mt-5 flex justify-center gap-3">
@@ -4224,11 +4231,11 @@ function RoomInner({
             className="w-full max-w-sm rounded-2xl border border-white/10 bg-surface-1 p-6 text-center shadow-lift"
           >
             <p id="end-class-title" className="font-display text-lg font-semibold">
-              End class for everyone?
+              {w('End class for everyone?')}
             </p>
             <div className="mt-5 flex justify-center gap-3">
               <Button variant="danger" onClick={() => void confirmEndClass()} disabled={endingClass}>
-                End class
+                {w('End class')}
               </Button>
               <Button variant="secondary" onClick={() => { setEndAsk(false); setEndingClass(false); }} disabled={endingClass}>
                 Cancel
@@ -4328,6 +4335,7 @@ const endProbeInflight = new Map<string, Promise<{ httpStatus: number; body: Pro
 
 export function ClassroomRoom({ code }: { code: string }) {
   const router = useRouter();
+  const w = useWords();
   const [tokenData, setTokenData] = useState<TokenPayload | null>(null);
   const [error, setError] = useState('');
   const [classEnded, setClassEnded] = useState(false);
@@ -4752,6 +4760,7 @@ export function ClassroomRoom({ code }: { code: string }) {
       setIsTeacher(false);
     }
 
+    if (typeof state.staffMeeting === 'boolean') setMeetingMode(state.staffMeeting);
     if (state.me?.viaSchoolApp) markSchoolStudentTab();
     setSchoolStudent(!!state.me?.viaSchoolApp || isSchoolStudentTab());
     setDisplayName(state.me?.displayName || 'You');
@@ -4855,12 +4864,14 @@ export function ClassroomRoom({ code }: { code: string }) {
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6">
         <div className="max-w-md rounded-2xl border border-white/10 bg-surface-1 p-8 text-center shadow-lift">
           <p className="font-display text-2xl font-semibold tracking-tight">
-            {handoff === 'session' ? 'You were signed in on another device' : 'Class continued on another device'}
+            {w(handoff === 'session' ? 'You were signed in on another device' : 'Class continued on another device')}
           </p>
           <p className="mt-2 text-sm text-slate-400">
-            {handoff === 'session'
-              ? 'This device was disconnected from the class because your account signed in somewhere else.'
-              : 'This class was opened with your account on another device or tab, so this one was disconnected. The class itself carries on there.'}
+            {w(
+              handoff === 'session'
+                ? 'This device was disconnected from the class because your account signed in somewhere else.'
+                : 'This class was opened with your account on another device or tab, so this one was disconnected. The class itself carries on there.'
+            )}
           </p>
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Button onClick={() => void takeBack()} disabled={takingBack}>
@@ -4880,14 +4891,14 @@ export function ClassroomRoom({ code }: { code: string }) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6" data-finished="ended">
         <div className="max-w-md rounded-2xl border border-white/10 bg-surface-1 p-8 text-center shadow-lift">
-          <p className="font-display text-2xl font-semibold tracking-tight">{endCopy.title}</p>
-          <p className="mt-2 text-sm text-slate-400">{endCopy.body}</p>
+          <p className="font-display text-2xl font-semibold tracking-tight">{w(endCopy.title)}</p>
+          <p className="mt-2 text-sm text-slate-400">{w(endCopy.body)}</p>
           {isTeacher && endedSessionId && <TeacherClassSummary classSessionId={endedSessionId} />}
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <Button variant={isTeacher ? 'primary' : 'secondary'} onClick={() => void goHomeAfterEnd()}>
               {isTeacher ? 'Dashboard' : 'Home'}
             </Button>
-            {isTeacher && (
+            {isTeacher && w('class') === 'class' && (
               <Button variant="secondary" onClick={() => router.push('/teacher/attendance')}>
                 Attendance
               </Button>
@@ -4901,12 +4912,12 @@ export function ClassroomRoom({ code }: { code: string }) {
   if (cantConnect) {
     return (
       <main data-testid="cant-connect" className="flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center">
-        <h1 className="text-lg font-semibold text-slate-100">We can&apos;t connect you to the class</h1>
+        <h1 className="text-lg font-semibold text-slate-100">{w("We can't connect you to the class")}</h1>
         <ul className="max-w-md list-disc space-y-1 pl-5 text-left text-sm text-slate-300">
           <li>Switch to another network: mobile data instead of Wi-Fi, or the other way round.</li>
           <li>Some school or office Wi-Fi blocks video classes. Try another network if you can.</li>
-          <li>Open the class in Chrome, or update this browser.</li>
-          <li>The class may be very busy right now. Wait a minute, then try again.</li>
+          <li>{w('Open the class in Chrome, or update this browser.')}</li>
+          <li>{w('The class may be very busy right now. Wait a minute, then try again.')}</li>
         </ul>
         <div className="flex flex-wrap justify-center gap-2">
           <Button
@@ -4936,7 +4947,7 @@ export function ClassroomRoom({ code }: { code: string }) {
         <p className="max-w-md text-sm text-slate-400">
           {signIn
             ? 'You may have signed in on another device.'
-            : 'Check the internet connection on this device, then press Try again. The class keeps going while you reconnect.'}
+            : w('Check the internet connection on this device, then press Try again. The class keeps going while you reconnect.')}
         </p>
         <div className="flex flex-wrap justify-center gap-2">
           {signIn ? (
@@ -5300,19 +5311,21 @@ function StudentFinished({
     }
   }, [showForm, formDone, eligible, reason]);
   const copy = finishCopy(reason);
+  const w = useWords();
+  const staff = w('class') !== 'class';
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 px-6" data-finished={reason}>
       <div className="max-w-md rounded-2xl border border-white/10 bg-surface-1 p-8 text-center shadow-lift">
-        <p className="font-display text-2xl font-semibold tracking-tight">{copy.title}</p>
-        <p className="mt-2 text-sm text-slate-400">{copy.body}</p>
+        <p className="font-display text-2xl font-semibold tracking-tight">{w(copy.title)}</p>
+        <p className="mt-2 text-sm text-slate-400">{w(copy.body)}</p>
         {showForm && !formDone && <FeedbackForm code={code} onDone={() => setFormDone(true)} />}
         {(reason === 'left' || reason === 'removed') && (
           <a
-            href={schoolStudent ? '/student' : `/join/${code}`}
+            href={staff ? staffJoinPath(code) : schoolStudent ? '/student' : `/join/${code}`}
             className="btn-primary mt-5 inline-flex px-4 py-2 text-sm"
             data-testid="rejoin-class"
           >
-            {reason === 'removed' ? 'Join again' : 'Rejoin class'}
+            {reason === 'removed' ? 'Join again' : w('Rejoin class')}
           </a>
         )}
       </div>

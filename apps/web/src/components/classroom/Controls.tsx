@@ -22,6 +22,7 @@ import { MicOptions } from './MicOptions';
 import { useSyncExternalStore } from 'react';
 import { micHealth, onMicHealth } from '@/lib/audio/micHealth';
 import type { ReactNode } from 'react';
+import { useWords } from './meetingMode';
 
 /** A toolbar button with a short visible caption under it (dock and phone bar; not the narrow rail). */
 function Tool({ caption, show, wide, children }: { caption: string; show: boolean; wide?: boolean; children: ReactNode }) {
@@ -161,6 +162,7 @@ export function Controls({
   onCycleVideoPanel,
   micWaitNote,
 }: Props) {
+  const w = useWords();
   void _canPublishVideo;
   const teacherMuted = !!mutedByTeacher && !isTeacher;
   const lockReason = !isTeacher && micLockReason ? micLockReason : null;
@@ -205,7 +207,7 @@ export function Controls({
           data-no-auto-fullscreen
           label={
             teacherMuted
-              ? mutedNote || 'Muted by teacher'
+              ? mutedNote || w('Muted by teacher')
               : lockReason
                 ? lockReason
               : micBlocked
@@ -298,7 +300,7 @@ export function Controls({
                 ? 'Stop whiteboard sharing'
                 : whiteboardPaused
                   ? 'Resume the paused whiteboard (same board)'
-                  : 'Share a whiteboard (students see it live)'
+                  : w('Share a whiteboard (students see it live)')
             }
             active={!!whiteboardOn}
             onClick={onToggleWhiteboard}
@@ -322,7 +324,7 @@ export function Controls({
         {onYoutube && (
           <Tool caption="YouTube" show={captions} wide={wide}>
             <IconButton
-              label={youtubeOn ? 'Stop the YouTube video' : 'Show a YouTube video (students watch in step with you)'}
+              label={youtubeOn ? 'Stop the YouTube video' : w('Show a YouTube video (students watch in step with you)')}
               active={youtubeOn}
               onClick={onYoutube}
               data-testid="yt-button"
@@ -426,7 +428,7 @@ export function Controls({
               <IconLeave />
             </LeaveEndMenu>
           ) : (
-            <IconButton size={btn} data-no-auto-fullscreen label="Leave class" danger onClick={onLeave}>
+            <IconButton size={btn} data-no-auto-fullscreen label={w('Leave class')} danger onClick={onLeave}>
               <IconLeave />
             </IconButton>
           )}
@@ -438,7 +440,7 @@ export function Controls({
           className={cn('w-full text-center text-2xs text-amber-200/90', layout === 'phone' ? 'mt-1' : 'mt-2')}
           role="status"
         >
-          {teacherMuted ? mutedNote || 'Muted by teacher — wait to be unmuted' : lockReason}
+          {teacherMuted ? mutedNote || w('Muted by teacher — wait to be unmuted') : lockReason}
         </p>
       )}
       {micWaitNote && !rail && (
@@ -450,7 +452,7 @@ export function Controls({
     {micLocked && rail && (
       // Outside the rail (its backdrop-filter would trap position: fixed).
       <p className="control-status-pill" role="status">
-        {teacherMuted ? mutedNote || 'Muted by teacher' : lockReason}
+        {teacherMuted ? mutedNote || w('Muted by teacher') : lockReason}
       </p>
     )}
     {micWaitNote && rail && (

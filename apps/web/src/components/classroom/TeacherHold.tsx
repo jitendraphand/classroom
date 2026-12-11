@@ -6,6 +6,7 @@ import { ConnectionQuality, ConnectionState, DisconnectReason, RoomEvent, Track,
 import { canReleaseHold, holdBannerText, showHoldFrame, teacherLinkTrouble } from '@/lib/teacherHoldLogic';
 import { PULSE_EVERY_MS, PULSE_TOPIC, pulsePayload, pulseStalled, startTicker } from '@/lib/teacherPulse';
 import { senderKind } from '@/lib/realtimePackets';
+import { useWords } from './meetingMode';
 
 /**
  * Student side of teacher continuity (Part G3, lib/teacherHoldLogic): keeps
@@ -69,6 +70,7 @@ export function TeacherPulse() {
 }
 
 export function TeacherHold({ teacherIdentities, frameWanted }: { teacherIdentities: string[]; frameWanted: boolean }) {
+  const w = useWords();
   const room = useRoomContext();
   const snapRef = useRef<HTMLCanvasElement | null>(null);
   const viewRef = useRef<HTMLCanvasElement | null>(null);
@@ -217,7 +219,7 @@ export function TeacherHold({ teacherIdentities, frameWanted }: { teacherIdentit
         data-testid="teacher-hold"
         className="pointer-events-none absolute left-1/2 top-1/2 z-[36] max-w-[min(92vw,30rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-amber-300/40 bg-black/75 px-5 py-3 text-center text-sm font-semibold text-amber-100 backdrop-blur"
       >
-        {holdBannerText(holdFor)}
+        {w(holdBannerText(holdFor))}
       </div>
     </>
   );

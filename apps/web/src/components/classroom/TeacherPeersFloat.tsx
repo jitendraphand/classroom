@@ -55,6 +55,7 @@ import {
 } from '@/lib/peerWindow';
 import { panelShown } from '@/lib/camOnDemand';
 import { isTeacherParticipant } from './participantRoles';
+import { useWords } from './meetingMode';
 
 /**
  * One student tile as it appears today: the 16:9 video area of the students
@@ -247,6 +248,7 @@ export function TeacherPeersFloat({
   sharing?: boolean;
   onDockSpace?: (space: { left: number; top: number }) => void;
 }) {
+  const w = useWords();
   const room = useRoomContext();
   const teacherSet = useMemo(() => new Set(teacherIdentities), [teacherIdentities]);
   const paneRef = useRef<HTMLDivElement | null>(null);
@@ -843,7 +845,7 @@ export function TeacherPeersFloat({
       data-docked={docked ? '1' : '0'}
       data-fill={fill ? '1' : '0'}
       style={style}
-      aria-label={fill ? 'Class videos' : portal ? 'Student videos' : 'Student videos, drag the top bar to move'}
+      aria-label={w(fill ? 'Class videos' : portal ? 'Student videos' : 'Student videos, drag the top bar to move')}
     >
       <div
         className="peers-float-header"
@@ -858,16 +860,18 @@ export function TeacherPeersFloat({
         <div className="flex min-w-0 flex-1 items-center gap-1" data-no-drag>
           {fill && (
             <span className="mr-1 truncate text-[11px] font-semibold text-slate-200" data-testid="videos-fill-title">
-              {videoPage && videoPage.total > 0
-                ? `${videoPage.total} student camera${videoPage.total === 1 ? '' : 's'} on`
-                : 'Class videos'}
+              {w(
+                videoPage && videoPage.total > 0
+                  ? `${videoPage.total} student camera${videoPage.total === 1 ? '' : 's'} on`
+                  : 'Class videos'
+              )}
             </span>
           )}
           {videoPage && onVideoPage && videoPage.pages > 1 && (
             <span
               className="inline-flex items-center gap-0.5"
               role="group"
-              aria-label={`Student videos, page ${videoPage.page + 1} of ${videoPage.pages}`}
+              aria-label={w(`Student videos, page ${videoPage.page + 1} of ${videoPage.pages}`)}
               data-testid="videos-pager"
             >
               <button
@@ -875,8 +879,8 @@ export function TeacherPeersFloat({
                 className="peers-float-slot"
                 data-testid="videos-prev"
                 onClick={() => onVideoPage(-1)}
-                aria-label="Previous page of student videos"
-                title="Previous students"
+                aria-label={w('Previous page of student videos')}
+                title={w('Previous students')}
               >
                 ‹
               </button>
@@ -892,8 +896,8 @@ export function TeacherPeersFloat({
                 className="peers-float-slot"
                 data-testid="videos-next"
                 onClick={() => onVideoPage(1)}
-                aria-label="Next page of student videos"
-                title="Next students"
+                aria-label={w('Next page of student videos')}
+                title={w('Next students')}
               >
                 ›
               </button>
@@ -906,7 +910,7 @@ export function TeacherPeersFloat({
               data-testid="videos-slots"
               onClick={onCycleSlots}
               aria-label={`Showing ${activeSlots} videos. Show ${activeSlots === 6 ? 2 : activeSlots + 2}`}
-              title={`${activeSlots} videos (you + ${activeSlots - 1} student${activeSlots - 1 === 1 ? '' : 's'}). Click for ${activeSlots === 6 ? 2 : activeSlots + 2}.`}
+              title={w(`${activeSlots} videos (you + ${activeSlots - 1} student${activeSlots - 1 === 1 ? '' : 's'}). Click for ${activeSlots === 6 ? 2 : activeSlots + 2}.`)}
             >
               {activeSlots}
             </button>
@@ -919,7 +923,7 @@ export function TeacherPeersFloat({
             data-testid="videos-close"
             data-no-drag
             onClick={onClose}
-            aria-label="Close student videos"
+            aria-label={w('Close student videos')}
             title="Close (reopen it from the toolbar on the right)"
           >
             ✕
@@ -1068,7 +1072,7 @@ export function TeacherPeersFloat({
   );
   if (portal && portalWindow) {
     return (
-      <SideWindowPortal win={portalWindow} title="Student videos">
+      <SideWindowPortal win={portalWindow} title={w('Student videos')}>
         {pane}
       </SideWindowPortal>
     );

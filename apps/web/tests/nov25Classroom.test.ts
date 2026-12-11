@@ -117,7 +117,7 @@ test('teacher header: no title/code block; (i) hover info with code, videos, stu
   const room = src('components/classroom/ClassroomRoom.tsx');
   assert.match(room, /\(!isTeacher \|\| raisedHands\.length > 0\)/);
   assert.match(room, /const teacherInfoEl = /);
-  for (const k of ['Class code', 'Videos shown', 'Students', 'Status']) assert.match(room, new RegExp(`k: '${k}'`));
+  for (const k of ['Class code', 'Videos shown', 'Students', 'Status']) assert.match(room, new RegExp(`k: (w\\()?'${k}'`));
   assert.match(room, /info=\{teacherInfoEl\('left'\)\}/);
   const info = src('components/classroom/ClassInfoButton.tsx');
   assert.match(info, /onMouseEnter=\{hover/);

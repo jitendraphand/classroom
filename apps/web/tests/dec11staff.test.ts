@@ -24,7 +24,8 @@ test('staff meeting: own room code, no class session, admin-granted teachers onl
   assert.match(lib, /canStaffMeeting/);
   assert.match(lib, /allocateUniqueCode\(\)/, 'never the permanent class code');
   assert.doesNotMatch(lib, /classSession/, 'a meeting is never a class');
-  assert.match(lib, /staffJoinPath[\s\S]*\/join-teacher\//);
+  assert.match(read('src/lib/staffJoinPaths.ts'), /staffJoinPath[\s\S]*\/join-teacher\//);
+  assert.match(lib, /staffJoinPath/);
   const api = read('src/app/api/teacher/staff-meeting/route.ts');
   assert.match(api, /getTeacherSession/);
   assert.match(api, /startStaffMeeting/);
@@ -60,4 +61,24 @@ test('join-teacher route: staff meetings only, joins muted, rate limited', () =>
   const f = read('src/components/staff/StaffJoinForm.tsx');
   assert.match(f, /disabled=\{busy \|\| !ready\}/, 'no plain-HTML submit before hydration');
   assert.match(read('src/app/join-teacher/[code]/page.tsx'), /code=\{code \|\| undefined\}/);
+});
+
+// Dec 11 Part 4: meeting wording, and the admin Live tab lists staff meetings apart from classes.
+test('meeting wording swaps class words for meeting words', async () => {
+  const { meetingText } = await import('../src/lib/meetingWords');
+  assert.equal(meetingText('Teacher is in the room'), 'Presenter is in the room');
+  assert.equal(meetingText('1 student camera on'), '1 teacher camera on');
+  assert.equal(meetingText('Leave class'), 'Leave meeting');
+  assert.equal(meetingText('Student removed from the class.'), 'Teacher removed from the meeting.');
+  assert.match(read('src/app/api/rooms/[code]/state/route.ts'), /staffMeeting: room\.staffMeeting/);
+  assert.match(read('src/components/classroom/meetingMode.ts'), /useSyncExternalStore/);
+});
+
+test('admin staff meetings: monitorLive only, staff rooms only, on the Live tab', () => {
+  const r = read('src/app/api/admin/staff-meetings/route.ts');
+  assert.match(r, /requireAdminApi\('monitorLive'\)/);
+  assert.match(r, /staffMeeting: true/);
+  assert.match(r, /!room\.staffMeeting/);
+  assert.match(r, /endedBy: 'admin'/);
+  assert.match(read('src/app/admin/live/page.tsx'), /<StaffMeetingsLive \/>/);
 });

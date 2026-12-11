@@ -13,6 +13,7 @@ import { chatPlaceholder } from '@/hooks/useStudentLayout';
 import { formatTime } from '@/lib/timeFormat';
 import { Button } from '@/components/ui/Button';
 import { useChatThread, type ChatMessage, type ChatThread, type StudentOpt, type ThreadProps } from './chatThread';
+import { useWords } from './meetingMode';
 
 export { replyTargetFor, resolveChatRecipient, useChatThread };
 export type { ChatMessage, ChatThread };
@@ -87,6 +88,7 @@ export function ChatView({
   /** Bumped to put the cursor in the message box (tile chat button, Dec 6 #112). */
   focusSeq?: number;
 }) {
+  const w = useWords();
   const { messages, ended, sending, error, send, sendFile, fileUrl } = thread;
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [text, setText] = useState('');
@@ -265,14 +267,14 @@ export function ChatView({
         {messages.length === 0 && (
           <EmptyState
             icon={<IconChat size={24} />}
-            title={ended ? 'Class ended' : 'No messages yet'}
-            description={
+            title={w(ended ? 'Class ended' : 'No messages yet')}
+            description={w(
               ended
                 ? 'Chat is closed for this class.'
                 : isTeacher
                   ? 'Broadcast to everyone or DM a student.'
                   : 'Say hello to your teacher.'
-            }
+            )}
             className="py-8"
           />
         )}
@@ -372,7 +374,7 @@ export function ChatView({
         className={cn('shrink-0 border-t border-white/5', compact ? 'mt-1.5 space-y-1.5 pt-1.5' : 'mt-3 space-y-2 pt-3')}
       >
         {ended ? (
-          <p className="text-2xs text-slate-400">Class ended — chat closed.</p>
+          <p className="text-2xs text-slate-400">{w('Class ended — chat closed.')}</p>
         ) : isTeacher ? (
           <RecipientPicker
             to={to}

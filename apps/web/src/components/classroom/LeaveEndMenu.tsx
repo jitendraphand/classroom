@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useWords } from './meetingMode';
 
 /**
  * Teacher: one "Leave" button that offers both ways out (Nov 26 request):
@@ -30,6 +31,7 @@ export function LeaveEndMenu({
   children: ReactNode;
   testId?: string;
 }) {
+  const w = useWords();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const firstRef = useRef<HTMLButtonElement | null>(null);
@@ -66,14 +68,14 @@ export function LeaveEndMenu({
         style={triggerStyle}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Leave or end the class"
-        title="Leave or end the class"
+        aria-label={w('Leave or end the class')}
+        title={w('Leave or end the class')}
         onClick={() => setOpen((v) => !v)}
       >
         {children}
       </button>
       {open && (
-        <div role="menu" aria-label="Leave or end the class" className="leave-end-menu" style={menuStyle} data-testid={`${testId}-menu`}>
+        <div role="menu" aria-label={w('Leave or end the class')} className="leave-end-menu" style={menuStyle} data-testid={`${testId}-menu`}>
           <button
             ref={firstRef}
             type="button"

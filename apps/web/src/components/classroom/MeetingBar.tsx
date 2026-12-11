@@ -13,6 +13,7 @@ import { IconCam, IconCamOff, IconChat, IconMic, IconMicOff, IconScreen, IconUse
 import { FlyoutBar, barBtn, type FlyoutGroup } from '@/lib/whiteboard/FlyoutBar';
 import { BlockedBadge } from './Controls';
 import { MEETING_BAR_PX, focusAlertDanger, peopleBadgeCount } from '@/lib/shareChrome';
+import { useWords } from './meetingMode';
 
 export type MeetingPerson = { id: string; displayName: string };
 
@@ -58,6 +59,7 @@ export function WhiteboardMeetingBar({
   /** Close for now, keep the board for this class (Dec 3). */
   onPauseWhiteboard?: () => void;
 }) {
+  const w = useWords();
   // Floats (roster, chat, videos, spotlight) re-clamp left of this bar when it
   // appears and spread back when it goes (Nov 25).
   useEffect(() => {
@@ -107,7 +109,7 @@ export function WhiteboardMeetingBar({
     },
     {
       id: 'videos',
-      label: videosOn ? 'Close student videos' : 'Show student videos',
+      label: w(videosOn ? 'Close student videos' : 'Show student videos'),
       icon: ic(<IconVideo size={18} />),
       active: videosOn,
       onClick: onToggleVideos,

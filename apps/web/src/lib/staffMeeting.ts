@@ -25,10 +25,7 @@ export class StaffMeetingError extends Error {
   }
 }
 
-/** The join page for a meeting code. */
-export function staffJoinPath(code: string): string {
-  return `/join-teacher/${code}`;
-}
+export { staffJoinPath } from '@/lib/staffJoinPaths';
 
 /** The teacher's open staff meeting, if any. */
 export async function openStaffMeetingOf(teacherId: string) {

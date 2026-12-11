@@ -17,6 +17,7 @@ import { cn } from '@/lib/cn';
 import { TeacherScreenStage } from './ClassroomRoom';
 import { isTeacherParticipant } from './participantRoles';
 import { useFloatDrag } from './FloatingPanel';
+import { useWords } from './meetingMode';
 
 /**
  * What a student sees on the main stage, for the admin observer view.
@@ -117,6 +118,7 @@ export function StudentViewStage({
   disableZoom?: boolean;
   className?: string;
 }) {
+  const w = useWords();
   useTeacherOnlySubscriptions(mode, audioEnabled);
   const room = useRoomContext();
   const wbOn = useAdminWhiteboardFlag(code);
@@ -142,11 +144,7 @@ export function StudentViewStage({
       } else if (pub.source === Track.Source.Camera && !camera && !isShareParticipant(p.identity)) camera = ref;
     });
   }
-  const placeholder = sharePublished
-    ? 'Teacher is sharing the screen…'
-    : teacherHere
-      ? 'Teacher camera off'
-      : 'Waiting for teacher…';
+  const placeholder = w(sharePublished ? 'Teacher is sharing the screen…' : teacherHere ? 'Teacher camera off' : 'Waiting for teacher…');
 
   if (wbOn) {
     const url = `/api/admin/live/${encodeURIComponent(code)}/whiteboard`;
