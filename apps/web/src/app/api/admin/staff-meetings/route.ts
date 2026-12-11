@@ -11,11 +11,13 @@ export async function GET() {
   const { res } = await requireAdminApi('monitorLive');
   if (res) return res;
   const rooms = await prisma.room.findMany({
-    where: { staffMeeting: true, status: { not: 'ENDED' } },
+    // Started meetings only: a scheduled one is not running until the presenter starts it.
+    where: { staffMeeting: true, status: { not: 'ENDED' }, meetingStartedAt: { not: null } },
     orderBy: { createdAt: 'asc' },
     select: {
       code: true,
       createdAt: true,
+      meetingStartedAt: true,
       teacher: { select: { name: true } },
       _count: { select: { participants: { where: { role: 'STUDENT', status: 'ADMITTED' } } } },
     },
@@ -24,7 +26,7 @@ export async function GET() {
     meetings: rooms.map((r) => ({
       code: r.code,
       presenter: r.teacher.name,
-      startedAt: r.createdAt.toISOString(),
+      startedAt: (r.meetingStartedAt ?? r.createdAt).toISOString(),
       people: r._count.participants,
     })),
   });

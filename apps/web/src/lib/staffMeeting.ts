@@ -1,7 +1,8 @@
 /**
  * Staff meetings (Dec 11). A teacher the admin allowed (Teacher.canStaffMeeting)
- * starts a meeting that other teachers join at /join-teacher with their name,
- * campus and the meeting code.
+ * starts a meeting (or the admin schedules one for them) that other teachers
+ * join at /join-teacher: name and campus, then they pick the meeting from the
+ * list for that campus (no code to type).
  *
  * A meeting is a Room with staffMeeting=true and its own code: never the
  * teacher's permanent class code, so starting or ending a meeting never touches
@@ -13,6 +14,7 @@
 import { prisma } from '@/lib/db';
 import { generateIdentity, generateSessionToken } from '@/lib/codes';
 import { allocateUniqueCode, newSessionId } from '@/lib/teacherRoom';
+import { loadCampuses } from '@/lib/campusMaster';
 
 export const STAFF_MEETING_NAME = 'Staff meeting';
 
@@ -27,21 +29,77 @@ export class StaffMeetingError extends Error {
 
 export { staffJoinPath } from '@/lib/staffJoinPaths';
 
-/** The teacher's open staff meeting, if any. */
+/** The teacher's running staff meeting (started, not ended), if any. */
 export async function openStaffMeetingOf(teacherId: string) {
   return prisma.room.findFirst({
-    where: { teacherId, staffMeeting: true, status: { not: 'ENDED' } },
+    where: { teacherId, staffMeeting: true, status: { not: 'ENDED' }, meetingStartedAt: { not: null } },
     orderBy: { createdAt: 'desc' },
   });
 }
 
-/** Start a staff meeting, or return the one this teacher already has open. */
-export async function startStaffMeeting(teacher: { id: string; name: string }) {
-  const row = await prisma.teacher.findUnique({ where: { id: teacher.id }, select: { canStaffMeeting: true, disabled: true } });
+/** Scheduled meetings this teacher presents that have not started (newest 12 h back, oldest first). */
+export async function scheduledMeetingsOf(teacherId: string, now = new Date()) {
+  return prisma.room.findMany({
+    where: {
+      teacherId,
+      staffMeeting: true,
+      status: { not: 'ENDED' },
+      meetingStartedAt: null,
+      scheduledAt: { gte: new Date(now.getTime() - STALE_SCHEDULE_MS) },
+    },
+    orderBy: { scheduledAt: 'asc' },
+  });
+}
+
+/** A scheduled meeting that never started is dropped from lists 12 h after its time. */
+export const STALE_SCHEDULE_MS = 12 * 60 * 60 * 1000;
+
+/** Keep only active campus names (canonical); unknown ones are dropped. */
+export async function cleanMeetingCampuses(raw: unknown): Promise<string[]> {
+  if (!Array.isArray(raw)) return [];
+  const active = new Set((await loadCampuses()).filter((c) => c.active).map((c) => c.name));
+  return Array.from(new Set(raw.filter((c): c is string => typeof c === 'string').map((c) => c.trim().toUpperCase()))).filter((c) =>
+    active.has(c)
+  );
+}
+
+async function assertMayPresent(teacherId: string) {
+  const row = await prisma.teacher.findUnique({ where: { id: teacherId }, select: { canStaffMeeting: true, disabled: true } });
   if (!row || row.disabled || !row.canStaffMeeting) {
     throw new StaffMeetingError('The admin has not allowed you to start staff meetings.', 403);
   }
+}
+
+function hostSeat(teacher: { id: string; name: string }, code: string) {
+  return {
+    displayName: teacher.name,
+    role: 'TEACHER' as const,
+    status: 'ADMITTED' as const,
+    livekitIdentity: generateIdentity('teacher', `${teacher.id}_${code}`),
+    sessionToken: generateSessionToken(),
+  };
+}
+
+/**
+ * Start a staff meeting. `code`: start this teacher's scheduled meeting.
+ * Otherwise "Start now" with `campuses` ([] = every campus). One running
+ * meeting per presenter: Start now while one runs re-enters it; starting a
+ * scheduled one while another runs is refused.
+ */
+export async function startStaffMeeting(teacher: { id: string; name: string }, opts: { code?: string; campuses?: string[] } = {}) {
+  await assertMayPresent(teacher.id);
   const open = await openStaffMeetingOf(teacher.id);
+  if (opts.code) {
+    if (open?.code === opts.code) return open;
+    if (open) throw new StaffMeetingError('End the meeting that is running before you start another one.', 409);
+    const room = await prisma.room.findFirst({
+      where: { code: opts.code, teacherId: teacher.id, staffMeeting: true, status: { not: 'ENDED' } },
+    });
+    if (!room) throw new StaffMeetingError('This scheduled meeting is not yours or was cancelled.', 404);
+    // Compare-and-set: two clicks start it once.
+    await prisma.room.updateMany({ where: { id: room.id, meetingStartedAt: null }, data: { meetingStartedAt: new Date() } });
+    return (await prisma.room.findUnique({ where: { id: room.id } }))!;
+  }
   if (open) return open;
   const code = await allocateUniqueCode();
   return prisma.room.create({
@@ -53,15 +111,32 @@ export async function startStaffMeeting(teacher: { id: string; name: string }) {
       status: 'WAITING',
       waitingRoomOn: false,
       sessionId: newSessionId(),
-      participants: {
-        create: {
-          displayName: teacher.name,
-          role: 'TEACHER',
-          status: 'ADMITTED',
-          livekitIdentity: generateIdentity('teacher', `${teacher.id}_${code}`),
-          sessionToken: generateSessionToken(),
-        },
-      },
+      meetingCampuses: opts.campuses ?? [],
+      meetingStartedAt: new Date(),
+      participants: { create: hostSeat(teacher, code) },
+    },
+  });
+}
+
+/** Admin (Dec 11): schedule a meeting for an allowed presenter. The code is internal (teachers pick from a list). */
+export async function scheduleStaffMeeting(input: { teacherId: string; scheduledAt: Date; campuses: string[]; title?: string }) {
+  const teacher = await prisma.teacher.findUnique({ where: { id: input.teacherId }, select: { id: true, name: true, canStaffMeeting: true, disabled: true } });
+  if (!teacher || teacher.disabled || !teacher.canStaffMeeting) {
+    throw new StaffMeetingError('Choose a teacher who is allowed to run staff meetings.', 400);
+  }
+  const code = await allocateUniqueCode();
+  return prisma.room.create({
+    data: {
+      code,
+      name: input.title?.trim().slice(0, 80) || STAFF_MEETING_NAME,
+      teacherId: teacher.id,
+      staffMeeting: true,
+      status: 'WAITING',
+      waitingRoomOn: false,
+      sessionId: newSessionId(),
+      scheduledAt: input.scheduledAt,
+      meetingCampuses: input.campuses,
+      participants: { create: hostSeat(teacher, code) },
     },
   });
 }

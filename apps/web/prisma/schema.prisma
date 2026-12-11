@@ -120,6 +120,12 @@ model Room {
   staffMeeting     Boolean        @default(false)
   /// Dec 11 Part 5: the one co-presenter of a staff meeting (a Participant id), or null.
   coPresenterId    String?
+  /// Staff meeting scheduled by the admin (Dec 11): when it is planned for. Null for "Start now" meetings.
+  scheduledAt      DateTime?
+  /// Staff meeting: campuses (canonical names) whose teachers may join; empty = every campus.
+  meetingCampuses  String[]       @default([])
+  /// Staff meeting: when the presenter started it. Joining is refused until then.
+  meetingStartedAt DateTime?
   participants     Participant[]
   messages         Message[]
   classSessions    ClassSession[]

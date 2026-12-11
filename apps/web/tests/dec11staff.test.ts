@@ -24,7 +24,7 @@ test('staff meeting: own room code, no class session, admin-granted teachers onl
   assert.match(lib, /canStaffMeeting/);
   assert.match(lib, /allocateUniqueCode\(\)/, 'never the permanent class code');
   assert.doesNotMatch(lib, /classSession/, 'a meeting is never a class');
-  assert.match(read('src/lib/staffJoinPaths.ts'), /staffJoinPath[\s\S]*\/join-teacher\//);
+  assert.match(read('src/lib/staffJoinPaths.ts'), /staffJoinPath[\s\S]*'\/join-teacher'/);
   assert.match(lib, /staffJoinPath/);
   const api = read('src/app/api/teacher/staff-meeting/route.ts');
   assert.match(api, /getTeacherSession/);
@@ -59,8 +59,8 @@ test('join-teacher route: staff meetings only, joins muted, rate limited', () =>
   assert.match(r, /role: 'STUDENT'/);
   assert.match(r, /overRateLimit\(`join-teacher:/);
   const f = read('src/components/staff/StaffJoinForm.tsx');
-  assert.match(f, /disabled=\{busy \|\| !ready\}/, 'no plain-HTML submit before hydration');
-  assert.match(read('src/app/join-teacher/[code]/page.tsx'), /code=\{code \|\| undefined\}/);
+  assert.match(f, /disabled=\{!ready \|\| !!busy\}/, 'no join before hydration');
+  assert.match(read('src/app/join-teacher/[code]/page.tsx'), /redirect\('\/join-teacher'\)/, 'old code links open the list form');
 });
 
 // Dec 11 Part 4: meeting wording, and the admin Live tab lists staff meetings apart from classes.
@@ -231,4 +231,48 @@ test('staff meeting chat: joiners message the presenter or co-presenter only; th
   assert.match(route, /scope: 'DIRECT' as const, senderParticipantId: ctx\.participantId/);
   const chat = read('src/components/classroom/Chat.tsx');
   assert.match(chat, /data-testid="meeting-chat-to"/);
+});
+
+// Dec 11 (owner): the admin schedules staff meetings for chosen campuses; teachers
+// join with name + campus and pick the meeting from a list (no code).
+test('staff meeting schedule: campus list, running first, later today greyed, nothing before start', async () => {
+  const { meetingOpenToCampus, joinListFor, dayInZone } = await import('../src/lib/staffJoin');
+  assert.equal(meetingOpenToCampus([], 'CC'), true, 'empty = every campus');
+  assert.equal(meetingOpenToCampus(['CC', 'AIRPORT'], 'AIRPORT'), true);
+  assert.equal(meetingOpenToCampus(['CC'], 'AIRPORT'), false);
+  const tz = 'Asia/Kolkata';
+  const now = new Date('2026-12-11T06:00:00Z'); // 11:30 IST
+  const m = (code: string, campuses: string[], scheduledAt: string | null, started: string | null) => ({
+    code,
+    name: code,
+    presenter: 'P',
+    meetingCampuses: campuses,
+    scheduledAt: scheduledAt ? new Date(scheduledAt) : null,
+    meetingStartedAt: started ? new Date(started) : null,
+  });
+  const list = joinListFor(
+    [
+      m('LATER', ['CC'], '2026-12-11T10:30:00Z', null), // 16:00 IST today
+      m('TOMORROW', ['CC'], '2026-12-12T04:30:00Z', null),
+      m('RUN', [], null, '2026-12-11T05:50:00Z'),
+      m('OTHERCAMPUS', ['AIRPORT'], null, '2026-12-11T05:00:00Z'),
+      m('EARLY', ['CC'], '2026-12-11T09:00:00Z', null),
+    ],
+    'CC',
+    now,
+    tz
+  );
+  assert.deepEqual(list.running.map((x) => x.code), ['RUN']);
+  assert.deepEqual(list.later.map((x) => x.code), ['EARLY', 'LATER'], 'today only, by time');
+  assert.equal(dayInZone(new Date('2026-12-11T19:00:00Z'), tz), '2026-12-12', 'IST day boundary');
+  const join = read('src/app/api/join-teacher/route.ts');
+  assert.match(join, /meetingOpenToCampus\(room\.meetingCampuses, camp\.name\)/);
+  assert.match(join, /This meeting has not started yet/);
+  const lib = read('src/lib/staffMeeting.ts');
+  assert.match(lib, /meetingStartedAt: null \}, data: \{ meetingStartedAt: new Date\(\) \}/, 'start a scheduled meeting once');
+  assert.match(lib, /End the meeting that is running before you start another one/);
+  assert.match(read('src/app/api/admin/staff-meetings/route.ts'), /meetingStartedAt: \{ not: null \}/, 'Live lists started meetings only');
+  const form = read('src/components/staff/StaffJoinForm.tsx');
+  assert.doesNotMatch(form, /staff-code|Meeting code/, 'no code on the join form');
+  assert.match(form, /\/api\/join-teacher\/meetings\?campus=/);
 });

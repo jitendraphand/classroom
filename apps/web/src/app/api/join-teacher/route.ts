@@ -7,13 +7,15 @@ import { clientIp, overRateLimit } from '@/lib/rateLimit';
 import { ensureRedis, keys } from '@/lib/redis';
 import { nudgeRoomState } from '@/lib/roomNudge';
 import { jsonError, jsonOk } from '@/lib/response';
-import { parseStaffJoin, staffDisplayName } from '@/lib/staffJoin';
+import { meetingOpenToCampus, parseStaffJoin, staffDisplayName } from '@/lib/staffJoin';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 /**
  * POST { name, campus, code } → a seat in that staff meeting, `{ ok, redirect }`.
+ * `code` is the meeting picked from the campus list (GET ./meetings); teachers
+ * never type it.
  * Joiners get an ordinary class seat (muted, student mic rules); the meeting
  * must be a running staff meeting, never a class.
  */
@@ -32,7 +34,15 @@ export async function POST(req: Request) {
 
   const room = await prisma.room.findUnique({ where: { code } });
   if (!room || !room.staffMeeting || room.status === 'ENDED') {
-    return jsonError('No staff meeting with this code is running. Check the code with the presenter.', 404);
+    return jsonError('This meeting has ended or was cancelled.', 404);
+  }
+  // Dec 11 (scheduling): only the campuses the meeting is for, by the campus
+  // picked on this form; and only once the presenter has started it.
+  if (!meetingOpenToCampus(room.meetingCampuses, camp.name)) {
+    return jsonError('This meeting is not for your campus.', 403);
+  }
+  if (!room.meetingStartedAt) {
+    return jsonError('This meeting has not started yet. Join once the presenter starts it.', 409);
   }
 
   const participant = await prisma.participant.create({
