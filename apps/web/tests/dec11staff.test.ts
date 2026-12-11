@@ -118,3 +118,26 @@ test('co-presenter: one at a time, grants and routes', async () => {
   assert.match(route, /!room\.staffMeeting/);
   assert.match(route, /Only the presenter can stop/);
 });
+
+// Dec 11 Part 5b: co-presenter screens.
+test('co-presenter UI: shares are shown like the presenter, roster controls, one share at a time', async () => {
+  const roles = read('src/components/classroom/participantRoles.ts');
+  assert.match(roles, /export function isPresenterParticipant/);
+  assert.match(roles, /coPresenter === true/);
+  assert.match(read('src/components/classroom/StudentMediaPrivacy.tsx'), /isPresenterParticipant\(p, teacherSet\)/);
+  assert.match(read('src/components/classroom/StudentMediaPrivacy.tsx'), /if \(selfCoPresenter\)[\s\S]*setTrackSubscriptionPermissions\(true\)/, 'others may receive the co-presenter share');
+  const room = read('src/components/classroom/ClassroomRoom.tsx');
+  assert.match(room, /showScreenShare: isTeacher \|\| isCo/);
+  assert.match(room, /data-testid="co-share-bar"/);
+  assert.match(room, /The presenter is sharing\. One share at a time/);
+  assert.match(room, /is sharing\. Stop their share first \(one share at a time\)/);
+  assert.match(room, /data-testid="co-step-down"/);
+  assert.match(room, /micLockedNoTeacher = !isTeacher && !state\?\.me\?\.coPresenter/);
+  const roster = read('src/components/classroom/TeacherRoster.tsx');
+  assert.match(roster, /data-testid="roster-co-tag"|testId="roster-co-presenter"/);
+  assert.match(roster, /Pass the co-presenter role to/);
+  const { isCoPresenterParticipant } = await import('../src/components/classroom/participantRoles');
+  assert.equal(isCoPresenterParticipant({ metadata: JSON.stringify({ coPresenter: true }) }), true);
+  assert.equal(isCoPresenterParticipant({ metadata: '{"role":"STUDENT"}' }), false);
+  assert.equal(isCoPresenterParticipant({ metadata: 'not json' }), false);
+});

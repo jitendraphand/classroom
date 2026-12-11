@@ -98,6 +98,8 @@ type Props = {
   chatUnread?: number;
   /** Teacher: toggle roster floating panel (open ↔ close) */
   onToggleRoster?: () => void;
+  /** Staff meeting co-presenter (Dec 11 Part 5): the Roster button without the teacher's other controls. */
+  showRoster?: boolean;
   rosterOpen?: boolean;
   /** Teacher: raised hands, badged on the roster button while it is closed. */
   handsCount?: number;
@@ -151,6 +153,7 @@ export function Controls({
   chatOpen = false,
   chatUnread = 0,
   onToggleRoster,
+  showRoster,
   rosterOpen = false,
   handsCount = 0,
   spotlightCount = 0,
@@ -368,7 +371,7 @@ export function Controls({
           </Tool>
         )}
 
-        {isTeacher && onToggleRoster && (
+        {(isTeacher || showRoster) && onToggleRoster && (
           <Tool caption="Roster" show={captions} wide={wide}>
           <IconButton
             label={

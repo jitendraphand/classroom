@@ -9,7 +9,7 @@
 import { useRoomContext } from '@livekit/components-react';
 import { Track, RoomEvent, ConnectionState, VideoQuality, type ParticipantTrackPermission } from 'livekit-client';
 import { useEffect, useRef } from 'react';
-import { isTeacherParticipant } from './participantRoles';
+import { isPresenterParticipant } from './participantRoles';
 import { isStaffVoiceIdentity } from '@/lib/staffTalkLogic';
 
 export function buildStudentTrackPermissions(opts: {
@@ -79,6 +79,7 @@ export function StudentMediaPrivacy({
   observerIdentities = [],
   allowTeacherCam = true,
   spotlightCamWanted = true,
+  selfCoPresenter = false,
 }: {
   teacherIdentities: string[];
   studentIdentities: string[];
@@ -93,6 +94,11 @@ export function StudentMediaPrivacy({
    * spotlightCameraWanted): false in Share / Audio mode or a long-hidden page.
    */
   spotlightCamWanted?: boolean;
+  /**
+   * This seat is the staff meeting's co-presenter (Dec 11 Part 5): everyone
+   * in the meeting may receive their camera and screen share, like the presenter's.
+   */
+  selfCoPresenter?: boolean;
 }) {
   const room = useRoomContext();
   const teacherKey = teacherIdentities.join(',');
@@ -116,10 +122,11 @@ export function StudentMediaPrivacy({
       // Bandwidth: while the teacher shares, their camera is a corner tile,
       // so take its small simulcast layer only (≈90 kbps instead of ≈300).
       const sharing = Array.from(room.remoteParticipants.values()).some(
-        (p) => isTeacherParticipant(p, teacherSet) && !!p.getTrackPublication(Track.Source.ScreenShare)
+        (p) => isPresenterParticipant(p, teacherSet) && !!p.getTrackPublication(Track.Source.ScreenShare)
       );
       for (const p of Array.from(room.remoteParticipants.values())) {
-        const isTeacherP = isTeacherParticipant(p, teacherSet);
+        // A staff meeting's co-presenter is taken like the teacher (Dec 11 Part 5).
+        const isTeacherP = isPresenterParticipant(p, teacherSet);
         // A school admin speaking to the class (Dec 6, #115): hear them (their
         // mic is subscribed below) but never let them receive this student.
         const staff = isStaffVoiceIdentity(p.identity);
@@ -155,6 +162,18 @@ export function StudentMediaPrivacy({
       const micSid = me.getTrackPublication(Track.Source.Microphone)?.trackSid;
       const camSid = me.getTrackPublication(Track.Source.Camera)?.trackSid;
       const spotlighted = spotSet.has(me.identity);
+      if (selfCoPresenter) {
+        if (lastPermKey.current !== 'all') {
+          try {
+            me.setTrackSubscriptionPermissions(true);
+            lastPermKey.current = 'all';
+          } catch (e) {
+            lastPermKey.current = '';
+            console.warn('track subscription permissions', e);
+          }
+        }
+        return;
+      }
       const perms = buildStudentTrackPermissions({
         teachers,
         classmates,
@@ -203,7 +222,7 @@ export function StudentMediaPrivacy({
       room.off(RoomEvent.LocalTrackUnpublished, sync);
       window.clearInterval(iv);
     };
-  }, [room, teacherKey, studentKey, observerKey, spotKey, allowTeacherCam, spotlightCamWanted]);
+  }, [room, teacherKey, studentKey, observerKey, spotKey, allowTeacherCam, spotlightCamWanted, selfCoPresenter]);
 
   return null;
 }

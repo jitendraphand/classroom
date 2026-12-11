@@ -206,7 +206,7 @@ import { TEACHER_BEAT_MS } from '@/lib/teacherLinkLogic';
 import { AudioRouting } from './AudioRouting';
 
 import { useMicLive } from './useMicLive';
-import { isTeacherParticipant, useHasTeacherScreen, useTeacherLive } from './participantRoles';
+import { hasPresenterOwnShare, isPresenterParticipant, isTeacherParticipant, useCoPresenterShare, useHasTeacherScreen, useTeacherLive } from './participantRoles';
 import { shareLog, shareOrderAfter, watchShareFocus } from '@/lib/shareDebug';
 import { ASK_MS, ASK_TITLE, decodeUnmutePacket, unmuteAnswerNote, type UnmuteAnswer } from '@/lib/unmuteAsk';
 import { SIGNAL_TOPIC, senderKind } from '@/lib/realtimePackets';
@@ -276,10 +276,10 @@ function ParticipantGrid({
   const screenShares = tracks.filter((t) => {
     if (t.source !== Track.Source.ScreenShare) return false;
     if (hidden.has(t.participant.identity)) return false;
-    // Only the teacher shares a screen (students have no screen-share grant);
-    // never render a share from anyone else.
+    // Only the teacher (or a staff meeting's co-presenter, Dec 11) shares a
+    // screen (students have no screen-share grant); never render anyone else's.
     if (t.participant.isLocal) return isTeacher;
-    return isTeacherParticipant(t.participant, teacherSet);
+    return isPresenterParticipant(t.participant, teacherSet);
   });
 
   const cameras = tracks.filter((t) => {
@@ -512,7 +512,7 @@ export function TeacherScreenStage({ teacherIdentities, zoomable = false, drawin
   const screens = tracks.filter((t) => {
     if (t.source !== Track.Source.ScreenShare) return false;
     if (t.participant.isLocal) return false;
-    return isTeacherParticipant(t.participant, teacherSet);
+    return isPresenterParticipant(t.participant, teacherSet);
   });
 
   if (screens.length === 0) {
@@ -1291,7 +1291,8 @@ function RoomInner({
   // Students are force-muted while the teacher is not connected (enforced by
   // the SFU grant via the LiveKit webhook; this mirrors it in the UI).
   const teacherLive = useTeacherLive(teacherIdentities);
-  const micLockedNoTeacher = !isTeacher && teacherLive === false;
+  // The staff meeting co-presenter keeps their mic (the server grant does too).
+  const micLockedNoTeacher = !isTeacher && !state?.me?.coPresenter && teacherLive === false;
   const visibles = state?.visibleIdentities ?? visibleIdentities;
   const liveRoster = useMemo(() => {
     if (!state) return null;
@@ -1437,6 +1438,142 @@ function RoomInner({
     },
     [code, isTeacher, refresh]
   );
+
+  // —— Staff meeting co-presenter (Dec 11 Part 5, rules in lib/coPresenter) ——
+  const isCo = !isTeacher && !!state?.staffMeeting && !!state?.me?.coPresenter;
+  const coShare = useCoPresenterShare();
+  const [coSharing, setCoSharing] = useState(false);
+  const [coNotice, setCoNotice] = useState('');
+  useEffect(() => {
+    if (!coNotice) return;
+    const t = window.setTimeout(() => setCoNotice(''), HUD_NOTICE_MS);
+    return () => window.clearTimeout(t);
+  }, [coNotice]);
+
+  /** Presenter: pick, change or take back the co-presenter; co-presenter: pass it on or step down. */
+  async function chooseCoPresenter(participantId: string | null) {
+    const res = await roomFetch(code, '/co-presenter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ participantId }),
+    }).catch(() => null);
+    const data = res ? await res.json().catch(() => ({})) : {};
+    const who = (state?.admitted ?? []).find((p) => p.id === participantId)?.displayName;
+    const msg = !res?.ok
+      ? (data as { error?: string }).error || 'Could not change the co-presenter. Please retry.'
+      : participantId
+        ? `${who || 'They'} ${isCo ? 'is co-presenter now. You are not co-presenter any more.' : 'is the co-presenter now.'}`
+        : isCo
+          ? 'You stepped down as co-presenter.'
+          : 'No co-presenter now.';
+    if (isTeacher) setHudNotice(msg);
+    else setCoNotice(msg);
+    refresh();
+  }
+
+  /** Presenter: stop the co-presenter's screen share. */
+  async function stopCoPresenterShare() {
+    const res = await roomFetch(code, '/co-presenter', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stopShare: true }),
+    }).catch(() => null);
+    setHudNotice(res?.ok ? 'Their share is stopped.' : 'Could not stop their share. Please retry.');
+  }
+
+  const postCoStage = useCallback(
+    (mode: 'idle' | 'screen') =>
+      roomFetch(code, '/stage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      })
+        .then(() => refresh())
+        .catch(() => undefined),
+    [code, refresh]
+  );
+
+  const stopCoShare = useCallback(async () => {
+    if (!localParticipant) return;
+    for (const src of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+      const pub = localParticipant.getTrackPublication(src);
+      if (pub?.track) await localParticipant.unpublishTrack(pub.track, true).catch(() => undefined);
+    }
+    setCoSharing(false);
+    void postCoStage('idle');
+  }, [localParticipant, postCoStage]);
+
+  /** Co-presenter share: one at a time, so not while the presenter shares. */
+  const toggleCoShare = useCallback(async () => {
+    if (!localParticipant || !isCo) return;
+    if (coSharing) return stopCoShare();
+    if (hasPresenterOwnShare(room)) {
+      setCoNotice('The presenter is sharing. One share at a time: ask them to stop first.');
+      return;
+    }
+    if (!canShareScreen()) {
+      setCoNotice('Screen sharing is not available in this browser.');
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await captureScreen(false);
+    } catch (e) {
+      setCoNotice(screenShareErrorMessage(e));
+      return;
+    }
+    const vt = stream.getVideoTracks()[0];
+    if (!vt) return;
+    const profile = shareProfile(false);
+    try {
+      vt.contentHint = profile.contentHint;
+    } catch {
+      /* ignore */
+    }
+    const video = new LocalVideoTrack(vt, undefined, false);
+    try {
+      await localParticipant.publishTrack(video, {
+        name: 'screen',
+        source: Track.Source.ScreenShare,
+        simulcast: false,
+        screenShareEncoding: profile.top,
+        degradationPreference: profile.degradationPreference as RTCDegradationPreference,
+      });
+      const at = stream.getAudioTracks()[0];
+      if (at) {
+        await localParticipant
+          .publishTrack(new LocalAudioTrack(at, undefined, false), { name: 'screen-audio', source: Track.Source.ScreenShareAudio })
+          .catch(() => undefined);
+      }
+    } catch (e) {
+      stream.getTracks().forEach((t) => t.stop());
+      setCoNotice(screenShareErrorMessage(e));
+      return;
+    }
+    // The browser's own "Stop sharing" bar.
+    vt.addEventListener('ended', () => void stopCoShare(), { once: true });
+    setCoSharing(true);
+    void postCoStage('screen');
+  }, [localParticipant, isCo, coSharing, stopCoShare, room, postCoStage]);
+
+  // The role ended (passed on, taken back) or the presenter stopped the share
+  // at the server (a server mute): stop the local share too.
+  useEffect(() => {
+    if (coSharing && !isCo) void stopCoShare();
+  }, [coSharing, isCo, stopCoShare]);
+  useEffect(() => {
+    if (!localParticipant || !coSharing) return;
+    const onMuted = (pub: TrackPublication) => {
+      if (pub.source === Track.Source.ScreenShare) {
+        void stopCoShare();
+        setCoNotice('The presenter stopped your share.');
+      }
+    };
+    localParticipant.on(ParticipantEvent.TrackMuted, onMuted);
+    return () => {
+      localParticipant.off(ParticipantEvent.TrackMuted, onMuted);
+    };
+  }, [localParticipant, coSharing, stopCoShare]);
 
   // NOTE: `chromeVisible` / `bumpChrome` were removed. The state was only ever
   // ever set to `true` (the auto-hide timer that would have cleared it was
@@ -3073,7 +3210,7 @@ function RoomInner({
     camOn,
     micBlocked: micBlocked && !effectiveMuted,
     camBlocked,
-    screenOn,
+    screenOn: isTeacher ? screenOn : coSharing,
     onToggleMic: () => {
       if ((effectiveMuted || micLockedNoTeacher) && !isTeacher) return;
       if (micBlocked) return retryMic();
@@ -3097,6 +3234,12 @@ function RoomInner({
     },
     onToggleCam: () => toggleCameraWithChoice(),
     onToggleScreen: () => {
+      if (isCo) return void toggleCoShare();
+      // One share at a time in a staff meeting (Dec 11 Part 5).
+      if (!screenOn && coShare) {
+        setHudNotice(`${coShare.name} is sharing. Stop their share first (one share at a time).`);
+        return;
+      }
       // Screen share and whiteboard are exclusive: starting a share closes the board.
       if (!screenOn && wbOpen) closeWhiteboard({ keepParkedShare: true });
       // A YouTube video closes when a share starts (one thing on the stage).
@@ -3160,7 +3303,8 @@ function RoomInner({
     mutedByTeacher: effectiveMuted,
     mutedNote: !isTeacher && effectiveMuted && state?.micRule === 'camera' && !camOn ? 'Turn your camera on to unmute' : null,
     micLockReason: micLockedNoTeacher ? MIC_LOCKED_NO_TEACHER : null,
-    showScreenShare: isTeacher,
+    showScreenShare: isTeacher || isCo,
+    showRoster: isCo,
     handRaised,
     onToggleHand: isTeacher ? undefined : toggleHand,
   };
@@ -3294,6 +3438,41 @@ function RoomInner({
         </div>
   ) : null;
 
+  // Staff meeting co-presenter's roster (Dec 11 Part 5): mics, remove and
+  // passing the role on; the teacher's pin, hands, pen and spotlight are not theirs.
+  const coRosterEl = isCo ? (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="flex shrink-0 items-center gap-2 rounded-lg border border-brand-400/30 bg-brand-500/10 px-2 py-1.5 text-xs text-slate-100" data-testid="co-presenter-bar">
+        <span className="flex-1">You are the co-presenter. You can share your screen, run mics and remove people.</span>
+        <button type="button" className="rounded px-1.5 py-0.5 font-semibold text-amber-200 hover:underline" data-testid="co-step-down" onClick={() => void chooseCoPresenter(null)}>
+          Step down
+        </button>
+      </div>
+      <div className="min-h-0 flex-1">
+        <TeacherRoster
+          students={rosterStudents}
+          micLiveIds={micLive}
+          reconnectingIds={reconnectingIds}
+          micLimit={state?.micLimit ?? 0}
+          micQueue={[]}
+          spotlights={[]}
+          wbOpen={false}
+          onMuteAll={() => void muteAllStudents()}
+          onMute={(id, muted) => muteStudent(id, muted)}
+          onUnlockAsk={(id) => void unlockAndAsk(id)}
+          onAskUnmute={(id) => void askUnmute(id)}
+          askingIds={askingIds}
+          onRemove={(id) => removeStudent(id)}
+          micRule={state?.micRule}
+          onMicRule={(rule) => void setMicRule(rule)}
+          coPresenterId={state?.coPresenterId ?? null}
+          onCoPresenter={(id) => void chooseCoPresenter(id)}
+          selfId={state?.me?.id ?? null}
+        />
+      </div>
+    </div>
+  ) : null;
+
   // —— Student path: always fullscreen stage + floating teacher cam + float chrome ——
   if (!isTeacher) {
     // teacherLive === false: the teacher's media connection is gone (dropped
@@ -3345,6 +3524,7 @@ function RoomInner({
           observerIdentities={state?.observerIdentities}
           allowTeacherCam={state?.me?.camForTeacher ?? true}
           spotlightCamWanted={spotlightVideoOn}
+          selfCoPresenter={isCo}
         />
         {camPick && (
         <CameraPicker
@@ -3458,7 +3638,15 @@ function RoomInner({
                 return j?.packets ?? [];
               }}
             />
-          ) : covered ? null : showTeacherScreen && dataSaver === 'audio-only' ? (
+          ) : covered ? null : coSharing ? (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-ink-950 px-6 text-center text-slate-300" data-testid="co-sharing-card">
+              <IconScreen size={32} />
+              <p className="max-w-sm text-sm">You are sharing your screen with everyone.</p>
+              <Button size="sm" variant="danger" onClick={() => void stopCoShare()}>
+                Stop sharing
+              </Button>
+            </div>
+          ) : showTeacherScreen && dataSaver === 'audio-only' ? (
             <SlideSnapshotStage code={code} />
           ) : showTeacherScreen ? (
             <TeacherScreenStage teacherIdentities={teacherIdentities} zoomable drawing={myDrawState === 'drawing'} />
@@ -3517,8 +3705,43 @@ function RoomInner({
             }}
             chatOpen={chatOpen}
             chatUnread={chatUnread}
+            onToggleRoster={isCo ? () => setRosterOpen((v) => !v) : undefined}
+            rosterOpen={rosterOpen}
           />
         </div>
+
+        {isCo && (
+          <FloatingPanel
+            title="Roster"
+            storageKey="co_presenter_roster"
+            open={rosterOpen}
+            coverBars
+            onClose={() => setRosterOpen(false)}
+            width={420}
+            height={460}
+            resizable
+            minWidth={300}
+            minHeight={220}
+            defaultPos={() => ({ x: Math.max(8, window.innerWidth - 500), y: 72 })}
+          >
+            {coRosterEl}
+          </FloatingPanel>
+        )}
+        {(coNotice || (isCo && hudNotice)) && (
+          <div role="status" data-testid="co-notice" className="teacher-banner">
+            <span className="flex-1">{w(coNotice || hudNotice)}</span>
+            <button
+              type="button"
+              className="rounded px-1.5 py-0.5 font-semibold text-amber-200 hover:underline"
+              onClick={() => {
+                setCoNotice('');
+                setHudNotice('');
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         <FloatingPanel
           title="Chat"
@@ -3611,8 +3834,11 @@ function RoomInner({
       onRemove={(id) => removeStudent(id)}
       micRule={state?.micRule}
       onMicRule={(rule) => void setMicRule(rule)}
+      coPresenterId={state?.staffMeeting ? (state?.coPresenterId ?? null) : undefined}
+      onCoPresenter={state?.staffMeeting ? (id) => void chooseCoPresenter(id) : undefined}
     />
   );
+
 
   const shareHudEl = (over: Partial<TeacherShareHudProps>) => (
           <TeacherShareHud
@@ -3863,6 +4089,20 @@ function RoomInner({
       )}
       {/* While sharing, the share controls show this notice themselves; a
           second banner here covered the in-tab share dock and ate its clicks. */}
+      {isTeacher && coShare && (
+        // Staff meeting (Dec 11 Part 5): one share at a time; the presenter can stop it.
+        <div role="status" data-testid="co-share-bar" className="teacher-banner">
+          <span className="flex-1">{coShare.name} is sharing their screen.</span>
+          <button
+            type="button"
+            className="rounded px-1.5 py-0.5 font-semibold text-amber-200 hover:underline"
+            data-testid="co-share-stop"
+            onClick={() => void stopCoPresenterShare()}
+          >
+            Stop their share
+          </button>
+        </div>
+      )}
       {hudNotice && isTeacher && !hudOpen && !(screenOn && !wbOpen) && (
         <div
           role="status"

@@ -8,7 +8,7 @@ import { setVideoWanted } from '@/lib/videoEnable';
 import { useHiddenFor } from '@/hooks/useHiddenFor';
 import { createStepUp, type LinkPhase } from '@/lib/reconnectQuality';
 import { SMALL_SCREEN_SHARE_DIMENSIONS, isSmallScreen, shareLayerFor } from '@/lib/subscriberCodecs';
-import { isTeacherParticipant } from './participantRoles';
+import { isPresenterParticipant } from './participantRoles';
 
 /**
  * Student side: what to receive of the teacher's video (lib/dataSaver).
@@ -79,7 +79,7 @@ export function TeacherMediaDemand({
     };
     const apply = () => {
       for (const p of Array.from(room.remoteParticipants.values())) {
-        if (!isTeacherParticipant(p, teacherSet)) continue;
+        if (!isPresenterParticipant(p, teacherSet)) continue;
         for (const pub of Array.from(p.trackPublications.values()) as RemoteTrackPublication[]) {
           try {
             if (pub.source === Track.Source.Camera) {

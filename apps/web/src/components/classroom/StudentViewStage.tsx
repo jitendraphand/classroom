@@ -15,7 +15,7 @@ const SCREEN_SIDECAR_SUFFIX = '__screen';
 import { IconScreen } from '@/components/ui/Icons';
 import { cn } from '@/lib/cn';
 import { TeacherScreenStage } from './ClassroomRoom';
-import { isTeacherParticipant } from './participantRoles';
+import { isPresenterParticipant, isTeacherParticipant } from './participantRoles';
 import { useFloatDrag } from './FloatingPanel';
 import { useWords } from './meetingMode';
 
@@ -62,7 +62,7 @@ function useTeacherOnlySubscriptions(mode: StudentViewMode, audioEnabled: boolea
   useEffect(() => {
     const sync = () => {
       room.remoteParticipants.forEach((p: RemoteParticipant) => {
-        const teacher = isTeacherParticipant(p, NO_TEACHERS);
+        const teacher = isPresenterParticipant(p, NO_TEACHERS);
         if (!teacher) return;
         p.trackPublications.forEach((pub) => {
           const video = isVideoPub(pub);
@@ -124,7 +124,7 @@ export function StudentViewStage({
   const wbOn = useAdminWhiteboardFlag(code);
   const compact = mode === 'preview';
   const remotes = useRemoteParticipants();
-  const teachers = Array.from(room.remoteParticipants.values()).filter((p) => isTeacherParticipant(p, NO_TEACHERS));
+  const teachers = Array.from(room.remoteParticipants.values()).filter((p) => isPresenterParticipant(p, NO_TEACHERS));
   const teacherHere = teachers.length > 0 || remotes.some((p) => isTeacherParticipant(p, NO_TEACHERS));
 
   // Pick tracks straight from the teacher participants (incl. the share sidecar):

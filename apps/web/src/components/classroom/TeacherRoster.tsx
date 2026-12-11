@@ -19,6 +19,7 @@ import {
   IconMicOff,
   IconPen,
   IconPin,
+  IconScreen,
   IconSearch,
   IconSliders,
   IconStar,
@@ -75,11 +76,20 @@ export type TeacherRosterProps = {
   onUnlockAsk?: (participantId: string) => unknown;
   /** Students with an unanswered unmute request. */
   askingIds?: ReadonlySet<string>;
-  onPin: (participantId: string, pinned: boolean) => unknown;
-  onLowerHand: (participantId: string) => unknown;
-  onAllowDrawing: (participantId: string) => unknown;
-  onRevokeDrawing: (participantId: string) => unknown;
-  onSpotlight: (participantId: string, on: boolean) => unknown;
+  /** Pin, lower hand, annotate and spotlight are the teacher's only (absent for a co-presenter). */
+  onPin?: (participantId: string, pinned: boolean) => unknown;
+  onLowerHand?: (participantId: string) => unknown;
+  onAllowDrawing?: (participantId: string) => unknown;
+  onRevokeDrawing?: (participantId: string) => unknown;
+  onSpotlight?: (participantId: string, on: boolean) => unknown;
+  /**
+   * Staff meetings (Dec 11 Part 5): the one co-presenter, and how to choose
+   * them (presenter: make / take back; co-presenter: pass the role on).
+   */
+  coPresenterId?: string | null;
+  onCoPresenter?: (participantId: string | null) => unknown;
+  /** The co-presenter's own seat: no controls on their own row. */
+  selfId?: string | null;
   onRemove: (participantId: string) => unknown;
   /** Class mic rule (Dec 1) and how to change it (settings button beside Mute all). */
   micRule?: MicRule;
@@ -111,6 +121,9 @@ export function TeacherRoster({
   onRemove,
   micRule = DEFAULT_MIC_RULE,
   onMicRule,
+  coPresenterId,
+  onCoPresenter,
+  selfId,
 }: TeacherRosterProps) {
   const w = useWords();
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -223,7 +236,7 @@ export function TeacherRoster({
               className="roster-spot-clear"
               data-testid="roster-spot-clear"
               onClick={() => {
-                for (const s of spotlights) void onSpotlight(s.participantId, false);
+                for (const s of spotlights) void onSpotlight?.(s.participantId, false);
               }}
             >
               Clear all
@@ -247,6 +260,8 @@ export function TeacherRoster({
             const spot = spotIds.has(p.id);
             const focus = focusLabel(p.focus, p.focusIphone);
             const micBlock = micBlockedLabel(p.micBlocked);
+            const isCo = !!coPresenterId && p.id === coPresenterId;
+            const isSelf = !!selfId && p.id === selfId;
             return (
               <li
                 key={p.id}
@@ -275,8 +290,13 @@ export function TeacherRoster({
                     name keeps its room and the row icons always fit. */}
                 <span className="roster-main">
                   <span className="roster-name" title={p.displayName}>{p.displayName}</span>
-                  {(spot || focus || micBlock || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
+                  {(isCo || spot || focus || micBlock || reconnectingIds.has(p.livekitIdentity) || p.reconnecting || p.late) && (
                     <span className="roster-chips">
+                      {isCo && (
+                        <span className="roster-chip roster-chip-spot" data-testid="roster-co-tag" title="Co-presenter: shares the screen and runs mics">
+                          Co-presenter{isSelf ? ' (you)' : ''}
+                        </span>
+                      )}
                       {spot && (
                         <span className="roster-chip roster-chip-spot" data-testid="roster-spot-tag" title="In the spotlight">
                           ★ Spotlight
@@ -304,8 +324,28 @@ export function TeacherRoster({
                     </span>
                   )}
                 </span>
+                {!isSelf && (
                 <span className="roster-actions">
-                  {(() => {
+                  {onCoPresenter && (
+                    <RosterIconButton
+                      label={
+                        isCo
+                          ? `Take the co-presenter role back from ${p.displayName}`
+                          : selfId
+                            ? `Pass the co-presenter role to ${p.displayName} (you stop being co-presenter)`
+                            : coPresenterId
+                              ? `Make ${p.displayName} co-presenter instead (one at a time)`
+                              : `Make ${p.displayName} co-presenter (share screen, run mics, remove people)`
+                      }
+                      tone={isCo ? 'on' : 'plain'}
+                      pressed={isCo}
+                      testId="roster-co-presenter"
+                      onClick={() => void onCoPresenter(isCo ? null : p.id)}
+                    >
+                      <IconScreen size={ROSTER_ICON_SM} />
+                    </RosterIconButton>
+                  )}
+                  {!isCo && (() => {
                     // Three states (Nov 25): locked · allowed (mic off) · live.
                     const mic = rosterMicState({
                       name: p.displayName,
@@ -334,6 +374,7 @@ export function TeacherRoster({
                       </RosterIconButton>
                     );
                   })()}
+                  {onPin && (
                   <RosterIconButton
                     label={p.pinned ? `Unpin ${p.displayName}'s video` : `Pin ${p.displayName}'s video`}
                     tone={p.pinned ? 'on' : 'plain'}
@@ -342,7 +383,8 @@ export function TeacherRoster({
                   >
                     <IconPin size={ROSTER_ICON_SM} />
                   </RosterIconButton>
-                  {raised && (
+                  )}
+                  {raised && onLowerHand && (
                     <RosterIconButton
                       label={`Lower ${p.displayName}'s hand`}
                       tone="warn"
@@ -352,6 +394,7 @@ export function TeacherRoster({
                     </RosterIconButton>
                   )}
                   {/* Annotation is the teacher's choice (Nov 27): students cannot ask. */}
+                  {onAllowDrawing && onRevokeDrawing && (
                   <RosterIconButton
                     label={
                       p.drawing
@@ -368,6 +411,8 @@ export function TeacherRoster({
                   >
                     <IconPen size={ROSTER_ICON_SM} />
                   </RosterIconButton>
+                  )}
+                  {onSpotlight && (
                   <RosterIconButton
                     label={
                       spotIds.has(p.id)
@@ -383,9 +428,11 @@ export function TeacherRoster({
                   >
                     <IconStar size={ROSTER_ICON_SM} fill={spotIds.has(p.id) ? 'currentColor' : undefined} />
                   </RosterIconButton>
+                  )}
                   {/* Last on the row (Nov 29), as a symbol, two taps. */}
                   <RemoveStudentButton name={p.displayName} onRemove={() => void onRemove(p.id)} />
                 </span>
+                )}
               </li>
             );
           })}

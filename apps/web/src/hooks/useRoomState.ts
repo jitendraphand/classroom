@@ -35,6 +35,8 @@ export type RoomState = {
   name: string;
   /** Dec 11: a staff meeting (meeting words; teachers join at /join-teacher). */
   staffMeeting?: boolean;
+  /** Dec 11 Part 5: the staff meeting's one co-presenter (participant id), or null. */
+  coPresenterId?: string | null;
   status: string;
   ended?: boolean;
   /** Who ended the class, when known (admin end is surfaced to the teacher). */
@@ -54,6 +56,8 @@ export type RoomState = {
     viaSchoolApp?: boolean;
     livekitIdentity: string;
     mutedByTeacher: boolean;
+    /** Dec 11 Part 5: staff meeting co-presenter. */
+    coPresenter?: boolean;
     canPublishVideo: boolean;
     /** Student camera is visible to the teacher (not solely because an observer is watching). */
     camForTeacher?: boolean;
@@ -86,6 +90,8 @@ export type RoomState = {
     role: string;
     livekitIdentity: string;
     mutedByTeacher: boolean;
+    /** Dec 11 Part 5: staff meeting co-presenter. */
+    coPresenter?: boolean;
     isVisible: boolean;
     /** Teacher only: the student's camera is on (client report, Nov 25). Unmute needs it. */
     camOn?: boolean;

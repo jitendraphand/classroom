@@ -27,6 +27,31 @@ export function isTeacherParticipant(
 }
 
 /**
+ * Staff meeting co-presenter (Dec 11 Part 5): LiveKit metadata `coPresenter`,
+ * set only by the server (participants cannot update their own metadata).
+ */
+export function isCoPresenterParticipant(p: { metadata?: string }) {
+  if (!p.metadata) return false;
+  try {
+    return JSON.parse(p.metadata)?.coPresenter === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whose share and media everyone takes like the teacher's: the teacher, or a
+ * staff meeting's co-presenter. Presence, mic locks and "teacher here" stay on
+ * isTeacherParticipant: the co-presenter never stands in for the presenter.
+ */
+export function isPresenterParticipant(
+  p: { metadata?: string; identity: string; name?: string },
+  teacherIdentities: Set<string>
+) {
+  return isTeacherParticipant(p, teacherIdentities) || isCoPresenterParticipant(p);
+}
+
+/**
  * Live teacher presence from the LiveKit room (not the DB roster): true while a
  * teacher participant is connected, false when none is, null until this
  * client's own connection is up (so a join does not flash "absent").
@@ -103,6 +128,23 @@ export function useHasTeacherScreen(teacherIdentities: string[]) {
   return tracks.some((t) => {
     if (t.source !== Track.Source.ScreenShare) return false;
     if (t.participant.isLocal) return false;
-    return isTeacherParticipant(t.participant, teacherSet);
+    return isPresenterParticipant(t.participant, teacherSet);
   });
+}
+
+/** A remote teacher (the presenter, or the Windows share sidecar) is sharing a screen now. */
+export function hasPresenterOwnShare(room: { remoteParticipants: Map<string, { metadata?: string; identity: string; getTrackPublication: (s: Track.Source) => unknown }> }) {
+  return Array.from(room.remoteParticipants.values()).some(
+    (p) => isTeacherParticipant(p, new Set()) && !!p.getTrackPublication(Track.Source.ScreenShare)
+  );
+}
+
+/**
+ * The staff meeting co-presenter's live screen share (Dec 11 Part 5), for
+ * the presenter's "Stop their share" bar and the one-share-at-a-time rule.
+ */
+export function useCoPresenterShare(): { identity: string; name: string } | null {
+  const tracks = useTracks([{ source: Track.Source.ScreenShare, withPlaceholder: false }], { onlySubscribed: false });
+  const t = tracks.find((x) => !x.participant.isLocal && isCoPresenterParticipant(x.participant) && !x.publication?.isMuted);
+  return t ? { identity: t.participant.identity, name: t.participant.name || 'The co-presenter' } : null;
 }

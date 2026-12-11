@@ -127,5 +127,6 @@ test('fullscreen cover keeps the whiteboard mounted underneath', () => {
   const room = classroomViewSource();
   assert.match(room, /\{state\?\.whiteboard && !teacherGone \? \(/);
   // Audio only (data saver) shows a placeholder instead of the share; the cover still wins.
-  assert.match(room, /\) : covered \? null : showTeacherScreen && dataSaver === 'audio-only' \? \(/);
+  // (Dec 11 Part 5: the co-presenter's own "You are sharing" card comes after the cover too.)
+  assert.match(room, /\) : covered \? null : coSharing \? \([\s\S]*?\) : showTeacherScreen && dataSaver === 'audio-only' \? \(/);
 });
