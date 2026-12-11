@@ -15,6 +15,7 @@ import { api } from '@/lib/clientFetch';
 import { loginHref } from '@/lib/sessionClient';
 import { adhocCampuses, adhocDivisions, adhocGrades, adhocProblem, type AdhocGradeChoice } from '@/lib/adhocForm';
 import { TeacherInsights } from '@/components/teacher/TeacherInsights';
+import { StaffMeetingCard } from '@/components/teacher/StaffMeetingCard';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { formatDate, formatTime } from '@/lib/timeFormat';
 import { exitFullscreenIfActive } from '@/components/classroom/useStudentFocus';
@@ -532,6 +533,10 @@ export default function TeacherDashboard() {
           </form>
         )}
       </details>
+
+      <div className="mt-6">
+        <StaffMeetingCard onOpen={go} />
+      </div>
 
       <h2 className="mb-3 mt-10 font-display text-lg font-semibold">Your classes this year</h2>
       <TeacherInsights year={year} onYear={setYear} />

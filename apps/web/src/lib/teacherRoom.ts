@@ -58,7 +58,7 @@ export async function ensureTeacherPermanentCode(teacherId: string): Promise<str
   return code;
 }
 
-function newSessionId() {
+export function newSessionId() {
   return crypto.randomUUID().replace(/-/g, '').slice(0, 16);
 }
 

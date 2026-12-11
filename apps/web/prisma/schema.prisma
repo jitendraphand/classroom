@@ -116,6 +116,8 @@ model Room {
   endedAt          DateTime?
   /// ClassSession currently running in this (permanent) room, if any.
   classSessionId   String?
+  /// Dec 11: a staff meeting (own code, never a class; teachers join at /join-teacher).
+  staffMeeting     Boolean        @default(false)
   participants     Participant[]
   messages         Message[]
   classSessions    ClassSession[]

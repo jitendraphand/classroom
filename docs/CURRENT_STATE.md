@@ -217,7 +217,9 @@ This is how the product works **today**, area by area, in short.
 ## Staff meetings (Dec 11, being built in parts)
 
 - **Who can start one:** only a teacher the admin has allowed. Teachers tab → "Allow staff meetings" / "Remove staff meetings" (`Teacher.canStaffMeeting`, needs the Manage teachers privilege). A "Staff meetings" badge shows on allowed teachers. `tests/dec11staff.test.ts`.
-- Coming in later parts: start and end from the teacher dashboard, the `/join-teacher` form (name, campus, meeting code), joiners follow the student mic rules, and the host lets one teacher at a time share their screen.
+- **Start / end (presenter):** a "Staff meeting" card on the teacher dashboard (allowed teachers only): Start staff meeting, then the meeting code, the join link (`/join-teacher/<code>`) with copy buttons, Enter meeting and End meeting (with a confirm).
+  - A meeting is its own `Room` with `staffMeeting=true` and a fresh code (`lib/staffMeeting`), never the teacher's permanent class code, so the class link never changes. It has no ClassSession, so it is never a class (no attendance, reports or late flags). One open meeting per teacher; Start again re-enters it. Ending uses the normal end path (`POST /api/rooms/<code>/end`).
+- Coming in later parts: the `/join-teacher` form (name, campus, meeting code); joiners follow the student mic rules; one co-presenter at a time, chosen by the presenter (share screen, mute/unmute/lock mics; only the presenter removes people, ends the meeting and picks the co-presenter); higher video and share quality; presenter and co-presenter videos first.
 
 ## Servers
 
