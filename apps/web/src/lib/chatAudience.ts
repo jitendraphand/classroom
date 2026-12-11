@@ -3,7 +3,9 @@
  *
  * - BROADCAST: everyone admitted.
  * - TEACHER (student → teacher): the teacher(s) and the sending student.
- * - DIRECT (teacher → one student): the teacher(s) and that student.
+ * - DIRECT (teacher → one student): the teacher(s) and that student. In a
+ *   staff meeting a joiner may DM the co-presenter (and back), so the
+ *   sending seat is in the audience too.
  *
  * Returns LiveKit identities for `destinationIdentities`. Never returns an
  * empty list for a scoped message by accident: an empty destination list would
@@ -29,7 +31,7 @@ export function chatAudience(
       out.add(p.livekitIdentity);
     } else if (msg.scope === 'TEACHER' && p.id === msg.senderParticipantId) {
       out.add(p.livekitIdentity);
-    } else if (msg.scope === 'DIRECT' && p.id === msg.recipientParticipantId) {
+    } else if (msg.scope === 'DIRECT' && (p.id === msg.recipientParticipantId || p.id === msg.senderParticipantId)) {
       out.add(p.livekitIdentity);
     }
   }

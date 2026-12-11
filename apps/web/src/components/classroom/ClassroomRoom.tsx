@@ -35,6 +35,7 @@ import {
   VideoTrack,
   useLocalParticipant,
   useRoomContext,
+  useRemoteParticipants,
 } from '@livekit/components-react';
 import '@livekit/components-styles';
 import {
@@ -746,6 +747,12 @@ function RoomInner({
 }) {
   const router = useRouter();
   const room = useRoomContext();
+  // Staff meeting chat: only people really connected (a closed tab can leave
+  // a seat marked admitted until the server notices).
+  const remoteKey = useRemoteParticipants()
+    .map((p) => p.identity)
+    .sort()
+    .join(',');
   const micLive = useMicLive(room);
   const { localParticipant, isMicrophoneEnabled: localMicLive } = useLocalParticipant();
   const [studentVideoMode, setStudentVideoMode] = useState<StudentVideoMode>(() => {
@@ -1217,6 +1224,8 @@ function RoomInner({
   /** Teacher chat recipient, shared by the dock panel and the share HUD; it
    * stays on the chosen student after each send (Reply / hand chip set it). */
   const [chatTo, setChatTo] = useState<'all' | string>('all');
+  // Staff meeting joiner (Dec 11): 'teacher' (the presenter) or a participant id.
+  const [meetingChatTo, setMeetingChatTo] = useState<string>('teacher');
   const chatThread = useChatThread({
     code,
     isTeacher,
@@ -3319,6 +3328,28 @@ function RoomInner({
   // Dec 6 (#111 #112 #116): what each video tile's controls show and do.
   const myIdentity = localParticipant?.identity ?? null;
   const studentsByIdentity = new Map(rosterStudents.map((p) => [p.livekitIdentity, p]));
+  // Staff meeting chat (Dec 11, owner's rule): a joiner messages the
+  // presenter or the co-presenter only; the co-presenter may also reply to
+  // any joiner (lib/meetingChat).
+  const meetingChatTargets: { id: string; label: string }[] | undefined = (() => {
+    if (isTeacher || !state?.staffMeeting) return undefined;
+    const me = state.me?.id;
+    const list = [{ id: 'teacher', label: `${state.teacherName || 'Presenter'} (presenter)` }];
+    const here = new Set(remoteKey ? remoteKey.split(',') : []);
+    const connected = rosterStudents.filter((p) => p.id !== me && here.has(p.livekitIdentity));
+    const co = connected.find((p) => p.id === state.coPresenterId);
+    if (isCo) {
+      for (const p of naturalSortBy(connected, (p) => p.displayName)) list.push({ id: p.id, label: p.displayName });
+    } else if (co && co.id !== me) {
+      list.push({ id: co.id, label: `${co.displayName} (co-presenter)` });
+    }
+    return list;
+  })();
+  const openMeetingChat = (to: string) => {
+    setMeetingChatTo(to);
+    setChatOpen(true);
+    setChatFocusSeq((n) => n + 1);
+  };
   const tileView = (identity: string): TileView | null => {
     if (identity === myIdentity) {
       const locked = !isTeacher && (effectiveMuted || micLockedNoTeacher);
@@ -3334,12 +3365,14 @@ function RoomInner({
     // Staff meeting (Dec 11 Part 6): the presenter's tile has chat too
     // (joiners message the presenter; camera and mic show their live state).
     if (!st && !isTeacher && state?.staffMeeting && teacherIdentities.includes(identity)) {
-      return { chat: { label: w('Chat with the teacher'), onClick: () => setChatOpen(true) } };
+      return { chat: { label: w('Chat with the teacher'), onClick: () => openMeetingChat('teacher') } };
     }
     if (!st) return null;
     const camOnNow = !!st.camOn;
     if (!isTeacher) {
+      const canChat = !!meetingChatTargets?.some((t) => t.id === st.id);
       return {
+        ...(canChat ? { chat: { label: `Private chat with ${st.displayName}`, onClick: () => openMeetingChat(st.id) } } : {}),
         // Staff meeting: everyone's camera is received, so the tile reads it live.
         cam: state?.staffMeeting ? undefined : { on: camOnNow, label: camOnNow ? `${st.displayName}: camera on` : `${st.displayName}: camera off` },
         hand: st.handRaised ? { label: `${st.displayName} raised a hand` } : undefined,
@@ -3812,12 +3845,15 @@ function RoomInner({
             ) : null
           }
         >
-          <ChatView focusSeq={isTeacher ? chatFocusSeq : 0}
+          <ChatView focusSeq={chatFocusSeq}
             thread={chatThread}
             isTeacher={false}
             myParticipantId={myParticipantId}
             students={chatStudents}
             compact={compactViewport(viewport.w, viewport.h)}
+            meetingTargets={meetingChatTargets}
+            meetingTo={meetingChatTo}
+            onMeetingToChange={setMeetingChatTo}
           />
         </FloatingPanel>
         {unmuteAskEl}

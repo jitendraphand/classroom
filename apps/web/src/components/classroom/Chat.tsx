@@ -68,6 +68,9 @@ export function ChatView({
   onLowerHand,
   compact = false,
   focusSeq = 0,
+  meetingTargets,
+  meetingTo,
+  onMeetingToChange,
 }: {
   thread: ChatThread;
   isTeacher: boolean;
@@ -87,6 +90,14 @@ export function ChatView({
   compact?: boolean;
   /** Bumped to put the cursor in the message box (tile chat button, Dec 6 #112). */
   focusSeq?: number;
+  /**
+   * Staff meeting joiner (Dec 11): who they may message ('teacher' = the
+   * presenter, or a participant id: the co-presenter; for the co-presenter,
+   * any joiner). Absent in classes (students message the teacher only).
+   */
+  meetingTargets?: { id: string; label: string }[];
+  meetingTo?: string;
+  onMeetingToChange?: (to: string) => void;
 }) {
   const w = useWords();
   const { messages, ended, sending, error, send, sendFile, fileUrl } = thread;
@@ -132,11 +143,15 @@ export function ChatView({
     [isTeacher, studentIds, setTo]
   );
 
+  // Staff meeting joiner: the chosen recipient, if still allowed (else the presenter).
+  const studentDest = meetingTargets?.some((t) => t.id === meetingTo) ? meetingTo! : 'teacher';
+  const meetingIds = useMemo(() => new Set((meetingTargets ?? []).map((t) => t.id)), [meetingTargets]);
+
   async function onSubmit(e?: FormEvent) {
     e?.preventDefault();
     const trimmed = text.trim();
     if (!trimmed || sending || ended) return;
-    const destination = isTeacher ? (to === 'all' ? 'all' : to) : 'teacher';
+    const destination = isTeacher ? (to === 'all' ? 'all' : to) : studentDest;
     const ok = await send(trimmed, destination);
     if (ok) {
       // The recipient stays selected: a conversation with one student is
@@ -280,8 +295,12 @@ export function ChatView({
         )}
         {shownMessages.map((m) => {
           const mine = m.senderParticipantId === myParticipantId;
-          const replyId = isTeacher ? replyTargetFor(m, myParticipantId) : null;
-          const canReply = !!replyId && studentIds.has(replyId) && !ended;
+          const meetingReply =
+            !isTeacher && onMeetingToChange && m.scope === 'DIRECT' && m.senderParticipantId !== myParticipantId && meetingIds.has(m.senderParticipantId)
+              ? m.senderParticipantId
+              : null;
+          const replyId = isTeacher ? replyTargetFor(m, myParticipantId) : meetingReply;
+          const canReply = !!replyId && (isTeacher ? studentIds.has(replyId) : true) && !ended;
           const replyName = replyId === m.senderParticipantId ? m.senderName : m.recipientName;
           return (
             <div key={m.id} data-msg-id={m.id}>
@@ -317,7 +336,13 @@ export function ChatView({
                   <button
                     type="button"
                     className="chat-reply-btn"
-                    onClick={() => replyTo(replyId!)}
+                    onClick={() => {
+                      if (isTeacher) replyTo(replyId!);
+                      else {
+                        onMeetingToChange?.(replyId!);
+                        window.setTimeout(() => inputRef.current?.focus(), 0);
+                      }
+                    }}
                     aria-label={`Reply to ${replyName || 'student'}`}
                     title={`Reply privately to ${replyName || 'this student'}`}
                     data-no-drag
@@ -386,9 +411,29 @@ export function ChatView({
             hands={hands}
             messages={messages}
           />
+        ) : meetingTargets && meetingTargets.length > 0 ? (
+          <label className="flex items-center gap-2 text-2xs text-slate-400">
+            To
+            <select
+              className="input flex-1 py-1 text-xs"
+              data-testid="meeting-chat-to"
+              value={studentDest}
+              onChange={(e) => {
+                onMeetingToChange?.(e.target.value);
+                window.setTimeout(() => inputRef.current?.focus(), 0);
+              }}
+              data-no-drag
+            >
+              {meetingTargets.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </label>
         ) : compact ? null : (
           <p className="text-2xs text-slate-400">
-            To <span className="font-medium text-slate-200">teacher</span>
+            To <span className="font-medium text-slate-200">{w('teacher')}</span>
           </p>
         )}
         {!ended && askedPrivately && studentIds.has(askedPrivately.participantId) && (
@@ -431,7 +476,7 @@ export function ChatView({
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 if (!file) return;
-                const destination = isTeacher ? (to === 'all' ? 'all' : to) : 'teacher';
+                const destination = isTeacher ? (to === 'all' ? 'all' : to) : studentDest;
                 void sendFile(file, destination);
               }}
             />

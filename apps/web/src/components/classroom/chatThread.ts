@@ -265,7 +265,7 @@ export function useChatThread({
             /* ok */
           } else if (m.scope === 'TEACHER' && m.senderParticipantId === myParticipantId) {
             /* own */
-          } else if (m.scope === 'DIRECT' && m.recipientParticipantId === myParticipantId) {
+          } else if (m.scope === 'DIRECT' && (m.recipientParticipantId === myParticipantId || m.senderParticipantId === myParticipantId)) {
             /* DM to me */
           } else {
             return;

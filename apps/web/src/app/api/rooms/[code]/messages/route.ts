@@ -7,6 +7,7 @@ import { publishChat } from '@/lib/chatBus';
 import { CHAT_TOPIC } from '@/lib/realtimePackets';
 import { overRateLimit } from '@/lib/rateLimit';
 import { resolveChatAccess as resolveAccess, type AccessCtx } from '@/lib/chatAccess';
+import { studentDirectAllowed } from '@/lib/meetingChat';
 import { chatFileMeta, parseFileMessage, setChatFileAudience } from '@/lib/chatFiles';
 
 export const dynamic = 'force-dynamic';
@@ -84,6 +85,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
           { scope: 'BROADCAST' as const },
           { scope: 'TEACHER' as const, senderParticipantId: ctx.participantId ?? '__none__' },
           { scope: 'DIRECT' as const, recipientParticipantId: ctx.participantId ?? '__none__' },
+          // Staff meeting: a joiner's own messages to / from the co-presenter role.
+          { scope: 'DIRECT' as const, senderParticipantId: ctx.participantId ?? '__none__' },
         ],
       };
 
@@ -242,10 +245,34 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
       return jsonOk({ message: serializeMessage(msg) });
     }
 
-    // Student: only to teacher
+    // Student: only to teacher. Staff meeting (Dec 11): a joiner may also
+    // message the co-presenter, and the co-presenter may reply to a joiner.
     const to = body.to ?? 'teacher';
     if (to !== 'teacher') {
-      return jsonError('Students can only message the teacher', 403);
+      const meet = await prisma.room.findUnique({ where: { id: ctx.room.id }, select: { staffMeeting: true, coPresenterId: true } });
+      const allowed =
+        !!meet &&
+        studentDirectAllowed({ staffMeeting: meet.staffMeeting, coPresenterId: meet.coPresenterId, senderId: ctx.participantId, to });
+      if (!allowed) {
+        return jsonError(meet?.staffMeeting ? 'You can message the presenter or the co-presenter only' : 'Students can only message the teacher', 403);
+      }
+      const recipient = await prisma.participant.findFirst({
+        where: { id: to, roomId: ctx.room.id, role: 'STUDENT', status: 'ADMITTED' },
+      });
+      if (!recipient) return jsonError('Not found', 404);
+      const msg = await prisma.message.create({
+        data: {
+          roomId: ctx.room.id,
+          senderParticipantId: ctx.participantId,
+          body: text,
+          scope: 'DIRECT',
+          recipientParticipantId: recipient.id,
+        },
+        include: messageInclude,
+      });
+      await linkFile([ctx.participantId, recipient.id]);
+      void pushMessage(ctx.room, msg).catch((e) => console.warn('chat push', e));
+      return jsonOk({ message: serializeMessage(msg) });
     }
 
     const msg = await prisma.message.create({

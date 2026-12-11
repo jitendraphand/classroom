@@ -206,3 +206,29 @@ test('staff meeting part 6: joiner layout uses the gallery and opens their track
   const priv = read('src/components/classroom/StudentMediaPrivacy.tsx');
   assert.match(priv, /galleryCam = spotlightCamWanted && gallerySet\.has\(p\.identity\)/);
 });
+
+// Dec 11 (owner): in a staff meeting a joiner messages the presenter or the co-presenter only.
+test('staff meeting chat: joiners message the presenter or co-presenter only; the co-presenter replies', async () => {
+  const { studentDirectAllowed } = await import('../src/lib/meetingChat');
+  const base = { staffMeeting: true, coPresenterId: 'co' };
+  assert.equal(studentDirectAllowed({ ...base, senderId: 'a', to: 'co' }), true, 'joiner → co-presenter');
+  assert.equal(studentDirectAllowed({ ...base, senderId: 'a', to: 'b' }), false, 'joiner → joiner refused');
+  assert.equal(studentDirectAllowed({ ...base, senderId: 'co', to: 'a' }), true, 'co-presenter replies');
+  assert.equal(studentDirectAllowed({ ...base, senderId: 'co', to: 'co' }), false);
+  assert.equal(studentDirectAllowed({ ...base, coPresenterId: null, senderId: 'a', to: 'b' }), false);
+  assert.equal(studentDirectAllowed({ staffMeeting: false, coPresenterId: 'co', senderId: 'a', to: 'co' }), false, 'classes unchanged');
+  const { chatAudience } = await import('../src/lib/chatAudience');
+  const people = [
+    { id: 't', role: 'TEACHER' as const, livekitIdentity: 'teacher_t' },
+    { id: 'a', role: 'STUDENT' as const, livekitIdentity: 'student_a' },
+    { id: 'co', role: 'STUDENT' as const, livekitIdentity: 'student_co' },
+    { id: 'b', role: 'STUDENT' as const, livekitIdentity: 'student_b' },
+  ];
+  assert.deepEqual(chatAudience({ scope: 'DIRECT', senderParticipantId: 'a', recipientParticipantId: 'co' }, people).sort(), ['student_a', 'student_co', 'teacher_t']);
+  const route = read('src/app/api/rooms/[code]/messages/route.ts');
+  assert.match(route, /studentDirectAllowed\(/);
+  assert.match(route, /You can message the presenter or the co-presenter only/);
+  assert.match(route, /scope: 'DIRECT' as const, senderParticipantId: ctx\.participantId/);
+  const chat = read('src/components/classroom/Chat.tsx');
+  assert.match(chat, /data-testid="meeting-chat-to"/);
+});
