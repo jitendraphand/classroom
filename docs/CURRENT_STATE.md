@@ -214,6 +214,11 @@ This is how the product works **today**, area by area, in short.
   - an anonymous mic/camera block report (60 days);
   - teacher ranking (see [TEACHER_RANKING.md](TEACHER_RANKING.md)).
 
+## Staff meetings (Dec 11, being built in parts)
+
+- **Who can start one:** only a teacher the admin has allowed. Teachers tab → "Allow staff meetings" / "Remove staff meetings" (`Teacher.canStaffMeeting`, needs the Manage teachers privilege). A "Staff meetings" badge shows on allowed teachers. `tests/dec11staff.test.ts`.
+- Coming in later parts: start and end from the teacher dashboard, the `/join-teacher` form (name, campus, meeting code), joiners follow the student mic rules, and the host lets one teacher at a time share their screen.
+
 ## Servers
 
 - **Production:** one VM with host networking, using Docker Compose (`docker-compose.yml`).

@@ -10,6 +10,8 @@ const schema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   gender: z.enum(['male', 'female']).optional(),
   disabled: z.boolean().optional(),
+  /** Dec 11: may this teacher start staff meetings. */
+  canStaffMeeting: z.boolean().optional(),
   assignments: z.string().max(2000).optional(),
   campus: z.string().max(40).optional(),
 });
@@ -24,6 +26,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       name: body.name,
       gender: body.gender !== undefined ? parseTeacherGender(body.gender) : undefined,
       disabled: body.disabled,
+      canStaffMeeting: body.canStaffMeeting,
       assignments: body.assignments !== undefined ? parseAssignments(body.assignments, body.campus || (await soleCampus())) : undefined,
     });
     return jsonOk({ teacher });

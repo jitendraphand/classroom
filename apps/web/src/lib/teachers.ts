@@ -18,6 +18,8 @@ export type TeacherRow = {
   email: string;
   disabled: boolean;
   mustChangePassword: boolean;
+  /** May start staff meetings (granted by the admin). */
+  canStaffMeeting: boolean;
   permanentCode: string;
   assignments: Assignment[];
   assignmentsText: string;
@@ -31,6 +33,7 @@ function toRow(t: {
   email: string;
   disabled: boolean;
   mustChangePassword: boolean;
+  canStaffMeeting?: boolean;
   permanentCode: string;
   createdAt: Date;
   assignments: { campus: string; grade: string; division: string }[];
@@ -50,6 +53,7 @@ function toRow(t: {
     email: t.email,
     disabled: t.disabled,
     mustChangePassword: t.mustChangePassword,
+    canStaffMeeting: t.canStaffMeeting === true,
     permanentCode: t.permanentCode,
     assignments,
     assignmentsText: assignments.map(formatAssignment).join(', '),
@@ -122,7 +126,7 @@ export async function createTeacher(input: { name: string; email: string; gender
 
 export async function updateTeacher(
   id: string,
-  input: { name?: string; gender?: TeacherGender | null; disabled?: boolean; assignments?: Assignment[] }
+  input: { name?: string; gender?: TeacherGender | null; disabled?: boolean; assignments?: Assignment[]; canStaffMeeting?: boolean }
 ) {
   const current = await prisma.teacher.findUnique({ where: { id } });
   if (!current || current.deletedAt) throw new TeacherError('Teacher not found', 404);
@@ -141,6 +145,7 @@ export async function updateTeacher(
       data: {
         ...(input.name ? { name: input.name.trim() } : {}),
         ...(input.gender !== undefined ? { gender: input.gender } : {}),
+        ...(input.canStaffMeeting !== undefined ? { canStaffMeeting: input.canStaffMeeting } : {}),
         ...(input.disabled !== undefined && input.disabled !== current.disabled
           ? { disabled: input.disabled, sessionVersion: { increment: 1 } }
           : {}),

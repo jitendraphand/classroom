@@ -57,6 +57,8 @@ model Teacher {
   permanentCode      String              @unique
   /// Disabled teachers cannot sign in; existing sessions stop working.
   disabled           Boolean             @default(false)
+  /// Dec 11: the admin lets this teacher start staff meetings (join at /join-teacher).
+  canStaffMeeting    Boolean             @default(false)
   /// Admin-issued temporary password: the teacher must change it on first login.
   mustChangePassword Boolean             @default(false)
   /// Bumped on password change/reset/disable; session JWTs carry it.

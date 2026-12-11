@@ -43,6 +43,7 @@ type Teacher = {
   email: string;
   disabled: boolean;
   mustChangePassword: boolean;
+  canStaffMeeting?: boolean;
   permanentCode: string;
   assignmentsText: string;
 };
@@ -329,6 +330,11 @@ function TeachersPanel() {
                         {t.gender === 'female' && <Badge tone="neutral">Female</Badge>}
                         {t.disabled && <Badge tone="danger">Disabled</Badge>}
                         {t.mustChangePassword && !t.disabled && <Badge tone="warning">Temporary password</Badge>}
+                        {t.canStaffMeeting && (
+                          <span data-testid="teacher-staff-meeting-badge">
+                            <Badge tone="neutral">Staff meetings</Badge>
+                          </span>
+                        )}
                       </div>
                       <p className="truncate text-sm text-slate-400">{t.email}</p>
                       <p className="mt-1 text-xs text-slate-500">
@@ -347,6 +353,19 @@ function TeachersPanel() {
                         }}
                       >
                         Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        data-testid="teacher-staff-meeting-toggle"
+                        title={
+                          t.canStaffMeeting
+                            ? 'Stop this teacher from starting staff meetings'
+                            : 'Let this teacher start staff meetings that other teachers join at /join-teacher'
+                        }
+                        onClick={() => void patch(t.id, { canStaffMeeting: !t.canStaffMeeting })}
+                      >
+                        {t.canStaffMeeting ? 'Remove staff meetings' : 'Allow staff meetings'}
                       </Button>
                       <Button size="sm" variant="secondary" onClick={() => void resetPassword(t)}>
                         Reset password
