@@ -10,6 +10,7 @@ import {
 } from '@/lib/staffMeeting';
 import { activeCampusOptions } from '@/lib/staffJoinServer';
 import { resolveAppUrl } from '@/lib/url';
+import { appTimeZone } from '@/lib/schoolConfig';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,6 +45,7 @@ export async function GET(req: Request) {
     meeting: open ? view(req, open) : null,
     scheduled: scheduled.map((r) => view(req, r)),
     campuses,
+    timeZone: appTimeZone(),
   });
 }
 

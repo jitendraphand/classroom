@@ -29,13 +29,15 @@ export function StaffMeetingCard({ onOpen }: { onOpen: (code: string) => Promise
   const [campuses, setCampuses] = useState<Campus[]>([]);
   // Start now: chosen campuses; empty = every campus.
   const [pick, setPick] = useState<string[]>([]);
+  /** School time zone: scheduled times read the same as on the admin's screen. */
+  const [timeZone, setTimeZone] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState<string>('');
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [copied, setCopied] = useState('');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const { ok, data } = await api<{ allowed: boolean; meeting: Meeting | null; scheduled: Meeting[]; campuses: Campus[] }>(
+    const { ok, data } = await api<{ allowed: boolean; meeting: Meeting | null; scheduled: Meeting[]; campuses: Campus[]; timeZone?: string }>(
       '/api/teacher/staff-meeting',
       { method: 'GET' }
     );
@@ -44,6 +46,7 @@ export function StaffMeetingCard({ onOpen }: { onOpen: (code: string) => Promise
     setMeeting(data.meeting);
     setScheduled(data.scheduled ?? []);
     setCampuses(data.campuses ?? []);
+    if (typeof data.timeZone === 'string') setTimeZone(data.timeZone);
   }, []);
   useEffect(() => {
     void load();
@@ -82,7 +85,7 @@ export function StaffMeetingCard({ onOpen }: { onOpen: (code: string) => Promise
   const labelOf = (n: string) => campuses.find((c) => c.name === n)?.label || n;
   const campusText = (list: string[]) => (list.length === 0 ? 'All campuses' : list.map(labelOf).join(', '));
   const when = (iso: string | null) =>
-    iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
+    iso ? new Date(iso).toLocaleString('en-IN', { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
 
   async function copy(what: 'link') {
     if (!meeting) return;

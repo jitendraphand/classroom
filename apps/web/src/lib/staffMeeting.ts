@@ -118,12 +118,17 @@ export async function startStaffMeeting(teacher: { id: string; name: string }, o
   });
 }
 
-/** Admin (Dec 11): schedule a meeting for an allowed presenter. The code is internal (teachers pick from a list). */
-export async function scheduleStaffMeeting(input: { teacherId: string; scheduledAt: Date; campuses: string[]; title?: string }) {
-  const teacher = await prisma.teacher.findUnique({ where: { id: input.teacherId }, select: { id: true, name: true, canStaffMeeting: true, disabled: true } });
+async function allowedPresenter(teacherId: string) {
+  const teacher = await prisma.teacher.findUnique({ where: { id: teacherId }, select: { id: true, name: true, canStaffMeeting: true, disabled: true } });
   if (!teacher || teacher.disabled || !teacher.canStaffMeeting) {
     throw new StaffMeetingError('Choose a teacher who is allowed to run staff meetings.', 400);
   }
+  return teacher;
+}
+
+/** Admin (Dec 11): schedule a meeting for an allowed presenter. The code is internal (teachers pick from a list). */
+export async function scheduleStaffMeeting(input: { teacherId: string; scheduledAt: Date; campuses: string[]; title?: string }) {
+  const teacher = await allowedPresenter(input.teacherId);
   const code = await allocateUniqueCode();
   return prisma.room.create({
     data: {
@@ -137,6 +142,80 @@ export async function scheduleStaffMeeting(input: { teacherId: string; scheduled
       scheduledAt: input.scheduledAt,
       meetingCampuses: input.campuses,
       participants: { create: hostSeat(teacher, code) },
+    },
+  });
+}
+
+const NOT_CHANGEABLE = 'This meeting has started or was cancelled, so it can no longer be changed.';
+
+/** A scheduled meeting the admin may still change: scheduled, not started, not ended. */
+async function changeableMeeting(code: string) {
+  const room = await prisma.room.findFirst({
+    where: { code, staffMeeting: true, scheduledAt: { not: null }, status: { not: 'ENDED' }, meetingStartedAt: null },
+  });
+  if (!room) throw new StaffMeetingError(NOT_CHANGEABLE, 409);
+  return room;
+}
+
+/**
+ * Admin: change presenter, time, title or campuses until the meeting starts.
+ * The guard is re-checked inside the write (meetingStartedAt still null), so a
+ * presenter pressing Start at the same moment wins and the edit is refused.
+ */
+export async function editScheduledMeeting(code: string, input: { teacherId: string; scheduledAt: Date; campuses: string[]; title?: string }) {
+  const room = await changeableMeeting(code);
+  const teacher = await allowedPresenter(input.teacherId);
+  return prisma.$transaction(async (tx) => {
+    const n = await tx.room.updateMany({
+      where: { id: room.id, status: { not: 'ENDED' }, meetingStartedAt: null },
+      data: {
+        teacherId: teacher.id,
+        name: input.title?.trim().slice(0, 80) || STAFF_MEETING_NAME,
+        scheduledAt: input.scheduledAt,
+        meetingCampuses: input.campuses,
+      },
+    });
+    if (n.count !== 1) throw new StaffMeetingError(NOT_CHANGEABLE, 409);
+    if (teacher.id !== room.teacherId) {
+      // New presenter: the host seat follows (name and identity are per teacher).
+      await tx.participant.updateMany({
+        where: { roomId: room.id, role: 'TEACHER' },
+        data: { displayName: teacher.name, livekitIdentity: generateIdentity('teacher', `${teacher.id}_${room.code}`) },
+      });
+    }
+    return (await tx.room.findUnique({ where: { id: room.id } }))!;
+  });
+}
+
+/** Admin: cancel a scheduled meeting that has not started. It leaves every list at once. */
+export async function cancelScheduledMeeting(code: string) {
+  const room = await changeableMeeting(code);
+  const n = await prisma.room.updateMany({
+    where: { id: room.id, status: { not: 'ENDED' }, meetingStartedAt: null },
+    data: { status: 'ENDED', endedAt: new Date() },
+  });
+  if (n.count !== 1) throw new StaffMeetingError(NOT_CHANGEABLE, 409);
+}
+
+/** Admin list: scheduled meetings not ended (stale unstarted ones drop off after 12 h), soonest first. */
+export async function adminScheduledMeetings(now = new Date()) {
+  return prisma.room.findMany({
+    where: {
+      staffMeeting: true,
+      status: { not: 'ENDED' },
+      scheduledAt: { not: null },
+      OR: [{ meetingStartedAt: { not: null } }, { scheduledAt: { gte: new Date(now.getTime() - STALE_SCHEDULE_MS) } }],
+    },
+    orderBy: { scheduledAt: 'asc' },
+    take: 200,
+    select: {
+      code: true,
+      name: true,
+      scheduledAt: true,
+      meetingStartedAt: true,
+      meetingCampuses: true,
+      teacherId: true,
+      teacher: { select: { name: true } },
     },
   });
 }

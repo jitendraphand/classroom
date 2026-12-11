@@ -276,3 +276,49 @@ test('staff meeting schedule: campus list, running first, later today greyed, no
   assert.doesNotMatch(form, /staff-code|Meeting code/, 'no code on the join form');
   assert.match(form, /\/api\/join-teacher\/meetings\?campus=/);
 });
+
+// Dec 11 Part B: the admin schedules staff meetings (Timetable tab, Schedule privilege).
+test('staff meeting schedule part B: admin input, status, edit/cancel only before start', async () => {
+  const { parseStaffSchedule, adminMeetingStatus } = await import('../src/lib/staffScheduleInput');
+  const tz = 'Asia/Kolkata';
+  const now = new Date('2026-12-11T06:00:00Z'); // 11:30 IST
+  const ok = parseStaffSchedule({ teacherId: 't1', date: '2026-12-11', time: '16:00', title: '  Science dept  ', campuses: ['A'] }, tz, now);
+  assert.ok(ok.ok);
+  if (ok.ok) {
+    assert.equal(ok.value.scheduledAt.toISOString(), '2026-12-11T10:30:00.000Z', '16:00 IST is school time');
+    assert.equal(ok.value.title, 'Science dept');
+    assert.deepEqual(ok.value.campuses, ['A']);
+  }
+  const err = (b: unknown) => {
+    const r = parseStaffSchedule(b, tz, now);
+    return r.ok ? '' : r.error;
+  };
+  assert.equal(err({ date: '2026-12-11', time: '16:00' }), 'Choose the presenter.');
+  assert.equal(err({ teacherId: 't1', date: '', time: '16:00' }), 'Choose the date.');
+  assert.equal(err({ teacherId: 't1', date: '2026-12-11', time: '25:00' }), 'Choose the start time.');
+  assert.equal(err({ teacherId: 't1', date: '2026-12-11', time: '09:00' }), 'This time has already passed.');
+  assert.equal(err({ teacherId: 't1', date: '2028-01-01', time: '09:00' }), 'Schedule within the next year.');
+  assert.ok(parseStaffSchedule({ teacherId: 't1', date: '2026-12-11', time: '11:29' }, tz, now).ok, 'the current minute is fine');
+
+  assert.equal(adminMeetingStatus({ scheduledAt: new Date('2026-12-11T10:30:00Z'), meetingStartedAt: null }, now), 'scheduled');
+  assert.equal(adminMeetingStatus({ scheduledAt: new Date('2026-12-11T05:00:00Z'), meetingStartedAt: null }, now), 'missed');
+  assert.equal(adminMeetingStatus({ scheduledAt: new Date('2026-12-11T05:00:00Z'), meetingStartedAt: now }, now), 'running');
+
+  const lib = read('src/lib/staffMeeting.ts');
+  assert.match(lib, /export async function editScheduledMeeting/);
+  assert.match(lib, /export async function cancelScheduledMeeting/);
+  // Edit / cancel re-check "not started" inside the write, so a Start at the same moment wins.
+  assert.equal((lib.match(/where: \{ id: room\.id, status: \{ not: 'ENDED' \}, meetingStartedAt: null \}/g) || []).length, 2);
+  assert.match(lib, /tx\.participant\.updateMany\(\{\s*where: \{ roomId: room\.id, role: 'TEACHER' \}/, 'host seat follows a new presenter');
+  for (const p of ['src/app/api/admin/staff-meetings/schedule/route.ts', 'src/app/api/admin/staff-meetings/schedule/[code]/route.ts']) {
+    const src = read(p);
+    assert.match(src, /requireAdminApi\('schedule'\)/);
+    assert.match(src, /cleanMeetingCampuses/);
+  }
+  assert.match(read('src/app/api/admin/staff-meetings/schedule/route.ts'), /canStaffMeeting: true, disabled: false/, 'only allowed presenters');
+  const ui = read('src/components/admin/StaffMeetingSchedule.tsx');
+  for (const id of ['staff-schedule-form', 'staff-schedule-presenter', 'staff-schedule-campus-all', 'staff-schedule-item', 'staff-schedule-edit', 'staff-schedule-cancel']) {
+    assert.match(ui, new RegExp(`data-testid="${id}"`));
+  }
+  assert.match(read('src/app/admin/timetable/page.tsx'), /<StaffMeetingSchedule \/>/);
+});

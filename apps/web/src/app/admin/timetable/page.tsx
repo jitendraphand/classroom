@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminShell } from '@/components/admin/AdminShell';
+import { StaffMeetingSchedule } from '@/components/admin/StaffMeetingSchedule';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
@@ -105,7 +106,10 @@ const emptySlot = {
 export default function TimetablePage() {
   return (
     <AdminShell title="Timetable">
-      <TimetableEditor />
+      <div className="space-y-6">
+        <TimetableEditor />
+        <StaffMeetingSchedule />
+      </div>
     </AdminShell>
   );
 }
