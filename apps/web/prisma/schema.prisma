@@ -118,6 +118,8 @@ model Room {
   classSessionId   String?
   /// Dec 11: a staff meeting (own code, never a class; teachers join at /join-teacher).
   staffMeeting     Boolean        @default(false)
+  /// Dec 11 Part 5: the one co-presenter of a staff meeting (a Participant id), or null.
+  coPresenterId    String?
   participants     Participant[]
   messages         Message[]
   classSessions    ClassSession[]

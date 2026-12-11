@@ -344,10 +344,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const staffTalk = await readStaffTalk(code).catch(() => null);
   const meUnmuted = !!me && me.role === 'STUDENT' && !me.mutedByTeacher && !mutedIds.includes(me.id);
   const meSpotlighted = !!me && spotlightIds.has(me.id);
+  // Staff meeting co-presenter (Dec 11 Part 5): presenter-like rights.
+  const coPresenterId = room.staffMeeting ? room.coPresenterId : null;
+  const meIsCo = !isTeacher && !!me && !!coPresenterId && me.id === coPresenterId;
   const camForTeacher =
-    isTeacher || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted }) : false);
+    isTeacher || meIsCo || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted }) : false);
   const canPublishVideo =
-    isTeacher || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted, observerActive }) : false);
+    isTeacher || meIsCo || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted, observerActive }) : false);
 
   const mePayload = me
     ? {
@@ -357,7 +360,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         status: me.status,
         viaSchoolApp: !!me.studentId,
         livekitIdentity: me.livekitIdentity,
-        mutedByTeacher: me.mutedByTeacher || mutedIds.includes(me.id),
+        mutedByTeacher: !meIsCo && (me.mutedByTeacher || mutedIds.includes(me.id)),
+        /** Dec 11 Part 5: I am the staff meeting's co-presenter. */
+        coPresenter: meIsCo,
         canPublishVideo,
         camForTeacher,
         inVisibleSample: canPublishVideo,
@@ -377,6 +382,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         /** May switch the microphone on now: the teacher allowed it, or the class mic rule does. */
         micAllowed:
           me.role !== 'STUDENT' ||
+          meIsCo ||
           studentMayUnmute({
             rule: micRule,
             teacherAllowed: !(me.mutedByTeacher || mutedIds.includes(me.id)),
@@ -392,7 +398,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
       displayName: p.displayName,
       role: p.role,
       livekitIdentity: p.livekitIdentity,
-      mutedByTeacher: p.mutedByTeacher || mutedIds.includes(p.id),
+      mutedByTeacher: p.id !== coPresenterId && (p.mutedByTeacher || mutedIds.includes(p.id)),
+      coPresenter: !!coPresenterId && p.id === coPresenterId,
       isVisible: p.role === 'TEACHER' || visible.includes(p.livekitIdentity),
       handRaised: p.role === 'STUDENT' && raisedHands.includes(p.id),
       ...(isTeacher && p.role === 'STUDENT'
@@ -420,7 +427,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // and themselves. Sending all ~2,000 rows to every student was ~400 KB of
   // JSON per poll. The shared part is computed once per room version.
   let admittedOut: ReturnType<typeof admittedView>;
-  if (isTeacher) {
+  if (isTeacher || meIsCo) {
+    // The co-presenter runs the meeting too, so they get the full (small) list.
     admittedOut = admittedView(admitted);
   } else {
     const visibleSet = new Set(visible);
@@ -444,6 +452,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     code: room.code,
     /** Dec 11: a staff meeting, not a class (words, no class info). */
     staffMeeting: room.staffMeeting,
+    /** Dec 11 Part 5: the staff meeting's one co-presenter (participant id), or null. */
+    coPresenterId,
     // Readable title (Nov 25): "Physics · Airport Campus · Grade 7 · …", not the stored codes.
     name: classInfo ? [classInfo.subject, classInfo.audience].filter(Boolean).join(' · ') || room.name : room.name,
     status: room.status,

@@ -137,6 +137,8 @@ export type ParticipantGrantInput = {
   micLocked?: boolean;
   /** The class mic rule lets this student unmute themselves (lib/micRules). */
   ruleMicAllowed?: boolean;
+  /** Staff meeting co-presenter (Dec 11 Part 5): camera, mic and screen share always. */
+  coPresenter?: boolean;
 };
 
 /**
@@ -151,7 +153,7 @@ export type ParticipantGrantInput = {
  */
 export function classroomGrant(input: ParticipantGrantInput) {
   const isTeacher = input.role === 'TEACHER';
-  const sources = isTeacher
+  const sources = isTeacher || input.coPresenter
     ? publishSourcesFor({ allowCamera: true, allowMic: true, allowScreen: true })
     : publishSourcesFor({
         // Always granted (Dec 9, Part G): who may SEND video is enforced by a
@@ -356,6 +358,13 @@ export type PermissionContext = {
   micRule?: MicRule;
   /** Student camera flags (identity → on), for the `camera` mic rule. */
   camOn?: Map<string, boolean>;
+  /**
+   * Staff meeting co-presenter (Dec 11 Part 5): this seat always keeps camera,
+   * microphone and screen share, whatever the mic rule, sample or presenter
+   * presence say. Every student permission push goes through pushOne, so this
+   * one check keeps the role from being stripped by a page turn or mute-all.
+   */
+  coPresenterIdentity?: string | null;
 };
 
 async function spotlightIdentitiesFor(code: string): Promise<Set<string>> {
@@ -386,7 +395,8 @@ export async function permissionContext(
   ]);
   // Camera flags are only needed for the `camera` rule (one HGETALL).
   const camOn = micRule === 'camera' ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : undefined;
-  return { code, roomName, svc, teacherPresent, spotlightIdentities, observerActive, micRule, camOn };
+  const coPresenterIdentity = await coPresenterIdentityOf(code).catch(() => null);
+  return { code, roomName, svc, teacherPresent, spotlightIdentities, observerActive, micRule, camOn, coPresenterIdentity };
 }
 
 export type StudentPublishRequest = { identity: string } & PublishPermissions;
@@ -476,8 +486,32 @@ export async function withPermissionRetry<T>(
   }
 }
 
+/** LiveKit identity of a staff meeting's co-presenter, or null (classes never have one). */
+export async function coPresenterIdentityOf(code: string): Promise<string | null> {
+  const room = await prisma.room.findUnique({ where: { code }, select: { staffMeeting: true, coPresenterId: true } });
+  if (!room?.staffMeeting || !room.coPresenterId) return null;
+  const p = await prisma.participant.findUnique({ where: { id: room.coPresenterId }, select: { livekitIdentity: true } });
+  return p?.livekitIdentity ?? null;
+}
+
+/** Co-presenter sources: camera, microphone and screen share (no data: chat and board go through the server). */
+export const CO_PRESENTER_SOURCES = publishSourcesFor({ allowCamera: true, allowMic: true, allowScreen: true });
+
 /** Push one student's permissions; true when LiveKit applied them (or the student is not connected). */
 async function pushOne(ctx: PermissionContext, req: StudentPublishRequest): Promise<boolean> {
+  if (ctx.coPresenterIdentity && req.identity === ctx.coPresenterIdentity) {
+    try {
+      await withPermissionRetry(() =>
+        ctx.svc.updateParticipant(ctx.roomName, req.identity, {
+          permission: { ...publishPermission(CO_PRESENTER_SOURCES), canSubscribe: true, canPublishData: false },
+        })
+      );
+      return true;
+    } catch (e) {
+      console.error('LiveKit updateParticipant failed after retries', req.identity, e instanceof Error ? e.message : e);
+      return false;
+    }
+  }
   const eff = effectiveStudentSources(req, ctx);
   let info: { tracks?: { sid?: string; type?: TrackType; source?: TrackSource; muted?: boolean }[] } | 'gone';
   try {
@@ -521,7 +555,8 @@ export async function muteStudentMicTracks(code: string, identities: string[]): 
   } catch {
     return;
   }
-  const want = new Set(ids);
+  // The co-presenter's mic is their own, like the presenter's (Dec 11 Part 5).
+  const want = new Set(ids.filter((i) => i !== ctx.coPresenterIdentity));
   await runBounded(
     infos.filter((p) => want.has(p.identity)),
     permissionPushConcurrency(),

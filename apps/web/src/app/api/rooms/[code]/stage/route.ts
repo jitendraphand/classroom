@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { nudgeRoomState } from '@/lib/roomNudge';
 import { prisma } from '@/lib/db';
-import { getTeacherSession } from '@/lib/auth';
+import { roomController } from '@/lib/coPresenter';
 import { jsonError, jsonOk } from '@/lib/response';
 import { ensureRedis, keys, type StageMode } from '@/lib/redis';
 import { endDrawingSession } from '@/lib/drawServer';
@@ -21,12 +21,11 @@ const schema = z.object({
 const STAGE_TTL = 60 * 60 * 6;
 
 export async function POST(req: Request, { params }: { params: Promise<{ code: string }> }) {
-  const teacher = await getTeacherSession();
-  if (!teacher) return jsonError('Unauthorized', 401);
-
   const code = (await params).code.toUpperCase();
   const room = await prisma.room.findUnique({ where: { code } });
-  if (!room || room.teacherId !== teacher.id) return jsonError('Room not found', 404);
+  if (!room) return jsonError('Room not found', 404);
+  // The owner teacher, or a staff meeting's co-presenter sharing (Dec 11 Part 5).
+  if (!(await roomController(room))) return jsonError('Unauthorized', 401);
   if (room.status === 'ENDED') return jsonError('Class ended', 410, { ended: true });
 
   try {

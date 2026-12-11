@@ -55,7 +55,9 @@ test('roster mic follows the rule', () => {
 
 test('wiring: route, state, student lock, students join muted, Mute under self-unmute rules', () => {
   const route = src('app/api/rooms/[code]/mic-rule/route.ts');
-  assert.match(route, /getTeacherSession/);
+  // Owner teacher, or a staff meeting's co-presenter (Dec 11 Part 5; lib/coPresenter checks the teacher session).
+  assert.match(route, /roomController\(room\)/);
+  assert.match(src('lib/coPresenter.ts'), /getTeacherSession\(\)/);
   assert.match(route, /z\.enum\(MIC_RULES\)/);
   assert.match(src('app/api/rooms/[code]/state/route.ts'), /micAllowed:/);
   assert.match(src('app/api/rooms/[code]/token/route.ts'), /ruleMicAllowed/);

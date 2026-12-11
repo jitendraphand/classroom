@@ -82,3 +82,39 @@ test('admin staff meetings: monitorLive only, staff rooms only, on the Live tab'
   assert.match(r, /endedBy: 'admin'/);
   assert.match(read('src/app/admin/live/page.tsx'), /<StaffMeetingsLive \/>/);
 });
+
+// Dec 11 Part 5a: one co-presenter; presenter-like rights on the server.
+test('co-presenter rules: who may choose, who may be removed', async () => {
+  const { mayChooseCoPresenter, mayRemove } = await import('../src/lib/coPresenter');
+  const presenter = { by: 'presenter' } as const;
+  const co = { by: 'co', participantId: 'p1', identity: 'student_p1' } as const;
+  assert.equal(mayChooseCoPresenter(presenter, null, 'p2').ok, true);
+  assert.equal(mayChooseCoPresenter(presenter, 'p1', null).ok, true);
+  assert.equal(mayChooseCoPresenter(co, 'p1', 'p2').ok, true, 'co-presenter passes the role on');
+  assert.equal(mayChooseCoPresenter(co, 'p1', null).ok, true, 'co-presenter steps down');
+  assert.equal(mayChooseCoPresenter(co, 'p9', 'p2').ok, false, 'a former co-presenter cannot');
+  assert.equal(mayRemove(co, 'p2'), true);
+  assert.equal(mayRemove(co, 'p1'), false);
+  assert.equal(mayRemove(presenter, 'p1'), true);
+});
+
+test('co-presenter: one at a time, grants and routes', async () => {
+  assert.match(read('prisma/schema.prisma'), /coPresenterId\s+String\?/);
+  const lib = read('src/lib/coPresenter.ts');
+  assert.match(lib, /updateMany\(\{\s*where: \{ id: room\.id, coPresenterId: prevId \}/, 'compare-and-set: strictly one');
+  const lk = read('src/lib/livekit.ts');
+  assert.match(lk, /req\.identity === ctx\.coPresenterIdentity/, 'permission pushes keep the role');
+  assert.match(lk, /isTeacher \|\| input\.coPresenter/, 'token grant includes screen share');
+  const { classroomGrant } = await import('../src/lib/livekit');
+  const g = classroomGrant({ role: 'STUDENT', roomName: 'r', coPresenter: true, mutedByTeacher: true, micLocked: true });
+  assert.equal(g.canPublishSources.length, 4);
+  assert.equal(g.canPublishData, false);
+  for (const r of ['mute', 'mic-rule', 'stage', 'unmute-ask', 'camera-ask', 'leave']) {
+    assert.match(read(`src/app/api/rooms/[code]/${r}/route.ts`), /roomController/, r);
+  }
+  assert.match(read('src/app/api/rooms/[code]/mute/route.ts'), /co-presenter controls their own mic/);
+  assert.doesNotMatch(read('src/app/api/rooms/[code]/end/route.ts'), /roomController/, 'only the presenter ends');
+  const route = read('src/app/api/rooms/[code]/co-presenter/route.ts');
+  assert.match(route, /!room\.staffMeeting/);
+  assert.match(route, /Only the presenter can stop/);
+});

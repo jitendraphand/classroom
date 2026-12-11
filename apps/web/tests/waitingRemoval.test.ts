@@ -16,7 +16,8 @@ test('both teacher rosters expose Remove via the scoped leave endpoint (no Deny:
   assert.match(readFileSync('src/components/classroom/ClassroomRoom.tsx', 'utf8'), /onRemove=\{\(id\) => removeStudent\(id\)\}/);
   assert.match(readFileSync('src/components/classroom/TeacherShareHud.tsx', 'utf8'), /\{roster\}/);
   const leave = readFileSync('src/app/api/rooms/[code]/leave/route.ts', 'utf8');
-  assert.match(leave, /if \(!isRoomTeacher\) return/);
+  // Room teacher, or a staff meeting's co-presenter (never themselves; Dec 11 Part 5).
+  assert.match(leave, /if \(!who \|\| !mayRemove\(who, participantId\)\) return/);
   assert.match(leave, /roomId: room.id, role: 'STUDENT'/);
   assert.match(leave, /status: 'LEFT'/);
   assert.match(leave, /removeLiveKitParticipant/);

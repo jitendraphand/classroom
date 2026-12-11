@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { nudgeRoomState, pushMuteState } from '@/lib/roomNudge';
 import { prisma } from '@/lib/db';
-import { getTeacherSession } from '@/lib/auth';
+import { roomController } from '@/lib/coPresenter';
 import { jsonError, jsonOk } from '@/lib/response';
 import { ensureRedis, keys } from '@/lib/redis';
 import { muteStudentMicTracks, setManyParticipantMics } from '@/lib/livekit';
@@ -36,12 +36,12 @@ async function replaceMutedSet(redis: Awaited<ReturnType<typeof ensureRedis>>, c
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ code: string }> }) {
-  const teacher = await getTeacherSession();
-  if (!teacher) return jsonError('Unauthorized', 401);
-
   const code = (await params).code.toUpperCase();
   const room = await prisma.room.findUnique({ where: { code } });
-  if (!room || room.teacherId !== teacher.id) return jsonError('Room not found', 404);
+  if (!room) return jsonError('Room not found', 404);
+  // The owner teacher, or a staff meeting's co-presenter (Dec 11 Part 5).
+  const who = await roomController(room);
+  if (!who) return jsonError('Unauthorized', 401);
   if (room.status === 'ENDED') return jsonError('Class ended', 410);
 
   try {
@@ -51,14 +51,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
       if (!body.muted) return jsonError(NO_UNMUTE_ALL, 400);
       const redis = await ensureRedis();
       const { maxOpenStudentMics: micLimit } = await getSchoolSettings();
+      // The co-presenter's mic is their own, like the presenter's (Dec 11 Part 5).
+      const coId = room.staffMeeting ? room.coPresenterId : null;
       const students = await prisma.participant.findMany({
-        where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED' },
+        where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED', ...(coId ? { id: { not: coId } } : {}) },
         orderBy: { createdAt: 'asc' },
         select: { id: true, livekitIdentity: true },
       });
       if (micLimit > 0) await updateMicBook(code, () => ({ next: { open: [], queue: [] } }));
       await prisma.participant.updateMany({
-        where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED' },
+        where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED', ...(coId ? { id: { not: coId } } : {}) },
         data: { mutedByTeacher: true },
       });
       const ids = students.map((s) => s.id);
@@ -81,6 +83,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
       select: { id: true, livekitIdentity: true },
     });
     if (!participant) return jsonError('Participant not found', 404);
+    if (room.staffMeeting && participant.id === room.coPresenterId) {
+      return jsonError('The co-presenter controls their own mic.', 400);
+    }
 
     // Dec 1: the teacher may allow a student's mic with the camera on or off
     // (lib/micRules). Under a self-unmute rule, Mute also switches the live

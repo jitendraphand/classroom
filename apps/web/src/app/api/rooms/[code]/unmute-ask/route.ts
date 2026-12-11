@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { prisma } from '@/lib/db';
-import { getTeacherSession } from '@/lib/auth';
+import { roomController } from '@/lib/coPresenter';
 import { jsonError, jsonOk } from '@/lib/response';
 import { ensureRedis, keys } from '@/lib/redis';
 import { livekitRoomName, sendRoomData } from '@/lib/livekit';
@@ -19,10 +19,10 @@ const schema = z.object({ participantId: z.string().min(1).max(64) });
  */
 export async function POST(req: Request, { params }: { params: Promise<{ code: string }> }) {
   const code = (await params).code.toUpperCase();
-  const teacher = await getTeacherSession();
-  if (!teacher) return jsonError('Unauthorized', 401);
-  const room = await prisma.room.findUnique({ where: { code }, select: { id: true, code: true, teacherId: true, status: true, sessionId: true } });
-  if (!room || room.teacherId !== teacher.id) return jsonError('Room not found', 404);
+  const room = await prisma.room.findUnique({ where: { code }, select: { id: true, code: true, teacherId: true, status: true, sessionId: true, staffMeeting: true, coPresenterId: true } });
+  if (!room) return jsonError('Room not found', 404);
+  // The owner teacher, or a staff meeting's co-presenter (Dec 11 Part 5).
+  if (!(await roomController(room))) return jsonError('Unauthorized', 401);
   if (room.status === 'ENDED') return jsonError('Class ended', 410);
   let body: z.infer<typeof schema>;
   try {

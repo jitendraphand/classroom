@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { closeParticipantAttendance } from '@/lib/attendanceService';
 import { releaseMicSlot } from '@/lib/micSlotService';
 import { recordTeacherBeat } from '@/lib/teacherLink';
+import { mayRemove, roomController } from '@/lib/coPresenter';
 
 const schema = z.object({
   participantId: z.string().optional(),
@@ -36,7 +37,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   if (participantId) {
     // Teacher-issued removal. Scoped to STUDENT so a teacher cannot mark the
     // teacher participant (or any non-student) LEFT via this endpoint.
-    if (!isRoomTeacher) return jsonError('Not in room', 403);
+    // Staff meetings (Dec 11 Part 5): the co-presenter may remove people too,
+    // but never the presenter (STUDENT seats only) and not themselves.
+    const who = isRoomTeacher ? ({ by: 'presenter' } as const) : await roomController(room);
+    if (!who || !mayRemove(who, participantId)) return jsonError('Not in room', 403);
     target = await prisma.participant.findFirst({
       where: { id: participantId, roomId: room.id, role: 'STUDENT' },
       include: { room: true },
@@ -58,6 +62,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   // next time, even with direct entry on. A student pressing Leave is not
   // marked, so they can come straight back (lib/admissionLogic directEntryAllowed).
   const removedByTeacher = !!participantId && target.role === 'STUDENT';
+  // The co-presenter leaving or removed: the role ends with the seat.
+  if (room.staffMeeting && room.coPresenterId === target.id) {
+    await prisma.room.updateMany({ where: { id: room.id, coPresenterId: target.id }, data: { coPresenterId: null } });
+  }
   await prisma.participant.update({
     where: { id: target.id },
     data: { status: 'LEFT', leftAt: new Date(), ...(removedByTeacher ? { removedByTeacher: true } : {}) },

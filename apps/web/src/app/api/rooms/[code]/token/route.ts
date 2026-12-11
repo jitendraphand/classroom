@@ -60,6 +60,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   if (participant.status === 'LEFT') return jsonError('You have left the class', 403);
 
   const isTeacher = participant.role === 'TEACHER';
+  // Staff meeting co-presenter (Dec 11 Part 5): camera, mic and screen share,
+  // never teacher-muted or locked (a reconnect must not take the role's rights away).
+  const coPresenter = !isTeacher && room.staffMeeting && room.coPresenterId === participant.id;
   const redis = await ensureRedis();
   // Run-4 join profiling: these three were sequential round trips (Redis,
   // Redis, Redis-or-LiveKit). They are independent, so run them together;
@@ -81,7 +84,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const inSample = isTeacher || sample.visible.includes(participant.livekitIdentity);
   const canPublishVideo = inSample || (!isTeacher && observerActive);
   const allowCamera = inSample || (!isTeacher && (parseSpotlights(spotlightRaw).includes(participant.id) || observerActive));
-  const mutedByTeacher = !isTeacher && (participant.mutedByTeacher || mutedFlag === 1);
+  const mutedByTeacher = !isTeacher && !coPresenter && (participant.mutedByTeacher || mutedFlag === 1);
 
   if (isTeacher) {
     // The teacher is (re)connecting: drop any cached presence so a missed
@@ -95,7 +98,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     // Admin card (Dec 8): the teacher is coming back, so a previous "Left" ends.
     await recordTeacherBeat(code, room.sessionId, { st: 'reconnecting', hidden: false, mobile: false }).catch(() => undefined);
   }
-  const micLocked = !isTeacher && !teacherPresent;
+  const micLocked = !isTeacher && !coPresenter && !teacherPresent;
 
   const roomName = livekitRoomName(room.code, room.sessionId);
   const token = await createParticipantToken({
@@ -109,8 +112,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     // Server-side enforcement of selective video: a student outside the visible
     // sample is granted every source EXCEPT camera, so their video cannot reach
     // the SFU regardless of what the client does.
-    allowCamera,
+    allowCamera: allowCamera || coPresenter,
+    coPresenter,
     metadata: {
+      ...(coPresenter ? { coPresenter: true } : {}),
       role: participant.role,
       participantId: participant.id,
       canPublishVideo,
@@ -138,7 +143,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     url: await mediaUrlForRoom(roomName, req),
     roomName,
     identity: participant.livekitIdentity,
-    canPublishVideo,
+    canPublishVideo: canPublishVideo || coPresenter,
     visibleIdentities: sample.visible,
     mutedByTeacher,
     teacherPresent,
