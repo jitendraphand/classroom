@@ -148,6 +148,7 @@ import {
   screenShare,
   screenShareSimulcastFor,
   setMediaProfile,
+  setStaffMeetingQuality,
   shareEncodingsFor,
   shareProfile,
   studentCamera,
@@ -192,6 +193,8 @@ import { SelectivePublisher } from './SelectivePublisher';
 import { ClassAudioUnlock } from './ClassAudioUnlock';
 import { StudentMediaPrivacy } from './StudentMediaPrivacy';
 import { TeacherCameraFloat, TeacherStageCamera } from './TeacherCameraFloat';
+import { MeetingGallery } from './MeetingGallery';
+import { naturalSortBy } from '@/lib/naturalSort';
 import { TeacherPeersFloat } from './TeacherPeersFloat';
 import { TeacherRoster } from './TeacherRoster';
 import { TrackBackdrop } from './FitVideo';
@@ -1054,6 +1057,11 @@ function RoomInner({
   useShareSnapshots({ room, code, active: isTeacher && screenOn });
   const [chatUnread, setChatUnread] = useState(0);
   const [localCamStream, setLocalCamStream] = useState<MediaStream | null>(null);
+  // Staff meeting gallery (Dec 11 Part 6): remote tiles on screen, whose cameras are received.
+  const [galleryShown, setGalleryShown] = useState<string[]>([]);
+  const onGalleryShown = useCallback((ids: string[]) => {
+    setGalleryShown((cur) => (cur.join(',') === ids.join(',') ? cur : ids));
+  }, []);
   const [chatOpen, setChatOpen] = useState(false);
   const [hudChatOpen, setHudChatOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
@@ -3323,11 +3331,17 @@ function RoomInner({
       };
     }
     const st = studentsByIdentity.get(identity);
+    // Staff meeting (Dec 11 Part 6): the presenter's tile has chat too
+    // (joiners message the presenter; camera and mic show their live state).
+    if (!st && !isTeacher && state?.staffMeeting && teacherIdentities.includes(identity)) {
+      return { chat: { label: w('Chat with the teacher'), onClick: () => setChatOpen(true) } };
+    }
     if (!st) return null;
     const camOnNow = !!st.camOn;
     if (!isTeacher) {
       return {
-        cam: { on: camOnNow, label: camOnNow ? `${st.displayName}: camera on` : `${st.displayName}: camera off` },
+        // Staff meeting: everyone's camera is received, so the tile reads it live.
+        cam: state?.staffMeeting ? undefined : { on: camOnNow, label: camOnNow ? `${st.displayName}: camera on` : `${st.displayName}: camera off` },
         hand: st.handRaised ? { label: `${st.displayName} raised a hand` } : undefined,
       };
     }
@@ -3492,6 +3506,12 @@ function RoomInner({
     const covered = fsGate === 'block';
     const fsText = fullscreenGateText({ status: focus.status, everFullscreen: focus.everFullscreen });
     const badge = w(showTeacherScreen ? 'Teacher screen' : teacherHere ? 'Teacher is in the room' : 'Waiting for teacher…');
+    // Staff meeting (Dec 11 Part 6): everyone sees everyone. The gallery fills
+    // the stage while nothing is shared, and floats while something is.
+    const meeting = !!state?.staffMeeting;
+    const meetingFill = meeting && !covered && !showTeacherScreen && !state?.whiteboard && !coSharing && studentVideoMode !== 'min';
+    const meetingFloat = meeting && !covered && !meetingFill && studentVideoMode !== 'min';
+    const phoneView = Math.min(viewport.w, viewport.h) < 500;
 
     return withDrawing(
       <main className="stage-fullscreen">
@@ -3515,8 +3535,9 @@ function RoomInner({
           }}
           camRetryTick={camRetryTick}
           micRetryTick={micRetryTick}
+          presenterQuality={isCo}
         />
-        <TeacherHold teacherIdentities={teacherIdentities} frameWanted={showTeacherScreen || teacherOnStage} />
+        <TeacherHold teacherIdentities={teacherIdentities} frameWanted={showTeacherScreen || teacherOnStage || meetingFill} />
         <StudentMediaPrivacy
           teacherIdentities={teacherIdentities}
           studentIdentities={studentIdentities}
@@ -3524,7 +3545,8 @@ function RoomInner({
           observerIdentities={state?.observerIdentities}
           allowTeacherCam={state?.me?.camForTeacher ?? true}
           spotlightCamWanted={spotlightVideoOn}
-          selfCoPresenter={isCo}
+          openToAll={isCo || meeting}
+          galleryCamIdentities={meeting ? galleryShown : undefined}
         />
         {camPick && (
         <CameraPicker
@@ -3650,6 +3672,15 @@ function RoomInner({
             <SlideSnapshotStage code={code} />
           ) : showTeacherScreen ? (
             <TeacherScreenStage teacherIdentities={teacherIdentities} zoomable drawing={myDrawState === 'drawing'} />
+          ) : meetingFill ? (
+            <MeetingGallery
+              mode="fill"
+              teacherIdentities={teacherIdentities}
+              selfStream={localCamStream}
+              camOn={camOn}
+              phone={phoneView}
+              onShown={onGalleryShown}
+            />
           ) : teacherOnStage ? (
             <TeacherStageCamera
               teacherIdentities={teacherIdentities}
@@ -3672,7 +3703,20 @@ function RoomInner({
         {/* Teacher video hidden: receive no teacher camera at all. */}
         {covered && <TeacherMediaDemand teacherIdentities={teacherIdentities} mode={dataSaver} camPaneMinimized />}
         {/* The one student video float (teacher, screen share and whiteboard). */}
-        {!covered && (
+        {(meetingFill || meetingFloat) && (
+          <TeacherMediaDemand teacherIdentities={teacherIdentities} mode={dataSaver} camPaneMinimized={false} />
+        )}
+        {meetingFloat && (
+          <MeetingGallery
+            mode="float"
+            teacherIdentities={teacherIdentities}
+            selfStream={localCamStream}
+            camOn={camOn}
+            phone={phoneView}
+            onShown={onGalleryShown}
+          />
+        )}
+        {!covered && !meetingFill && !meetingFloat && (
           <TeacherCameraFloat
             teacherIdentities={teacherIdentities}
             roomCode={code}
@@ -4285,6 +4329,12 @@ function RoomInner({
         liveRoster={liveRoster}
         keepIdentities={speakers.map((s) => s.identity)}
         handIdentities={rosterStudents.filter((p) => p.handRaised).map((p) => p.livekitIdentity)}
+        firstIdentities={state?.staffMeeting ? rosterStudents.filter((p) => p.id === state?.coPresenterId).map((p) => p.livekitIdentity) : undefined}
+        afterIdentities={
+          state?.staffMeeting
+            ? naturalSortBy(rosterStudents.filter((p) => !p.camOn), (p) => p.displayName).map((p) => p.livekitIdentity)
+            : undefined
+        }
         spotlightIdentities={(state?.spotlights ?? [])
           .map((s) => s.identity)
           .filter((id) => !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster }))}
@@ -4766,6 +4816,7 @@ export function ClassroomRoom({ code }: { code: string }) {
         if (r.unmounted) return;
         everConnectedRef.current = false;
         setMediaProfile(parseMediaProfile(body.mediaProfile));
+        setStaffMeetingQuality(body.staffMeeting === true);
         setTokenData(body);
         connectedAtRef.current = Date.now();
         setConnKey((k) => k + 1);
@@ -5021,6 +5072,7 @@ export function ClassroomRoom({ code }: { code: string }) {
     // Join-wave pacing slot from the server (students only; 0 when quiet).
     await sleepConnectDelay(tok);
     setMediaProfile(parseMediaProfile(tok.mediaProfile));
+    setStaffMeetingQuality(tok.staffMeeting === true);
     setTokenData(tok);
   }, [code, router]);
 

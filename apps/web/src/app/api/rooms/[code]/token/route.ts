@@ -63,6 +63,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // Staff meeting co-presenter (Dec 11 Part 5): camera, mic and screen share,
   // never teacher-muted or locked (a reconnect must not take the role's rights away).
   const coPresenter = !isTeacher && room.staffMeeting && room.coPresenterId === participant.id;
+  // Staff meetings (Dec 11 Part 6): every joiner's camera is seen by everyone.
+  const meetingCam = !isTeacher && room.staffMeeting;
   const redis = await ensureRedis();
   // Run-4 join profiling: these three were sequential round trips (Redis,
   // Redis, Redis-or-LiveKit). They are independent, so run them together;
@@ -112,13 +114,13 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     // Server-side enforcement of selective video: a student outside the visible
     // sample is granted every source EXCEPT camera, so their video cannot reach
     // the SFU regardless of what the client does.
-    allowCamera: allowCamera || coPresenter,
+    allowCamera: allowCamera || coPresenter || meetingCam,
     coPresenter,
     metadata: {
       ...(coPresenter ? { coPresenter: true } : {}),
       role: participant.role,
       participantId: participant.id,
-      canPublishVideo,
+      canPublishVideo: canPublishVideo || coPresenter || meetingCam,
       mutedByTeacher,
       micLocked,
       ...(participant.studentId ? { studentId: participant.studentId } : {}),
@@ -143,7 +145,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     url: await mediaUrlForRoom(roomName, req),
     roomName,
     identity: participant.livekitIdentity,
-    canPublishVideo: canPublishVideo || coPresenter,
+    canPublishVideo: canPublishVideo || coPresenter || meetingCam,
+    /** Dec 11 Part 6: staff meeting (higher video quality, everyone's videos). */
+    staffMeeting: room.staffMeeting,
     visibleIdentities: sample.visible,
     mutedByTeacher,
     teacherPresent,

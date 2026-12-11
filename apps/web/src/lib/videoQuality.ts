@@ -161,6 +161,7 @@ export const SLIDES_MAX_FPS = 15;
 
 export function shareProfile(videoMode: boolean): ShareProfile {
   if (activeProfile === 'low') return videoMode ? LOW_SHARE_VIDEO_MODE : LOW_SHARE_SLIDES;
+  if (staffQuality) return videoMode ? STAFF_SHARE_VIDEO_MODE : STAFF_SHARE_SLIDES;
   if (videoMode) return SCREEN_SHARE_VIDEO_MODE;
   const low = SCREEN_SHARE.layers[0];
   return {
@@ -259,16 +260,88 @@ export const LOW_SHARE_VIDEO_MODE: ShareProfile = {
   contentHint: 'motion',
 };
 
+// ------------------------------------------------------- staff meetings
+
+/**
+ * Staff meetings (Dec 11 Part 6, owner: "video quality and share quality
+ * should be on a higher side ... as compared to the general classes"). A
+ * meeting is a few dozen teachers, not a class of hundreds, so the SFU's
+ * egress (people x bitrate) stays small. Adaptive stream and dynacast still
+ * send phones and small tiles the lower layers. The server's 'low' media
+ * profile (a constrained server) wins over this.
+ */
+let staffQuality = false;
+
+/** Set once per page from the token response (`staffMeeting`), before anything is published. */
+export function setStaffMeetingQuality(on: boolean) {
+  staffQuality = on;
+}
+
+export function staffMeetingQuality(): boolean {
+  return staffQuality && activeProfile !== 'low';
+}
+
+/** Presenter / co-presenter camera: 720p30 (classes: 540p24), with 360p and 180p layers. */
+export const STAFF_PRESENTER_CAMERA = {
+  capture: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } },
+  encoding: { maxBitrate: 1_700_000, maxFramerate: 30 },
+  simulcast: true,
+  layers: [
+    { width: 320, height: 180, maxBitrate: 150_000, maxFramerate: 15 },
+    { width: 640, height: 360, maxBitrate: 500_000, maxFramerate: 24 },
+  ] as Layer[],
+} as const;
+
+/**
+ * Joining teacher camera: 360p24 (students: 180p12) with a 180p layer.
+ * Everyone sees everyone in a staff meeting, so the gallery's small tiles
+ * take the 180p layer (adaptive stream) and only large tiles the 360p one.
+ */
+export const STAFF_JOINER_CAMERA = {
+  capture: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 24 } },
+  encoding: { maxBitrate: 500_000, maxFramerate: 24 },
+  simulcast: true,
+  layers: [{ width: 320, height: 180, maxBitrate: 140_000, maxFramerate: 15 }] as Layer[],
+} as const;
+
+/** Share top layer up to 6 Mbps (classes 3.5); the 720p fallback layer 1.8 Mbps. */
+export const STAFF_SCREEN_SHARE = {
+  ...SCREEN_SHARE,
+  encoding: { maxBitrate: 6_000_000, maxFramerate: 30 },
+  layers: [{ width: 1280, height: 720, maxBitrate: 1_800_000, maxFramerate: 24 }] satisfies Layer[],
+} as const;
+
+/** Slides: 24 fps (classes 15) so scrolling and pointer moves stay smooth; text stays sharp. */
+export const STAFF_SHARE_SLIDES: ShareProfile = {
+  capture: { frameRate: { ideal: 24, max: 30 }, width: { ideal: 2560 }, height: { ideal: 1440 } },
+  top: { maxBitrate: 6_000_000, maxFramerate: 24 },
+  low: { maxBitrate: 1_800_000, maxFramerate: 24 },
+  degradationPreference: 'maintain-resolution',
+  contentHint: 'detail',
+};
+
+/** Video mode: 1080p30 at up to 4.5 Mbps (classes 2.5). */
+export const STAFF_SHARE_VIDEO_MODE: ShareProfile = {
+  capture: { frameRate: { ideal: 30, max: 30 }, height: { max: 1080 }, width: { max: 1920 } },
+  top: { maxBitrate: 4_500_000, maxFramerate: 30 },
+  low: { maxBitrate: 1_500_000, maxFramerate: 30 },
+  degradationPreference: 'maintain-resolution',
+  contentHint: 'motion',
+};
+
 export function teacherCamera() {
-  return activeProfile === 'low' ? LOW_TEACHER_CAMERA : TEACHER_CAMERA;
+  if (activeProfile === 'low') return LOW_TEACHER_CAMERA;
+  return staffQuality ? STAFF_PRESENTER_CAMERA : TEACHER_CAMERA;
 }
 
 export function studentCamera() {
-  return activeProfile === 'low' ? LOW_STUDENT_CAMERA : STUDENT_CAMERA;
+  if (activeProfile === 'low') return LOW_STUDENT_CAMERA;
+  return staffQuality ? STAFF_JOINER_CAMERA : STUDENT_CAMERA;
 }
 
 export function screenShare() {
-  return activeProfile === 'low' ? LOW_SCREEN_SHARE : SCREEN_SHARE;
+  if (activeProfile === 'low') return LOW_SCREEN_SHARE;
+  return staffQuality ? STAFF_SCREEN_SHARE : SCREEN_SHARE;
 }
 
 export function cameraProfile(isTeacher: boolean) {

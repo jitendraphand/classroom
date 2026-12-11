@@ -431,6 +431,67 @@ input[type='time'].input {
       width: min(36vw, 150px);
     }
   }
+  /* Staff meeting gallery (Dec 11 Part 6): everyone gets a tile, camera or not. */
+  .meeting-gallery-fill {
+    @apply bg-ink-950;
+    display: flex;
+    flex-direction: column;
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    padding: 0.5rem 4.5rem 0.5rem 0.5rem;
+  }
+  /* Portrait phone: the controls are a bottom row; keep the tiles above it. */
+  @media (orientation: portrait) and (max-width: 700px) {
+    .meeting-gallery-fill {
+      padding: 0.5rem 0.5rem calc(var(--student-controls-h, 64px) + 0.75rem);
+    }
+  }
+  .meeting-grid {
+    display: grid;
+    flex: 1 1 0;
+    min-height: 0;
+    gap: 8px;
+    grid-auto-rows: minmax(0, 1fr);
+    justify-content: center;
+    align-content: center;
+  }
+  .meeting-tile {
+    @apply relative min-h-0 overflow-hidden rounded-xl bg-black;
+  }
+  .meeting-float-grid .meeting-tile {
+    width: min(40vw, 176px);
+    aspect-ratio: 16 / 9;
+  }
+  /* Small tiles: the name sits above the control row instead of beside it. */
+  .meeting-float-grid .meeting-tile > div:has(.tile-name-room) {
+    padding-bottom: 1.9rem;
+  }
+  .meeting-float-grid {
+    @apply grid grid-cols-2 gap-1.5 p-1.5 pt-0;
+  }
+  .meeting-float-grid.is-phone {
+    @apply grid-cols-1;
+  }
+  .meeting-tile-off {
+    @apply flex h-full w-full items-center justify-center bg-ink-900;
+  }
+  .meeting-tile-initial {
+    @apply flex h-10 w-10 items-center justify-center rounded-full bg-brand-700/60 font-display text-lg font-semibold text-white;
+  }
+  .meeting-float-grid .meeting-tile-off {
+    align-items: flex-start;
+    padding-top: 0.35rem;
+  }
+  .meeting-float-grid .meeting-tile-initial {
+    @apply h-7 w-7 text-sm;
+  }
+  .meeting-tile-lg .meeting-tile-initial {
+    @apply h-16 w-16 text-2xl;
+  }
+  .meeting-pager {
+    @apply flex items-center justify-center gap-2 py-1;
+  }
   .student-media-mirror {
     transform: scaleX(-1);
   }

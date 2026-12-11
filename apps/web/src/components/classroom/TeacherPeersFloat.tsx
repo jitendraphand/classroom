@@ -160,6 +160,8 @@ export function TeacherPeersFloat({
   spotlightIdentities = NO_IDS,
   keepIdentities,
   handIdentities,
+  firstIdentities,
+  afterIdentities,
 }: {
   /** Panel visibility to the teacher (drives student cameras on demand). */
   onShownChange?: (shown: boolean) => void;
@@ -205,6 +207,10 @@ export function TeacherPeersFloat({
   keepIdentities?: readonly string[];
   /** Students with a raised hand, earliest first: tiles right after the speakers (Dec 6, #117). */
   handIdentities?: readonly string[];
+  /** Staff meeting (Dec 11 Part 6): the co-presenter's tile comes first, camera or not. */
+  firstIdentities?: readonly string[];
+  /** Staff meeting (Dec 11 Part 6): camera-off people get a name tile in the free slots. */
+  afterIdentities?: readonly string[];
   /**
    * Share / whiteboard window size (tiles, the teacher included), chosen by
    * the room and synced with the server's student-camera cap. Ignored in fill.
@@ -584,9 +590,12 @@ export function TeacherPeersFloat({
     const hands = (handIdentities ?? []).filter(
       (id) => id.startsWith('student_') && !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })
     );
+    const shownOk = (id: string) => !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster });
     return teacherTileOrder({
       speaking,
       hands,
+      first: (firstIdentities ?? []).filter(shownOk),
+      after: (afterIdentities ?? []).filter(shownOk),
       pins,
       rotation: [...serverOrder, ...unordered],
       pool,
@@ -597,6 +606,8 @@ export function TeacherPeersFloat({
   }, [
     keepIdentities,
     handIdentities,
+    firstIdentities,
+    afterIdentities,
     visibleIdentities,
     teacherIdentities,
     room,

@@ -365,6 +365,12 @@ export type PermissionContext = {
    * one check keeps the role from being stripped by a page turn or mute-all.
    */
   coPresenterIdentity?: string | null;
+  /**
+   * Staff meeting (Dec 11 Part 6, owner: "everyone should be able to see
+   * everyone's video"): every joiner keeps the camera source unmuted; the
+   * class sample / page does not apply. Mic rules still do.
+   */
+  staffMeeting?: boolean;
 };
 
 async function spotlightIdentitiesFor(code: string): Promise<Set<string>> {
@@ -395,8 +401,8 @@ export async function permissionContext(
   ]);
   // Camera flags are only needed for the `camera` rule (one HGETALL).
   const camOn = micRule === 'camera' ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : undefined;
-  const coPresenterIdentity = await coPresenterIdentityOf(code).catch(() => null);
-  return { code, roomName, svc, teacherPresent, spotlightIdentities, observerActive, micRule, camOn, coPresenterIdentity };
+  const meeting = await meetingRolesOf(code).catch(() => ({ staffMeeting: false, coPresenterIdentity: null }));
+  return { code, roomName, svc, teacherPresent, spotlightIdentities, observerActive, micRule, camOn, ...meeting };
 }
 
 export type StudentPublishRequest = { identity: string } & PublishPermissions;
@@ -408,14 +414,14 @@ export type StudentPublishRequest = { identity: string } & PublishPermissions;
  */
 export function effectiveStudentSources(
   req: StudentPublishRequest,
-  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentities' | 'observerActive' | 'micRule' | 'camOn'>
+  ctx: Pick<PermissionContext, 'teacherPresent' | 'spotlightIdentities' | 'observerActive' | 'micRule' | 'camOn' | 'staffMeeting'>
 ): { allowCamera: boolean; allowMic: boolean; sources: TrackSource[] } {
   const ruleMic = ctx.micRule ? ruleAllowsMic(ctx.micRule, !!ctx.camOn?.get(req.identity)) : false;
   const allowMic = studentMicAllowed({ mutedByTeacher: !(req.allowMic || ruleMic), teacherPresent: ctx.teacherPresent });
   // Camera: in the sample, spotlighted, unmuted by the teacher (speaking
   // pop-up), or observed by an admin. A self-unmute rule alone does not let
   // every student publish video.
-  const allowCamera = studentCameraAllowed({
+  const allowCamera = !!ctx.staffMeeting || studentCameraAllowed({
     inSample: req.allowCamera,
     spotlighted: ctx.spotlightIdentities.has(req.identity),
     unmuted: req.allowMic && ctx.teacherPresent,
@@ -486,12 +492,13 @@ export async function withPermissionRetry<T>(
   }
 }
 
-/** LiveKit identity of a staff meeting's co-presenter, or null (classes never have one). */
-export async function coPresenterIdentityOf(code: string): Promise<string | null> {
+/** Staff meeting flag and the co-presenter's LiveKit identity (classes: false / null). */
+export async function meetingRolesOf(code: string): Promise<{ staffMeeting: boolean; coPresenterIdentity: string | null }> {
   const room = await prisma.room.findUnique({ where: { code }, select: { staffMeeting: true, coPresenterId: true } });
-  if (!room?.staffMeeting || !room.coPresenterId) return null;
+  if (!room?.staffMeeting) return { staffMeeting: false, coPresenterIdentity: null };
+  if (!room.coPresenterId) return { staffMeeting: true, coPresenterIdentity: null };
   const p = await prisma.participant.findUnique({ where: { id: room.coPresenterId }, select: { livekitIdentity: true } });
-  return p?.livekitIdentity ?? null;
+  return { staffMeeting: true, coPresenterIdentity: p?.livekitIdentity ?? null };
 }
 
 /** Co-presenter sources: camera, microphone and screen share (no data: chat and board go through the server). */

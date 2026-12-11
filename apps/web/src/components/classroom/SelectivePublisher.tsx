@@ -79,6 +79,7 @@ export function cameraErrorMessage(err: unknown): string {
  */
 export function SelectivePublisher({
   isTeacher,
+  presenterQuality = false,
   canPublishVideo,
   camWanted = true,
   mutedByTeacher,
@@ -95,6 +96,11 @@ export function SelectivePublisher({
 }: {
   /** Teacher: 720p simulcast camera; student: small single-layer camera. */
   isTeacher: boolean;
+  /**
+   * Staff meeting co-presenter (Dec 11 Part 6): the presenter's camera
+   * quality on a student seat. Takes effect when the camera is (re)opened.
+   */
+  presenterQuality?: boolean;
   canPublishVideo: boolean;
   /** Students: send camera video only while the teacher shows it (lib/camOnDemand). */
   camWanted?: boolean;
@@ -280,7 +286,7 @@ export function SelectivePublisher({
         }
 
         try {
-          const base = cameraProfile(isTeacher).capture as MediaTrackConstraints;
+          const base = cameraProfile(isTeacher || presenterQuality).capture as MediaTrackConstraints;
           const choice = getCameraChoice();
           try {
             stream = await withPermissionPrompt(() =>
@@ -494,8 +500,9 @@ export function SelectivePublisher({
       const track = new LocalVideoTrack(wrap(live), undefined, true);
       try {
         // Retry a negotiation timeout (join waves) instead of giving up the camera.
+        const studentCam = studentCamera() as { simulcast: boolean; encoding: { maxBitrate: number; maxFramerate: number }; layers?: readonly { width: number; height: number; maxBitrate: number; maxFramerate: number }[] };
         const camOpts =
-          isTeacher
+          isTeacher || presenterQuality
             ? {
                 source: Track.Source.Camera,
                 stream: AV_STREAM,
@@ -508,8 +515,12 @@ export function SelectivePublisher({
             : {
                 source: Track.Source.Camera,
                 stream: AV_STREAM,
-                simulcast: studentCamera().simulcast,
-                videoEncoding: studentCamera().encoding,
+                simulcast: studentCam.simulcast,
+                videoEncoding: studentCam.encoding,
+                // Staff meetings: a small layer for the gallery's small tiles.
+                ...(studentCam.layers?.length
+                  ? { videoSimulcastLayers: studentCam.layers.map((l) => new VideoPreset(l.width, l.height, l.maxBitrate, l.maxFramerate)) }
+                  : {}),
               };
         await withNegotiationRetry(() => participant.publishTrack(track, camOpts), {
           beforeRetry: async () => {
@@ -533,7 +544,7 @@ export function SelectivePublisher({
     });
     // applyCamSend reads refs only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canPublishVideo, camDesired, previewTrack, localParticipant, room, isTeacher, permTick]);
+  }, [canPublishVideo, camDesired, previewTrack, localParticipant, room, isTeacher, presenterQuality, permTick]);
 
   // Cameras on demand: pause / resume the published track (no renegotiation).
   // Students send only while wanted AND on the teacher's page (or spotlighted).

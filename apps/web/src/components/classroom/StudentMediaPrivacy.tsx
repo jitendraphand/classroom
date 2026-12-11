@@ -79,7 +79,8 @@ export function StudentMediaPrivacy({
   observerIdentities = [],
   allowTeacherCam = true,
   spotlightCamWanted = true,
-  selfCoPresenter = false,
+  openToAll = false,
+  galleryCamIdentities,
 }: {
   teacherIdentities: string[];
   studentIdentities: string[];
@@ -95,16 +96,24 @@ export function StudentMediaPrivacy({
    */
   spotlightCamWanted?: boolean;
   /**
-   * This seat is the staff meeting's co-presenter (Dec 11 Part 5): everyone
-   * in the meeting may receive their camera and screen share, like the presenter's.
+   * Everyone may receive this seat's tracks: the staff meeting's co-presenter
+   * (Dec 11 Part 5, camera and screen share like the presenter's) and every
+   * staff meeting joiner (Part 6: everyone sees everyone).
    */
-  selfCoPresenter?: boolean;
+  openToAll?: boolean;
+  /**
+   * Staff meeting gallery (Dec 11 Part 6): identities whose tiles are on
+   * screen; their cameras are received (subject to the data saver, like the
+   * spotlight camera).
+   */
+  galleryCamIdentities?: readonly string[];
 }) {
   const room = useRoomContext();
   const teacherKey = teacherIdentities.join(',');
   const studentKey = studentIdentities.join(',');
   const spotKey = [...spotlightIdentities].sort().join(',');
   const observerKey = observerIdentities.join(',');
+  const galleryKey = galleryCamIdentities ? [...galleryCamIdentities].sort().join(',') : '';
   const lastPermKey = useRef('');
 
   useEffect(() => {
@@ -114,6 +123,7 @@ export function StudentMediaPrivacy({
     const observers = observerKey ? observerKey.split(',') : [];
 
     const spotSet = new Set(spotKey ? spotKey.split(',') : []);
+    const gallerySet = new Set(galleryKey ? galleryKey.split(',') : []);
     const sync = () => {
       if (room.state !== ConnectionState.Connected) return;
       const teachers = new Set<string>(teacherSet);
@@ -145,7 +155,8 @@ export function StudentMediaPrivacy({
         for (const pub of Array.from(p.trackPublications.values())) {
           const spotlightCam =
             spotlightCamWanted && spotSet.has(p.identity) && pub.source === Track.Source.Camera;
-          const want = isTeacherP || pub.source === Track.Source.Microphone || spotlightCam;
+          const galleryCam = spotlightCamWanted && gallerySet.has(p.identity) && pub.source === Track.Source.Camera;
+          const want = isTeacherP || pub.source === Track.Source.Microphone || spotlightCam || galleryCam;
           if (pub.isSubscribed !== want) {
             try {
               pub.setSubscribed(want);
@@ -162,7 +173,7 @@ export function StudentMediaPrivacy({
       const micSid = me.getTrackPublication(Track.Source.Microphone)?.trackSid;
       const camSid = me.getTrackPublication(Track.Source.Camera)?.trackSid;
       const spotlighted = spotSet.has(me.identity);
-      if (selfCoPresenter) {
+      if (openToAll) {
         if (lastPermKey.current !== 'all') {
           try {
             me.setTrackSubscriptionPermissions(true);
@@ -222,7 +233,7 @@ export function StudentMediaPrivacy({
       room.off(RoomEvent.LocalTrackUnpublished, sync);
       window.clearInterval(iv);
     };
-  }, [room, teacherKey, studentKey, observerKey, spotKey, allowTeacherCam, spotlightCamWanted, selfCoPresenter]);
+  }, [room, teacherKey, studentKey, observerKey, spotKey, allowTeacherCam, spotlightCamWanted, openToAll, galleryKey]);
 
   return null;
 }

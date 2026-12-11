@@ -92,18 +92,23 @@ export function pickTiles(input: {
  * With fewer slots, tiles are cut from the end.
  */
 export function teacherTileOrder(input: {
+  /** Staff meeting (Dec 11 Part 6): the co-presenter, before the speakers, camera or not. */
+  first?: readonly string[];
   speaking: readonly string[];
   hands: readonly string[];
   pins: readonly string[];
   rotation: readonly string[];
   pool: readonly string[];
   studentSlots: number;
+  /** Staff meeting (Dec 11 Part 6): camera-off people, after the cameras, so everyone can get a tile. */
+  after?: readonly string[];
 }): string[] {
   const slots = Math.max(0, input.studentSlots);
   const out: string[] = [];
   const add = (id: string) => {
     if (out.length < slots && !out.includes(id)) out.push(id);
   };
+  (input.first ?? []).forEach(add);
   input.speaking.forEach(add);
   input.hands.forEach(add);
   const rest = pickTiles({
@@ -112,7 +117,12 @@ export function teacherTileOrder(input: {
     rotation: input.rotation.filter((id) => !out.includes(id)),
     studentSlots: slots - out.length,
   });
-  return [...out, ...rest];
+  const all = [...out, ...rest];
+  for (const id of input.after ?? []) {
+    if (all.length >= slots) break;
+    if (!all.includes(id)) all.push(id);
+  }
+  return all;
 }
 
 export type RosterPerson = {

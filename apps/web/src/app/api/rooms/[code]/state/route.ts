@@ -347,10 +347,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // Staff meeting co-presenter (Dec 11 Part 5): presenter-like rights.
   const coPresenterId = room.staffMeeting ? room.coPresenterId : null;
   const meIsCo = !isTeacher && !!me && !!coPresenterId && me.id === coPresenterId;
+  // Staff meetings (Dec 11 Part 6): everyone's camera is seen by everyone.
+  const meetingCam = room.staffMeeting && !!me && me.role === 'STUDENT';
   const camForTeacher =
-    isTeacher || meIsCo || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted }) : false);
+    isTeacher || meIsCo || meetingCam || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted }) : false);
   const canPublishVideo =
-    isTeacher || meIsCo || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted, observerActive }) : false);
+    isTeacher || meIsCo || meetingCam || (me ? studentCameraAllowed({ inSample: visible.includes(me.livekitIdentity), spotlighted: meSpotlighted, unmuted: meUnmuted, observerActive }) : false);
 
   const mePayload = me
     ? {
@@ -368,7 +370,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         inVisibleSample: canPublishVideo,
         /** Publish camera video now (in the sample AND the teacher shows the video panel, spotlighted, or observed). */
         camWanted: camWanted({
-          isTeacher,
+          isTeacher: isTeacher || meetingCam || meIsCo,
           inSample: canPublishVideo,
           panelRaw,
           spotlighted: meSpotlighted || meUnmuted,
@@ -427,8 +429,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // and themselves. Sending all ~2,000 rows to every student was ~400 KB of
   // JSON per poll. The shared part is computed once per room version.
   let admittedOut: ReturnType<typeof admittedView>;
-  if (isTeacher || meIsCo) {
-    // The co-presenter runs the meeting too, so they get the full (small) list.
+  if (isTeacher || meIsCo || room.staffMeeting) {
+    // The co-presenter runs the meeting too, and in a staff meeting everyone
+    // sees everyone's tile (Dec 11 Part 6), so they get the full (small) list.
     admittedOut = admittedView(admitted);
   } else {
     const visibleSet = new Set(visible);

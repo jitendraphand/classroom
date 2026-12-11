@@ -125,7 +125,7 @@ test('co-presenter UI: shares are shown like the presenter, roster controls, one
   assert.match(roles, /export function isPresenterParticipant/);
   assert.match(roles, /coPresenter === true/);
   assert.match(read('src/components/classroom/StudentMediaPrivacy.tsx'), /isPresenterParticipant\(p, teacherSet\)/);
-  assert.match(read('src/components/classroom/StudentMediaPrivacy.tsx'), /if \(selfCoPresenter\)[\s\S]*setTrackSubscriptionPermissions\(true\)/, 'others may receive the co-presenter share');
+  assert.match(read('src/components/classroom/StudentMediaPrivacy.tsx'), /if \(openToAll\)[\s\S]*setTrackSubscriptionPermissions\(true\)/, 'others may receive the co-presenter share');
   const room = read('src/components/classroom/ClassroomRoom.tsx');
   assert.match(room, /showScreenShare: isTeacher \|\| isCo/);
   assert.match(room, /data-testid="co-share-bar"/);
@@ -140,4 +140,69 @@ test('co-presenter UI: shares are shown like the presenter, roster controls, one
   assert.equal(isCoPresenterParticipant({ metadata: JSON.stringify({ coPresenter: true }) }), true);
   assert.equal(isCoPresenterParticipant({ metadata: '{"role":"STUDENT"}' }), false);
   assert.equal(isCoPresenterParticipant({ metadata: 'not json' }), false);
+});
+
+// Dec 11 Part 6: meeting quality, everyone sees everyone, presenter-first order.
+test('staff meeting part 6: quality profiles (the low media profile still wins)', async () => {
+  const vq = await import('../src/lib/videoQuality');
+  vq.setMediaProfile('standard');
+  vq.setStaffMeetingQuality(false);
+  const classCam = vq.teacherCamera();
+  vq.setStaffMeetingQuality(true);
+  assert.equal(vq.staffMeetingQuality(), true);
+  assert.equal(vq.teacherCamera().capture.height.ideal, 720);
+  assert.notDeepEqual(vq.teacherCamera(), classCam);
+  assert.ok(vq.screenShare().encoding.maxBitrate >= 6_000_000);
+  assert.equal(vq.studentCamera().simulcast, true, 'joiner cameras are simulcast so a small tile takes the small layer');
+  vq.setMediaProfile('low');
+  assert.notEqual(vq.teacherCamera().capture.height.ideal, 720, 'the server low profile overrides meeting quality');
+  vq.setMediaProfile('standard');
+  vq.setStaffMeetingQuality(false);
+});
+
+test('staff meeting part 6: every joiner may publish a camera; token and state say so', async () => {
+  const { effectiveStudentSources } = await import('../src/lib/livekit');
+  const ctx = { teacherPresent: true, spotlightIdentities: new Set<string>(), observerActive: false, micRule: undefined, camOn: new Map() };
+  const req = { identity: 'student_x', allowCamera: false, allowMic: false };
+  assert.equal(effectiveStudentSources(req as never, ctx as never).allowCamera, false);
+  assert.equal(effectiveStudentSources(req as never, { ...ctx, staffMeeting: true } as never).allowCamera, true);
+  const token = read('src/app/api/rooms/[code]/token/route.ts');
+  assert.match(token, /meetingCam = !isTeacher && room\.staffMeeting/);
+  assert.match(token, /staffMeeting: room\.staffMeeting/);
+  const state = read('src/app/api/rooms/[code]/state/route.ts');
+  assert.match(state, /meetingCam = room\.staffMeeting && !!me && me\.role === 'STUDENT'/);
+  assert.match(state, /isTeacher \|\| meIsCo \|\| room\.staffMeeting/);
+});
+
+test('staff meeting part 6: gallery order is presenter, co-presenter, speakers, self, then names', async () => {
+  const { meetingGalleryOrder, galleryPageSize } = await import('../src/lib/meetingGallery');
+  const people = [
+    { identity: 's10', name: 'Teacher 10' },
+    { identity: 's2', name: 'Teacher 2' },
+    { identity: 'me', name: 'Zed' },
+    { identity: 'co', name: 'Bina' },
+    { identity: 'talk', name: 'Yash' },
+    { identity: 'teacher_1', name: 'Host' },
+  ];
+  const order = meetingGalleryOrder({ people, presenters: ['teacher_1'], coPresenter: 'co', speaking: ['talk', 'co'], self: 'me' });
+  assert.deepEqual(order.map((p) => p.identity), ['teacher_1', 'co', 'talk', 'me', 's2', 's10']);
+  assert.equal(galleryPageSize('fill', false), 9);
+  assert.equal(galleryPageSize('float', true), 2);
+  const { teacherTileOrder } = await import('../src/lib/classSlots');
+  const tiles = teacherTileOrder({ first: ['co'], speaking: ['a'], hands: [], pins: [], rotation: ['b'], pool: ['b'], studentSlots: 5, after: ['off1', 'co'] });
+  assert.deepEqual(tiles, ['co', 'a', 'b', 'off1'], 'presenter panel: co-presenter first, camera-off people fill free slots');
+});
+
+test('staff meeting part 6: joiner layout uses the gallery and opens their tracks to everyone', () => {
+  const room = read('src/components/classroom/ClassroomRoom.tsx');
+  assert.match(room, /meetingFill \? \(\s*<MeetingGallery/);
+  assert.match(room, /openToAll=\{isCo \|\| meeting\}/);
+  assert.match(room, /presenterQuality=\{isCo\}/);
+  assert.match(room, /firstIdentities=\{state\?\.staffMeeting/);
+  const gal = read('src/components/classroom/MeetingGallery.tsx');
+  assert.match(gal, /data-testid="meeting-tile-off"/, 'camera-off people still get a tile');
+  assert.match(gal, /<TileBar identity=\{person\.identity\}/);
+  assert.match(gal, /<VideoTrack trackRef=\{trackRef\}/);
+  const priv = read('src/components/classroom/StudentMediaPrivacy.tsx');
+  assert.match(priv, /galleryCam = spotlightCamWanted && gallerySet\.has\(p\.identity\)/);
 });
