@@ -33,3 +33,31 @@ test('staff meeting: own room code, no class session, admin-granted teachers onl
   assert.match(card, /\/api\/rooms\/\$\{meeting\.code\}\/end/);
   assert.match(read('src/app/teacher/dashboard/page.tsx'), /<StaffMeetingCard onOpen=\{go\} \/>/);
 });
+
+// Dec 11 Part 3: /join-teacher (name, campus, meeting code; no password by the owner's choice).
+import { cleanMeetingCode, cleanStaffName, parseStaffJoin, staffDisplayName } from '../src/lib/staffJoin';
+
+test('join-teacher input checks', () => {
+  assert.equal(cleanStaffName('  Asha   Rao '), 'Asha Rao');
+  assert.equal(cleanStaffName('<b>x</b>'), '');
+  assert.equal(cleanStaffName('रवि कुमार'), 'रवि कुमार');
+  assert.equal(cleanMeetingCode(' bx-yb35 '), 'BXYB35');
+  assert.equal(cleanMeetingCode('no!'), '');
+  assert.deepEqual(parseStaffJoin({ name: 'Asha', campus: 'airportcampus', code: 'bxyb35' }), {
+    ok: true,
+    value: { name: 'Asha', campus: 'AIRPORTCAMPUS', code: 'BXYB35' },
+  });
+  assert.equal(parseStaffJoin({ name: 'Asha', code: 'BXYB35' }).ok, false);
+  assert.equal(staffDisplayName('Asha', 'City Campus'), 'Asha · City Campus');
+});
+
+test('join-teacher route: staff meetings only, joins muted, rate limited', () => {
+  const r = read('src/app/api/join-teacher/route.ts');
+  assert.match(r, /!room\.staffMeeting/);
+  assert.match(r, /mutedByTeacher: true/);
+  assert.match(r, /role: 'STUDENT'/);
+  assert.match(r, /overRateLimit\(`join-teacher:/);
+  const f = read('src/components/staff/StaffJoinForm.tsx');
+  assert.match(f, /disabled=\{busy \|\| !ready\}/, 'no plain-HTML submit before hydration');
+  assert.match(read('src/app/join-teacher/[code]/page.tsx'), /code=\{code \|\| undefined\}/);
+});
