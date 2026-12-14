@@ -101,6 +101,7 @@ import { WB_TOOL_CLEAR_PX, shareControlsPlacement, showLocalSharePreview } from 
 import { isRosterDropped, selectTeacherVideos, videoHidden } from '@/lib/droppedVideos';
 import { candidateScreens, classTabOnCapturedScreen, surfaceFromTrack, windowPositionsTrusted } from '@/lib/screenMask';
 import { maskPipelineSupported, resolveScreenGeometry, startMaskPipeline, type MaskPipeline } from '@/lib/screenMaskPipeline';
+import { dropParkedShare, hasParkedShare, parkShare as parkShareForRejoin, takeParkedShare, type ParkedShare } from '@/lib/sharePark';
 import {
   InlineShareDock,
   TeacherShareHud,
@@ -587,6 +588,23 @@ function screenShareErrorMessage(err: unknown): string {
 }
 
 /** 'monitor' | 'window' | 'browser' | '' (browser does not report it). */
+/**
+ * Entire-screen freeze check: true while the classroom tab is in front and
+ * focused on the captured screen (lib/screenMask classTabOnCapturedScreen).
+ */
+function classTabFreeze(media: MediaStreamTrack, screens: Awaited<ReturnType<typeof resolveScreenGeometry>>): () => boolean {
+  return () => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+    const { width = 0, height = 0 } = media.getSettings();
+    return classTabOnCapturedScreen({
+      isExtended: (window.screen as Screen & { isExtended?: boolean }).isExtended,
+      screens,
+      tabCenter: { x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 },
+      frame: { width, height },
+    });
+  };
+}
+
 function displaySurfaceOf(track: MediaStreamTrack | null | undefined): string {
   if (!track) return '';
   try {
@@ -1156,6 +1174,8 @@ function RoomInner({
   const maskWindowRef = useRef<Window | null>(null);
   /** The raw capture track (the published one is the masked copy when maskRef is set). */
   const rawShareRef = useRef<MediaStreamTrack | null>(null);
+  /** The capture's own tab sound (LiveKit publishes a clone); parked with the share on a rejoin. */
+  const rawShareAudioRef = useRef<MediaStreamTrack | null>(null);
   /** Published screen-share audio (tab / system audio), if the teacher ticked "Share audio". */
   const screenAudioRef = useRef<{ track: LocalAudioTrack; owner: { unpublishTrack: (t: LocalAudioTrack, stop?: boolean) => Promise<unknown> } } | null>(null);
   // B1: duck the mic while the share's computer sound is loud (speaker bleed).
@@ -1667,6 +1687,12 @@ function RoomInner({
       /* ignore */
     }
     rawShareRef.current = null;
+    try {
+      rawShareAudioRef.current?.stop();
+    } catch {
+      /* ignore */
+    }
+    rawShareAudioRef.current = null;
     const screenAudio = screenAudioRef.current;
     screenAudioRef.current = null;
     if (screenAudio) {
@@ -1751,9 +1777,10 @@ function RoomInner({
     if (!isTeacher || !localParticipant || !room) return;
     let cancelled = false;
 
-    const roomBusy = () =>
-      room.state === ConnectionState.Reconnecting ||
-      room.state === ConnectionState.SignalReconnecting;
+    // Not connected = reconnecting, or disconnected with a rejoin to come
+    // (Dec 14): the capture may still be live and is parked for the new Room.
+    const roomBusy = () => room.state !== ConnectionState.Connected;
+    const captureLive = () => rawShareRef.current?.readyState === 'live';
 
     const confirmShareEnded = () => {
       if (shareEndTimer.current) window.clearTimeout(shareEndTimer.current);
@@ -1761,7 +1788,7 @@ function RoomInner({
         shareEndTimer.current = null;
         if (cancelled || stageSwitchRef.current || !shareWantedRef.current) return;
         const pub = localParticipant.getTrackPublication(Track.Source.ScreenShare);
-        if (screenCaptureLive(pub) || roomBusy()) {
+        if (screenCaptureLive(pub) || (roomBusy() && captureLive())) {
           if (roomBusy() || !pub) confirmShareEnded();
           return;
         }
@@ -1773,7 +1800,7 @@ function RoomInner({
     const onUnpublished = (pub: LocalTrackPublication) => {
       if (pub?.source !== Track.Source.ScreenShare) return;
       if (stageSwitchRef.current) return;
-      if (screenCaptureLive(pub) || roomBusy()) {
+      if (screenCaptureLive(pub) || (roomBusy() && captureLive())) {
         confirmShareEnded();
         return;
       }
@@ -1841,7 +1868,24 @@ function RoomInner({
       } catch {
         /* ignore */
       }
+      // A rejoin is unmounting this view with the share still on: keep the
+      // capture for the next mount (lib/sharePark). Leaving or ending the
+      // class stops it as before.
+      const raw = rawShareRef.current;
+      if (isTeacher && shareWantedRef.current && raw?.readyState === 'live' && !leavingNow()) {
+        shareWantedRef.current = false; // this mount's 'ended' listener stands down
+        closeAllSideWindows();
+        // The mask reads its own clone of the capture: stopping it leaves the capture running.
+        maskRef.current?.stop();
+        maskRef.current = null;
+        rawShareRef.current = null;
+        const audio = rawShareAudioRef.current;
+        rawShareAudioRef.current = null;
+        parkShareForRejoin({ video: raw, audio, surface: shareSurfaceRef.current, videoMode: videoModeRef.current });
+        clog('media', { phase: 'park', dev: 'screen' });
+      }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Re-open the controls window. Must run in the click, before any await. */
@@ -2098,6 +2142,95 @@ function RoomInner({
   }, [localParticipant, releaseParkedShare, attachShareSurface, postStage]);
 
   /**
+   * Publish a capture (and its tab sound) on this Room. LiveKit gets clones,
+   * never the capture itself, so the old Room's teardown in a rejoin cannot
+   * end the share (lib/sharePark, Dec 14). Throws when the video cannot be
+   * published; the sound is best effort.
+   */
+  const publishScreenTracks = useCallback(
+    async (media: MediaStreamTrack, mask: MaskPipeline | null, shareAudio: MediaStreamTrack | null) => {
+      if (!localParticipant) throw new Error('not connected');
+      const published = new LocalVideoTrack(mask ? mask.track : media.clone(), undefined, true);
+      const { width: capW, height: capH } = media.getSettings();
+      const simulcast = screenShare().simulcast && screenShareSimulcastFor(capW, capH);
+      // Slides: text must stay sharp, so under CPU/bandwidth pressure drop
+      // frames, not pixels. Video mode: the reverse (smooth 30 fps).
+      const profile = shareProfile(videoModeRef.current);
+      try {
+        published.mediaStreamTrack.contentHint = profile.contentHint;
+      } catch {
+        /* ignore */
+      }
+      // VP9 L2T3_KEY + VP8 backup (Chromium); VP8 simulcast elsewhere. See SHARE_CODEC.
+      const vp9 = shareUsesVp9(navigator.userAgent || '');
+      const shareOpts = (layered: boolean, useVp9 = vp9) => ({
+        name: 'screen',
+        source: Track.Source.ScreenShare,
+        ...(useVp9
+          ? {
+              videoCodec: SHARE_CODEC.codec,
+              scalabilityMode: SHARE_CODEC.scalabilityMode,
+              backupCodec: { codec: SHARE_CODEC.backupCodec },
+            }
+          : {}),
+        simulcast: layered || useVp9,
+        screenShareEncoding: profile.top,
+        degradationPreference: profile.degradationPreference as RTCDegradationPreference,
+        screenShareSimulcastLayers: layered
+          ? screenShare().layers.map(
+              (l) => new VideoPreset(l.width, l.height, profile.low.maxBitrate, profile.low.maxFramerate)
+            )
+          : undefined,
+      });
+      await enqueueLocalPublish(async () => {
+        try {
+          await localParticipant.publishTrack(published, shareOpts(simulcast));
+        } catch (err) {
+          // Fail safe: a browser/SFU that rejects the layered publish still
+          // gets the plain single-layer share (the pre-simulcast behaviour).
+          if ((!simulcast && !vp9) || media.readyState !== 'live') throw err;
+          console.warn('screen share simulcast failed; publishing a single layer', err);
+          await localParticipant.unpublishTrack(published, false).catch(() => undefined);
+          // Plain single-layer VP8: the most compatible publish.
+          await localParticipant.publishTrack(published, shareOpts(false, false));
+        }
+      }).catch((err) => {
+        // Not published: the clone must not keep the capture running.
+        if (!mask) safeStop(published);
+        throw err;
+      });
+
+      // Screen audio rides as its own track (source screen_share_audio). Students
+      // subscribe to every teacher track and RoomAudioRenderer plays it; their
+      // own-mic rules are untouched. A failure here never stops the video share.
+      if (shareAudio && shareAudio.readyState === 'live') {
+        const audioTrack = new LocalAudioTrack(shareAudio.clone(), undefined, true);
+        try {
+          await enqueueLocalPublish(async () => {
+            await localParticipant.publishTrack(audioTrack, {
+              name: 'screen_audio',
+              source: Track.Source.ScreenShareAudio,
+              // Music / video sound: no DTX gaps, higher bitrate than speech.
+              audioPreset: AudioPresets.music,
+              dtx: false,
+              red: false,
+            });
+          });
+          if (shareWantedRef.current) {
+            screenAudioRef.current = { track: audioTrack, owner: localParticipant };
+          } else {
+            await localParticipant.unpublishTrack(audioTrack, true).catch(() => undefined);
+          }
+        } catch (err) {
+          console.warn('screen share audio', err);
+          safeStop(audioTrack);
+        }
+      }
+    },
+    [localParticipant]
+  );
+
+  /**
    * The click fires getDisplayMedia and the controls window in the same turn,
    * before any await. Awaiting either one first spends the user gesture, and
    * the other call is rejected.
@@ -2237,16 +2370,7 @@ function RoomInner({
       // on the captured screen, students keep the last picture of the screen
       // instead of seeing the classroom page (lib/screenMask classTabOnCapturedScreen).
       const shareScreens = maskPipelineSupported() ? await resolveScreenGeometry() : null;
-      const shouldFreeze = () => {
-        if (typeof document === 'undefined' || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
-        const { width = 0, height = 0 } = media.getSettings();
-        return classTabOnCapturedScreen({
-          isExtended: (window.screen as Screen & { isExtended?: boolean }).isExtended,
-          screens: shareScreens,
-          tabCenter: { x: window.screenX + window.outerWidth / 2, y: window.screenY + window.outerHeight / 2 },
-          frame: { width, height },
-        });
-      };
+      const shouldFreeze = classTabFreeze(media, shareScreens);
       if (early) {
         const { width: fw, height: fh } = media.getSettings();
         const screens = shareScreens;
@@ -2269,7 +2393,9 @@ function RoomInner({
         else if (!fw || !fh || !candidateScreens(screens, { width: fw, height: fh }).length) fallback = 'unsafe';
         else {
           maskWindowRef.current = early.window;
-          mask = startMaskPipeline(media, {
+          // A clone: the old Room stopping the mask's output must not end the
+          // capture itself (parked across a rejoin, lib/sharePark).
+          mask = startMaskPipeline(media.clone(), {
             // The toolbar plus any chat / roster / video side windows.
             getWindows: () => [maskWindowRef.current, ...sideWindows()],
             screens,
@@ -2295,7 +2421,7 @@ function RoomInner({
       // pipeline (Chrome/Edge). Firefox / Safari publish the raw capture.
       let freezeOnly = false;
       if (!mask && maskPipelineSupported()) {
-        mask = startMaskPipeline(media, { getWindows: () => [], screens: [], onUnsafe: () => undefined, frozen: shouldFreeze });
+        mask = startMaskPipeline(media.clone(), { getWindows: () => [], screens: [], onUnsafe: () => undefined, frozen: shouldFreeze });
         freezeOnly = !!mask;
       }
       setShareFreeze(!!mask);
@@ -2317,52 +2443,9 @@ function RoomInner({
     }
 
     shareWantedRef.current = true;
+    rawShareAudioRef.current = shareAudio;
     try {
-      const published = new LocalVideoTrack(mask ? mask.track : media, undefined, true);
-      const { width: capW, height: capH } = media.getSettings();
-      const simulcast = screenShare().simulcast && screenShareSimulcastFor(capW, capH);
-      // Slides: text must stay sharp, so under CPU/bandwidth pressure drop
-      // frames, not pixels. Video mode: the reverse (smooth 30 fps).
-      const profile = shareProfile(videoModeRef.current);
-      try {
-        published.mediaStreamTrack.contentHint = profile.contentHint;
-      } catch {
-        /* ignore */
-      }
-      // VP9 L2T3_KEY + VP8 backup (Chromium); VP8 simulcast elsewhere. See SHARE_CODEC.
-      const vp9 = shareUsesVp9(navigator.userAgent || '');
-      const shareOpts = (layered: boolean, useVp9 = vp9) => ({
-        name: 'screen',
-        source: Track.Source.ScreenShare,
-        ...(useVp9
-          ? {
-              videoCodec: SHARE_CODEC.codec,
-              scalabilityMode: SHARE_CODEC.scalabilityMode,
-              backupCodec: { codec: SHARE_CODEC.backupCodec },
-            }
-          : {}),
-        simulcast: layered || useVp9,
-        screenShareEncoding: profile.top,
-        degradationPreference: profile.degradationPreference as RTCDegradationPreference,
-        screenShareSimulcastLayers: layered
-          ? screenShare().layers.map(
-              (l) => new VideoPreset(l.width, l.height, profile.low.maxBitrate, profile.low.maxFramerate)
-            )
-          : undefined,
-      });
-      await enqueueLocalPublish(async () => {
-        try {
-          await localParticipant.publishTrack(published, shareOpts(simulcast));
-        } catch (err) {
-          // Fail safe: a browser/SFU that rejects the layered publish still
-          // gets the plain single-layer share (the pre-simulcast behaviour).
-          if ((!simulcast && !vp9) || media.readyState !== 'live') throw err;
-          console.warn('screen share simulcast failed; publishing a single layer', err);
-          await localParticipant.unpublishTrack(published, false).catch(() => undefined);
-          // Plain single-layer VP8: the most compatible publish.
-          await localParticipant.publishTrack(published, shareOpts(false, false));
-        }
-      });
+      await publishScreenTracks(media, mask, shareAudio);
     } catch (e) {
       shareWantedRef.current = false;
       shareStartRef.current = false;
@@ -2376,9 +2459,9 @@ function RoomInner({
       maskRef.current = null;
       maskWindowRef.current = null;
       rawShareRef.current = null;
+      rawShareAudioRef.current = null;
       setMaskActive(false);
       setShareFreeze(false);
-    setShareFreeze(false);
       const controls = await controlsReady.catch(() => null);
       controls?.close();
       shareSurfaceRef.current = '';
@@ -2388,33 +2471,6 @@ function RoomInner({
       setScreenOn(false);
       setHudNotice(screenShareErrorMessage(e));
       return;
-    }
-
-    // Screen audio rides as its own track (source screen_share_audio). Students
-    // subscribe to every teacher track and RoomAudioRenderer plays it; their
-    // own-mic rules are untouched. A failure here never stops the video share.
-    if (shareAudio && shareAudio.readyState === 'live') {
-      const audioTrack = new LocalAudioTrack(shareAudio, undefined, true);
-      try {
-        await enqueueLocalPublish(async () => {
-          await localParticipant.publishTrack(audioTrack, {
-            name: 'screen_audio',
-            source: Track.Source.ScreenShareAudio,
-            // Music / video sound: no DTX gaps, higher bitrate than speech.
-            audioPreset: AudioPresets.music,
-            dtx: false,
-            red: false,
-          });
-        });
-        if (shareWantedRef.current) {
-          screenAudioRef.current = { track: audioTrack, owner: localParticipant };
-        } else {
-          await localParticipant.unpublishTrack(audioTrack, true).catch(() => undefined);
-        }
-      } catch (err) {
-        console.warn('screen share audio', err);
-        safeStop(audioTrack);
-      }
     }
 
     const controls = await controlsReady.catch(() => null);
@@ -2449,7 +2505,94 @@ function RoomInner({
       void postStage('idle');
     };
     media.addEventListener('ended', onMediaEnded);
-  }, [localParticipant, screenOn, isTeacher, postStage, endShareSession, attachShareSurface, room, resumeParkedShare]);
+  }, [localParticipant, screenOn, isTeacher, postStage, endShareSession, attachShareSurface, room, resumeParkedShare, publishScreenTracks]);
+
+  /**
+   * Rejoin (Dec 14): publish the share the previous mount parked on this new
+   * Room, without a new screen picker (lib/sharePark). The toolbar window
+   * cannot open without a click, so it comes back on the teacher's next click
+   * here (controlsMissedRef), as when it was blocked at the start.
+   */
+  const resumeShareRef = useRef<boolean | null>(null);
+  if (resumeShareRef.current === null) {
+    resumeShareRef.current = isTeacher && hasParkedShare();
+    // Keeps the first room-state check from calling the stage stale.
+    if (resumeShareRef.current) shareStartRef.current = true;
+  }
+  const resumeParkedCapture = useCallback(
+    async (parked: ParkedShare) => {
+      const media = parked.video;
+      const surface = parked.surface || displaySurfaceOf(media);
+      shareSurfaceRef.current = surface;
+      setShareSurface(surface);
+      rawShareRef.current = media;
+      rawShareAudioRef.current = parked.audio;
+      videoModeRef.current = parked.videoMode;
+      setVideoModeState(parked.videoMode);
+      setHudCompact(true);
+      let mask: MaskPipeline | null = null;
+      if (shareControlsPlacement(surface) === 'inline') {
+        // Entire screen: no floating controls to hide yet; keep the freeze.
+        if (maskPipelineSupported()) {
+          const screens = await resolveScreenGeometry();
+          mask = startMaskPipeline(media.clone(), { getWindows: () => [], screens: [], onUnsafe: () => undefined, frozen: classTabFreeze(media, screens) });
+          if (mask) {
+            maskRef.current = mask;
+            await mask.ready;
+          }
+        }
+        setShareFreeze(!!mask);
+        setMaskFallback('unsupported');
+      }
+      shareWantedRef.current = true;
+      try {
+        await publishScreenTracks(media, mask, parked.audio);
+      } catch (e) {
+        console.warn('screen share resume', e);
+        clog('media', { phase: 'fail', dev: 'screen', step: 'resume', err: errorName(e) });
+        shareStartRef.current = false;
+        endShareSession();
+        setHudNotice('Your screen share stopped while the class reconnected. Share again to continue.');
+        await postStage('idle');
+        return;
+      }
+      attachShareSurface(null);
+      controlsMissedRef.current = shareControlsPlacement(surface) !== 'inline';
+      setScreenOn(true);
+      setChatOpen(false);
+      setRosterOpen(false);
+      shareStartRef.current = false;
+      clog('media', { phase: 'resume', dev: 'screen' });
+      await postStage('screen');
+      media.addEventListener('ended', () => {
+        if (!shareWantedRef.current || stageSwitchRef.current) return;
+        if (room.state === ConnectionState.Reconnecting || room.state === ConnectionState.SignalReconnecting) return;
+        endShareSession();
+        void postStage('idle');
+      });
+    },
+    [publishScreenTracks, endShareSession, attachShareSurface, postStage, room]
+  );
+  useEffect(() => {
+    if (!resumeShareRef.current || !localParticipant || !room) return;
+    let done = false;
+    const go = () => {
+      if (done || room.state !== ConnectionState.Connected) return;
+      done = true;
+      resumeShareRef.current = false;
+      const parked = takeParkedShare();
+      if (!parked) {
+        shareStartRef.current = false;
+        return;
+      }
+      void resumeParkedCapture(parked);
+    };
+    room.on(RoomEvent.Connected, go);
+    go();
+    return () => {
+      room.off(RoomEvent.Connected, go);
+    };
+  }, [localParticipant, room, resumeParkedCapture]);
 
   async function leave() {
     void exitFullscreenIfActive();
@@ -4704,6 +4847,11 @@ export function ClassroomRoom({ code }: { code: string }) {
     return () => window.removeEventListener(SESSION_ENDED_EVENT, onEnded);
   }, []);
 
+  // A share parked for a rejoin (lib/sharePark) has no class to go back to.
+  useEffect(() => {
+    if (classEnded || finished || error || handoff) dropParkedShare();
+  }, [classEnded, finished, error, handoff]);
+
   /** Remount key: a rejoin builds a brand-new Room (fresh peer connections). */
   const [connKey, setConnKey] = useState(0);
   const [rejoining, setRejoining] = useState(false);
@@ -4747,7 +4895,8 @@ export function ClassroomRoom({ code }: { code: string }) {
     if (tokenCheckRef.current) return;
     tokenCheckRef.current = true;
     try {
-      const res = await roomFetch(code, '/token');
+      // rejoin=1: this tab may be republishing its share (lib/sharePark); keep the stage.
+      const res = await roomFetch(code, '/token?rejoin=1');
       const outcome = rejoinOutcome(res.status);
       if (outcome === 'retry') return;
       const body = await res.json().catch(() => ({}));
@@ -4822,7 +4971,7 @@ export function ClassroomRoom({ code }: { code: string }) {
           const ac = new AbortController();
           const timer = window.setTimeout(() => ac.abort(), REJOIN_TOKEN_TIMEOUT_MS);
           try {
-            res = await roomFetch(code, '/token', { signal: ac.signal });
+            res = await roomFetch(code, '/token?rejoin=1', { signal: ac.signal });
           } finally {
             window.clearTimeout(timer);
           }

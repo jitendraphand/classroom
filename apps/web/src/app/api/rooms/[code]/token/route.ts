@@ -24,6 +24,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   const forceStudent =
     url.searchParams.get('as') === 'student' ||
     req.headers.get('x-classroom-as') === 'student';
+  /** The same tab coming back after a lost connection (not a new page or device). */
+  const rejoin = url.searchParams.get('rejoin') === '1';
 
   const room = await prisma.room.findUnique({ where: { code } });
   if (!room) return jsonError('Room not found', 404);
@@ -96,7 +98,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     // A teacher token means a fresh connection (page load / device switch):
     // nothing is being shared from it yet, so a stage left at "screen" by the
     // previous device or tab is stale. (A network blip resumes without a new token.)
-    await clearStage(code);
+    // A rejoin of the same tab (rejoin=1) may be republishing its parked share
+    // (Dec 14, lib/sharePark): keep the stage. If nothing comes back, the tab's
+    // first room-state check clears it.
+    if (!rejoin) await clearStage(code);
     // Admin card (Dec 8): the teacher is coming back, so a previous "Left" ends.
     await recordTeacherBeat(code, room.sessionId, { st: 'reconnecting', hidden: false, mobile: false }).catch(() => undefined);
   }
