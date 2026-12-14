@@ -2294,14 +2294,25 @@ function RoomInner({
     shareStartRef.current = true;
     watchShareFocus();
     shareLog('click');
-    // Default: the toolbar window is requested first (both need this click).
-    // ?shareOrder=after tries it once the picker is done instead (#96 test).
+    // Default (Dec 14 trial): the picker first, then the toolbar window, so the
+    // class tab still has focus when Chrome decides to bring the shared tab
+    // forward (lib/shareDebug shareOrderAfter). The toolbar still needs this
+    // click's activation (~5 s in Chrome); when the teacher took longer in the
+    // picker it is not requested (it would be refused) and opens on the next
+    // click in this tab or on Chrome's automatic picture-in-picture
+    // (controlsMissedRef). ?shareOrder=before restores the old order.
     const after = shareOrderAfter();
+    if (!after) shareLog('requesting toolbar (before the picker)');
     const firstControls = after ? null : beginShareControls();
     const streamPromise = captureScreen(videoModeRef.current);
     const controlsPromise =
       firstControls ??
       streamPromise.then(() => {
+        const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+        if (activation && !activation.isActive) {
+          shareLog('toolbar deferred: the click activation expired in the picker');
+          return null;
+        }
         shareLog('opening toolbar after the picker');
         return beginShareControls();
       });

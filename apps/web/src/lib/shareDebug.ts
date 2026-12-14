@@ -25,9 +25,18 @@ export function shareDebugOn(): boolean {
   return flag('debugShare', KEY) === '1';
 }
 
-/** Experimental order: toolbar window after the picker (default: before). */
+/**
+ * Toolbar window after the picker (default since the Dec 14 trial).
+ *
+ * Chrome brings the captured tab forward (setFocusBehavior
+ * 'focus-captured-surface') only when the class tab still has focus when the
+ * picker resolves. A Document PiP window opened before the picker takes focus,
+ * so the shared tab stayed behind the class tab (trial 14 Dec, Chrome 157:
+ * PiP before = class tab stays in front; PiP after = shared tab in front and
+ * the PiP toolbar on top of it). ?shareOrder=before restores the old order.
+ */
 export function shareOrderAfter(): boolean {
-  return flag('shareOrder', ORDER_KEY) === 'after';
+  return flag('shareOrder', ORDER_KEY) !== 'before';
 }
 
 let t0 = 0;
