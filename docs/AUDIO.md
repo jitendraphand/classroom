@@ -128,6 +128,10 @@ stacking two noise removers.
   streams), DTX on.
 - Shared system audio is captured only when the browser confirms it
   excludes the classroom's own output (no echo of students to themselves).
+- Shared tab or window sound (teacher and co-presenter): Opus music
+  preset, no DTX, and RED since Dec 14. In the Dec 13 live test the tab
+  sound broke up on a lossy uplink while the teacher's voice (RED) stayed
+  clean. Before, the co-presenter's share sound went out as speech.
 
 ## Echo audit (Nov 25)
 

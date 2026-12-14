@@ -81,3 +81,14 @@ test('share rejoin: published tracks are clones, the room keeps the stage on a r
   const tok = readFileSync(join(__dirname, '../src/app/api/rooms/[code]/token/route.ts'), 'utf8');
   assert.match(tok, /if \(!rejoin\) await clearStage\(code\)/);
 });
+
+test('share sound: teacher and co-presenter share audio go out as music with RED, no DTX', () => {
+  const room = readFileSync(join(__dirname, '../src/components/classroom/ClassroomRoom.tsx'), 'utf8');
+  const blocks = [...room.matchAll(/source: Track\.Source\.ScreenShareAudio,([\s\S]{0,800}?)\}\)/g)].map((m) => m[1]);
+  assert.equal(blocks.length, 2);
+  for (const b of blocks) {
+    assert.match(b, /audioPreset: AudioPresets\.music/);
+    assert.match(b, /dtx: false/);
+    assert.match(b, /red: true/);
+  }
+});

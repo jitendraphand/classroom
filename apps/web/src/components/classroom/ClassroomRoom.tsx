@@ -1579,7 +1579,15 @@ function RoomInner({
       const at = stream.getAudioTracks()[0];
       if (at) {
         await localParticipant
-          .publishTrack(new LocalAudioTrack(at, undefined, false), { name: 'screen-audio', source: Track.Source.ScreenShareAudio })
+          .publishTrack(new LocalAudioTrack(at, undefined, false), {
+            name: 'screen-audio',
+            source: Track.Source.ScreenShareAudio,
+            // Same as the teacher's share sound (Dec 14): music quality, no DTX
+            // gaps, RED against packet loss. Before, it went out as speech.
+            audioPreset: AudioPresets.music,
+            dtx: false,
+            red: true,
+          })
           .catch(() => undefined);
       }
     } catch (e) {
@@ -2211,9 +2219,12 @@ function RoomInner({
               name: 'screen_audio',
               source: Track.Source.ScreenShareAudio,
               // Music / video sound: no DTX gaps, higher bitrate than speech.
+              // RED (each packet carries the previous frame too) since Dec 14:
+              // on the Dec 13 live test, shared tab sound broke up on a lossy
+              // uplink while the teacher's voice (RED on) stayed clean.
               audioPreset: AudioPresets.music,
               dtx: false,
-              red: false,
+              red: true,
             });
           });
           if (shareWantedRef.current) {
