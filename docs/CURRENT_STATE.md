@@ -88,6 +88,8 @@ This is how the product works **today**, area by area, in short.
 - **During the share:**
   - The class-home toolbar is covered with "You're sharing. Use the share toolbar."
   - The shared tab or window is brought forward.
+  - **Order (Dec 14):** the share toolbar opens only **after** Chrome's picker returns, however long the teacher takes to pick. The picker's Share click gives fresh user activation for the Document PiP window, and the class tab no longer blurs before `setFocusBehavior('focus-captured-surface')`, so Chrome brings the shared tab forward with the toolbar on top. If Chrome still refuses the window, it logs "toolbar NOT opened" and the next click or auto-PiP opens it. `?shareOrder=before` brings back the old order for testing; `?debugShare=1` logs each `[share +ms]` step to the console. `tests/dec14shareorder.test.ts`.
+    - Why: opening the toolbar before the picker blurred the class tab, so Chrome ignored the focus request and the class tab stayed in front. Real-picker test on Dec 14: old order, class tab stayed in front; new order, shared tab in front with the toolbar on top for picks of 4 s, 15 s and 42 s.
   - No floating video panel is shown on the class tab.
 - **Entire-screen share:** the students' picture freezes while the teacher is in the class tab (Chrome/Edge).
 - **No annotation on any screen share.**

@@ -63,6 +63,7 @@ Lesson: `d9aa9a0` (desktop fullscreen enforcement) broke iPad teaching.
   - Videos, Chat and Roster open inside it and grow it;
   - the class-home toolbar is locked;
   - Stop returns to the class tab.
+- [ ] Share a tab with Chrome's real picker (no `--use-fake-ui-for-media-stream`), once picking fast and once waiting 30 s or more: the shared tab comes to the front and the share toolbar opens on top of it.
 - [ ] Entire-screen share: students' picture freezes while the teacher is in the class tab.
 - [ ] Teacher mic and camera on/off work from the share toolbar while the class tab is hidden.
 - [ ] Unmute is instant: the first word is not cut off.
