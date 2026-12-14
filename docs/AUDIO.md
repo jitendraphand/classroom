@@ -153,8 +153,22 @@ Changes:
   stale or ended own track is replaced; mute unpublishes and releases the
   device; a student just unmuted by the teacher waits for the SFU grant
   instead of failing with a 403.
-- Share-audio ducking hands the mic back to the full voice chain when the
-  share ends.
+- Share-audio ducking (`lib/micDuck`, `useMicDuck`): while a share sends
+  computer sound, the teacher's mic is turned down only when that sound
+  really reaches the mic (speakers). Since Dec 14:
+  - It runs as a gain stage at the end of the voice chain, so noise removal
+    and voice focus stay on (before, it replaced the chain until the share
+    ended). A mic without the chain gets the plain duck processor, which
+    hands the mic back to the full chain when the share ends.
+  - Real bleed: the mic's quietest level over the last 2 s of computer
+    sound sits ≥6 dB above its own floor (learnt while no computer sound
+    plays). With headphones nothing is turned down and no hint shows.
+  - Talking: ≥9 dB above that bleed level (or above −24 dBFS); the gain
+    stays at 1 for 300 ms after speech.
+  - Turned down by 10 dB (was 20 dB).
+  - Why: in the Dec 13 live test the teacher's voice was quieter while
+    sharing, also with headphones: the old fixed −24 dBFS talk test ducked
+    a soft voice whenever a video played.
 - Blocked playback (iOS Safari without a tap) is started by any tap, with a
   "Tap to turn on class sound" button until then.
 

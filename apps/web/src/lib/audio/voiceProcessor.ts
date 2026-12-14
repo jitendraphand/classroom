@@ -317,6 +317,10 @@ export class VoiceProcessor implements TrackProcessor<Track.Kind.Audio, AudioPro
   private denoise: AudioWorkletNode | null = null;
   private watch: ReturnType<typeof setTimeout> | null = null;
   private retained = false;
+  /** Share-audio ducking (lib/micDuck) inside the chain, so it keeps noise removal. */
+  private duck: GainNode | null = null;
+  private duckMeter: AnalyserNode | null = null;
+  private duckBuf: Float32Array<ArrayBuffer> | null = null;
 
   constructor(
     private readonly plan: VoicePlan,
@@ -345,6 +349,8 @@ export class VoiceProcessor implements TrackProcessor<Track.Kind.Audio, AudioPro
     if (this.plan.focus) {
       chain.push(new AudioWorkletNode(c, FOCUS, { ...mono, outputChannelCount: [1], processorOptions: { range: FOCUS_RANGE_DB } }));
     }
+    this.duck = new GainNode(c, { gain: 1 });
+    chain.push(this.duck);
     const dest = c.createMediaStreamDestination();
     dest.channelCount = 1;
     for (let i = 1; i < chain.length; i++) chain[i - 1].connect(chain[i]);
@@ -352,6 +358,8 @@ export class VoiceProcessor implements TrackProcessor<Track.Kind.Audio, AudioPro
     hp.connect(inMeter);
     chain[chain.length - 1].connect(outMeter);
     for (const n of chain) if (n instanceof AudioWorkletNode) n.onprocessorerror = () => this.fail('audio processor crashed');
+    this.duckMeter = inMeter;
+    this.duckBuf = new Float32Array(new ArrayBuffer(inMeter.fftSize * 4));
     this.nodes = [...chain, inMeter, outMeter, dest];
     const track = dest.stream.getAudioTracks()[0];
     try {
@@ -393,6 +401,21 @@ export class VoiceProcessor implements TrackProcessor<Track.Kind.Audio, AudioPro
     this.watch = setTimeout(tick, 1000);
   }
 
+  /** Mic level before clean-up and ducking (dBFS), for the share-audio duck. */
+  duckMicDb(): number {
+    if (!this.duckMeter || !this.duckBuf) return -120;
+    const db = analyserDb(this.duckMeter, this.duckBuf);
+    return Number.isFinite(db) ? Math.max(-120, db) : -120;
+  }
+
+  /** Turn the cleaned voice down while share sound bleeds into the mic (1 = off). */
+  setDuckGain(g: number): void {
+    const d = this.duck;
+    if (!d) return;
+    // ~10 ms attack when ducking, ~120 ms release.
+    d.gain.setTargetAtTime(g, d.context.currentTime, g < d.gain.value ? 0.01 : 0.12);
+  }
+
   private fail(why: string): void {
     if (!this.processedTrack) return;
     if (this.watch) clearTimeout(this.watch);
@@ -416,6 +439,8 @@ export class VoiceProcessor implements TrackProcessor<Track.Kind.Audio, AudioPro
       }
     }
     this.nodes = [];
+    this.duck = this.duckMeter = null;
+    this.duckBuf = null;
     this.denoise?.port.postMessage('destroy');
     this.denoise = null;
     this.processedTrack?.stop();
