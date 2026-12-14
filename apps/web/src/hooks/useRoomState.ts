@@ -75,6 +75,8 @@ export type RoomState = {
     micGranted?: boolean;
     /** May switch the microphone on now: teacher allowed, or the class mic rule allows (Dec 1). */
     micAllowed?: boolean;
+    /** Dec 14: own unmute paused while the teacher's YouTube video shows. */
+    micHeldForVideo?: boolean;
     /** In the speaking queue (not granted yet). */
     micWaiting?: boolean;
     /** 1-based queue position while waiting to speak. */

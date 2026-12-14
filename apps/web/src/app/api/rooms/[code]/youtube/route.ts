@@ -5,6 +5,8 @@ import { jsonError, jsonOk } from '@/lib/response';
 import { overRateLimit } from '@/lib/rateLimit';
 import { clearYt, readYt, writeYt } from '@/lib/youtubeServer';
 import { clampPos, clampRate, parseYoutubeUrl, ytViewAt } from '@/lib/youtubeLogic';
+import { getMicRule } from '@/lib/micRuleStore';
+import { applyStudentMicRule } from '@/lib/micRuleApply';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,15 +27,28 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   const teacher = await getTeacherSession();
   if (!teacher) return jsonError('Unauthorized', 401);
   const code = (await params).code.toUpperCase();
-  const room = await prisma.room.findUnique({ where: { code }, select: { code: true, teacherId: true, status: true, sessionId: true } });
+  const room = await prisma.room.findUnique({
+    where: { code },
+    select: { id: true, code: true, teacherId: true, status: true, sessionId: true, coPresenterId: true },
+  });
   if (!room || room.teacherId !== teacher.id) return jsonError('Room not found', 404);
   if (room.status === 'ENDED') return jsonError('Class ended', 410, { ended: true });
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return jsonError('Invalid input');
   const body = parsed.data;
 
+  // Dec 14: students' own unmute rules pause while a video shows (doubled
+  // sound from open mics near speakers); only the teacher's "Let … speak"
+  // works. Nothing to do when the class is on "only the teacher" anyway.
+  const micsFollowVideo = async (opening: boolean) => {
+    if ((await getMicRule(code, room.sessionId)) === 'teacher') return;
+    await applyStudentMicRule(room, { muteSelfUnmuted: opening }).catch((e) => console.warn('yt mic hold', e));
+  };
+
   if (body.action === 'stop') {
+    const had = await readYt(code, room.sessionId);
     await clearYt(code);
+    if (had) await micsFollowVideo(false);
     return jsonOk({ video: null });
   }
   if (body.action === 'start') {
@@ -43,6 +58,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     const prev = await readYt(code, room.sessionId);
     const s = { id: link.id, session: room.sessionId, playing: true, pos: link.start, at: Date.now(), rate: 1, n: (prev?.n ?? 0) + 1 };
     await writeYt(code, s);
+    if (!prev) await micsFollowVideo(true);
     return jsonOk({ video: ytViewAt(s, Date.now()) });
   }
   // sync: only for the video still showing (a late packet from an old one is ignored).

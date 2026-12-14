@@ -5,7 +5,7 @@ import { camWanted } from '@/lib/camOnDemand';
 import { isStudentCamOn, studentCamMap } from '@/lib/studentCamera';
 import { getMicRule } from '@/lib/micRuleStore';
 import { parseSpotlights } from '@/lib/spotlights';
-import { studentMayUnmute } from '@/lib/micRules';
+import { effectiveMicRule, micHeldForVideo, studentMayUnmute } from '@/lib/micRules';
 import { studentCameraAllowed } from '@/lib/speakingRules';
 import { prisma } from '@/lib/db';
 import { endedSessionReason, getStudentSessionToken, resolveRoomAccess } from '@/lib/auth';
@@ -347,6 +347,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
   // Staff meeting co-presenter (Dec 11 Part 5): presenter-like rights.
   const coPresenterId = room.staffMeeting ? room.coPresenterId : null;
   const meIsCo = !isTeacher && !!me && !!coPresenterId && me.id === coPresenterId;
+  // The student's camera flag matters only under the `camera` mic rule.
+  const meCamOnForRule =
+    !isTeacher && me && micRule === 'camera' ? await isStudentCamOn(code, me.livekitIdentity).catch(() => false) : false;
+  const meTeacherAllowed = !!me && !(me.mutedByTeacher || mutedIds.includes(me.id));
   // Staff meetings (Dec 11 Part 6): everyone's camera is seen by everyone.
   const meetingCam = room.staffMeeting && !!me && me.role === 'STUDENT';
   const camForTeacher =
@@ -381,14 +385,24 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
         canDraw: drawingIds.has(me.id),
         spotlighted: meSpotlighted,
         micGranted: settings.maxOpenStudentMics <= 0 ? !me.mutedByTeacher : micOpen.has(me.id),
-        /** May switch the microphone on now: the teacher allowed it, or the class mic rule does. */
+        /** May switch the microphone on now: the teacher allowed it, or the class mic rule does (paused while a video shows, Dec 14). */
         micAllowed:
           me.role !== 'STUDENT' ||
           meIsCo ||
           studentMayUnmute({
+            rule: effectiveMicRule(micRule, !!youtube),
+            teacherAllowed: meTeacherAllowed,
+            camOn: meCamOnForRule,
+          }),
+        /** Dec 14: the class rule would let this student unmute, but a video is showing. */
+        micHeldForVideo:
+          me.role === 'STUDENT' &&
+          !meIsCo &&
+          micHeldForVideo({
             rule: micRule,
-            teacherAllowed: !(me.mutedByTeacher || mutedIds.includes(me.id)),
-            camOn: micRule === 'camera' ? await isStudentCamOn(code, me.livekitIdentity).catch(() => false) : false,
+            videoShowing: !!youtube,
+            teacherAllowed: meTeacherAllowed,
+            camOn: meCamOnForRule,
           }),
         micWaiting: settings.maxOpenStudentMics > 0 && micBook.queue.some((w) => w.id === me.id),
         micPosition: settings.maxOpenStudentMics > 0 ? (micQueueView(micBook, names).find((w) => w.id === me.id)?.position ?? null) : null,

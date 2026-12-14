@@ -204,7 +204,7 @@ import { reportMediaBlock } from '@/lib/mediaBlockClient';
 import { CameraPicker, listCameraOptions } from './CameraPicker';
 import { setCameraChoice, type CameraChoice } from '@/lib/cameraChoice';
 import { TileBar, TileControlsProvider, type TileView } from './TileControls';
-import type { MicRule } from '@/lib/micRules';
+import { MIC_HELD_FOR_VIDEO_NOTE, VIDEO_HEADPHONES_NOTE, type MicRule } from '@/lib/micRules';
 import { enqueueLocalPublish, safeStop } from './localPublish';
 import { primeVoiceAudio } from '@/lib/audio/voiceProcessor';
 import { TEACHER_BEAT_MS } from '@/lib/teacherLinkLogic';
@@ -3467,12 +3467,20 @@ function RoomInner({
         ? `Waiting to speak${state?.me?.micPosition ? ` (#${state.me.micPosition})` : ''}`
         : askByHand && handRaised
           ? 'Hand raised. Your teacher can let you speak.'
-          : null,
+          : // Dec 14: an open mic near speakers sends the video back to the class.
+            !isTeacher && ytHeld && micOn && !effectiveMuted
+            ? w(VIDEO_HEADPHONES_NOTE)
+            : null,
     onLeave: leave,
     isTeacher,
     canPublishVideo: effectiveCanPublish,
     mutedByTeacher: effectiveMuted,
-    mutedNote: !isTeacher && effectiveMuted && state?.micRule === 'camera' && !camOn ? 'Turn your camera on to unmute' : null,
+    mutedNote:
+      !isTeacher && effectiveMuted && state?.me?.micHeldForVideo
+        ? w(MIC_HELD_FOR_VIDEO_NOTE)
+        : !isTeacher && effectiveMuted && state?.micRule === 'camera' && !camOn
+          ? 'Turn your camera on to unmute'
+          : null,
     micLockReason: micLockedNoTeacher ? MIC_LOCKED_NO_TEACHER : null,
     showScreenShare: isTeacher || isCo,
     showRoster: isCo,

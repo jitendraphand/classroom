@@ -2,12 +2,10 @@ import { z } from 'zod';
 import { prisma } from '@/lib/db';
 import { roomController } from '@/lib/coPresenter';
 import { jsonError, jsonOk } from '@/lib/response';
-import { ensureRedis, keys } from '@/lib/redis';
 import { MIC_RULES } from '@/lib/micRules';
 import { setMicRule } from '@/lib/micRuleStore';
-import { pushStudentPermissions, muteStudentMicTracks } from '@/lib/livekit';
-import { getVisibleSample } from '@/lib/sample';
-import { nudgeRoomState, pushMuteState } from '@/lib/roomNudge';
+import { applyStudentMicRule } from '@/lib/micRuleApply';
+import { nudgeRoomState } from '@/lib/roomNudge';
 
 /**
  * Teacher sets who may switch student microphones on for this class
@@ -34,31 +32,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   const { rule } = parsed.data;
 
   await setMicRule(code, room.sessionId, rule);
-  const students = await prisma.participant.findMany({
-    where: { roomId: room.id, role: 'STUDENT', status: 'ADMITTED' },
-    select: { id: true, livekitIdentity: true, mutedByTeacher: true },
-  });
-  const redis = await ensureRedis();
-  const mutedIds = new Set(await redis.smembers(keys.muted(code)).catch(() => [] as string[]));
-  const { visible } = await getVisibleSample(code);
-  const inSample = new Set(visible);
-  // Permissions follow the rule (the push reads it): teacher-allowed students
-  // keep their microphone under every rule.
-  await pushStudentPermissions(
-    code,
-    students.map((s) => {
-      const teacherAllowed = !s.mutedByTeacher && !mutedIds.has(s.id);
-      return { identity: s.livekitIdentity, allowMic: teacherAllowed, allowCamera: inSample.has(s.livekitIdentity) || teacherAllowed };
-    }),
-    { room }
-  );
-  if (rule === 'teacher') {
-    // Self-unmuted students lose the microphone with the permission; make
-    // sure no published mic stays open.
-    const selfOnly = students.filter((s) => s.mutedByTeacher || mutedIds.has(s.id)).map((s) => s.livekitIdentity);
-    await muteStudentMicTracks(code, selfOnly);
-    pushMuteState(room.code, room.sessionId, selfOnly, true);
-  }
+  // While a YouTube video shows, own unmute rules are paused (Dec 14): the new
+  // rule applies when the video closes; the push below already reads that.
+  // Switching back to "only the teacher" mutes everyone the teacher has not allowed.
+  await applyStudentMicRule(room, { muteSelfUnmuted: rule === 'teacher' });
   nudgeRoomState(room.code, 'all');
   return jsonOk({ ok: true, rule });
 }

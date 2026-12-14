@@ -158,3 +158,6 @@ export function ytErrorText(code: number, teacher: boolean): string {
 
 /** Embed address (privacy-enhanced domain). */
 export const YT_EMBED_HOST = 'https://www.youtube-nocookie.com';
+
+/** Redis key of the class's video (lib/youtubeServer; read by lib/micRuleStore). */
+export const ytKey = (code: string) => `room:${code}:yt`;

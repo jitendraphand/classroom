@@ -57,6 +57,8 @@ This is how the product works **today**, area by area, in short.
 - **Students' mics:**
   - The teacher **never switches a student's mic on**. One click on a locked or muted mic unlocks it and asks the student (30 s pop-up: Unmute / Stay muted). The teacher sees the answer.
   - **Mic settings** beside Mute all has three rules (`lib/micRules.ts`): only the teacher (the default), students while their camera is on, students any time. The rule is stored per class session.
+  - **While a YouTube video shows (Dec 14):** the two self-unmute rules pause and work like "only the teacher" (`effectiveMicRule`, `getEffectiveMicRule`, `lib/micRuleApply`). Self-unmuted mics are switched off when the video opens; students see "Your teacher is playing a video. Raise your hand to speak." The teacher's own "Let … speak" still works, and that student sees a headphones hint while the video plays. The stored rule comes back when the video closes. `tests/dec14ytmic.test.ts`.
+    - Why: in the Dec 13 live test the class heard the video twice: open student mics near speakers sent it back a moment late.
   - Students are force-muted while the teacher is not connected (enforced through the LiveKit grant). See [TEACHER_PRESENCE_MIC_LOCK.md](TEACHER_PRESENCE_MIC_LOCK.md).
 - **Teacher's own mic:**
   - On computers, a self-muted mic stays published but sends nothing, so unmute is instant (about 150 ms).

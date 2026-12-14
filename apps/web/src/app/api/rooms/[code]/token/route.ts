@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/db';
 import { isStudentCamOn } from '@/lib/studentCamera';
 import { DEFAULT_MIC_RULE, ruleAllowsMic } from '@/lib/micRules';
-import { getMicRule } from '@/lib/micRuleStore';
+import { getEffectiveMicRule } from '@/lib/micRuleStore';
 import { parseSpotlights } from '@/lib/spotlights';
 import { endedSessionReason, resolveRoomAccess } from '@/lib/auth';
 import { createParticipantToken, livekitRoomName, mediaUrlForRoom } from '@/lib/livekit';
@@ -80,7 +80,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ code: st
     isTeacher ? Promise.resolve(true) : isTeacherPresent(code, room),
     isTeacher ? Promise.resolve(null) : redis.get(keys.spotlight(code)),
     isTeacher ? Promise.resolve(false) : hasActiveObserver(code),
-    isTeacher ? Promise.resolve(DEFAULT_MIC_RULE) : getMicRule(code, room.sessionId),
+    isTeacher ? Promise.resolve(DEFAULT_MIC_RULE) : getEffectiveMicRule(code, room.sessionId),
     isTeacher ? Promise.resolve(false) : isStudentCamOn(code, participant.livekitIdentity),
   ]);
   // Class mic rule (Dec 1): may let the student unmute themselves.

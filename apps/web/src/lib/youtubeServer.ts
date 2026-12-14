@@ -7,10 +7,11 @@
 import { ensureRedis } from './redis';
 import { livekitRoomNameForCode, sendRoomData } from './livekit';
 import { nudgeRoomState } from './roomNudge';
-import { YT_TOPIC, decodeYtState, ytViewAt, type YtState, type YtView } from './youtubeLogic';
+import { YT_TOPIC, decodeYtState, ytKey, ytViewAt, type YtState, type YtView } from './youtubeLogic';
+
+export { ytKey };
 
 const TTL_S = 6 * 60 * 60;
-export const ytKey = (code: string) => `room:${code}:yt`;
 
 /** The class's video, or null (none, or left over from an earlier session). */
 export async function readYt(code: string, session: string): Promise<YtState | null> {

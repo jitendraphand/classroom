@@ -53,3 +53,22 @@ export function ruleAllowsMic(rule: MicRule, camOn: boolean): boolean {
 export function studentMayUnmute(opts: { rule: MicRule; teacherAllowed: boolean; camOn: boolean }): boolean {
   return opts.teacherAllowed || ruleAllowsMic(opts.rule, opts.camOn);
 }
+
+/**
+ * Dec 14 (live test of Dec 13: students heard the video twice): while a
+ * YouTube video shows on the stage, students' own unmute rules pause, because
+ * an open student mic near speakers sends the video back to the class a
+ * moment late. Only the teacher's own permission ("Let … speak") works then;
+ * students raise a hand. The stored rule comes back when the video closes.
+ */
+export function effectiveMicRule(rule: MicRule, videoShowing: boolean): MicRule {
+  return videoShowing ? 'teacher' : rule;
+}
+
+/** The student's own unmute is paused only by the video (the rule would allow it). */
+export function micHeldForVideo(opts: { rule: MicRule; videoShowing: boolean; teacherAllowed: boolean; camOn: boolean }): boolean {
+  return opts.videoShowing && !opts.teacherAllowed && ruleAllowsMic(opts.rule, opts.camOn);
+}
+
+export const MIC_HELD_FOR_VIDEO_NOTE = 'Your teacher is playing a video. Raise your hand to speak.';
+export const VIDEO_HEADPHONES_NOTE = 'A video is playing: use headphones while you talk, so the class does not hear it twice.';

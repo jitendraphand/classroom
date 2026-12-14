@@ -1,7 +1,7 @@
 import { studentCameraAllowed } from './speakingRules';
 import { ruleAllowsMic, type MicRule } from './micRules';
 import { parseSpotlights } from './spotlights';
-import { getMicRule } from './micRuleStore';
+import { getEffectiveMicRule } from './micRuleStore';
 import { studentCamMap } from './studentCamera';
 import {
   AccessToken,
@@ -397,7 +397,8 @@ export async function permissionContext(
     opts.teacherPresent ?? isTeacherPresent(code, room),
     spotlightIdentitiesFor(code),
     opts.observerActive !== undefined ? Promise.resolve(opts.observerActive) : hasActiveObserver(code),
-    getMicRule(code, room.sessionId),
+    // Dec 14: "only the teacher" while a YouTube video shows.
+    getEffectiveMicRule(code, room.sessionId),
   ]);
   // Camera flags are only needed for the `camera` rule (one HGETALL).
   const camOn = micRule === 'camera' ? await studentCamMap(code).catch(() => new Map<string, boolean>()) : undefined;
