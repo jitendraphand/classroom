@@ -101,6 +101,7 @@ import { WB_TOOL_CLEAR_PX, shareControlsPlacement, showLocalSharePreview } from 
 import { isRosterDropped, selectTeacherVideos, videoHidden } from '@/lib/droppedVideos';
 import { candidateScreens, classTabOnCapturedScreen, surfaceFromTrack, windowPositionsTrusted } from '@/lib/screenMask';
 import { maskPipelineSupported, resolveScreenGeometry, startMaskPipeline, type MaskPipeline } from '@/lib/screenMaskPipeline';
+import { fullscreenAskedBefore, rememberFullscreenAnswer } from '@/lib/fullscreenAsk';
 import { dropParkedShare, hasParkedShare, parkShare as parkShareForRejoin, takeParkedShare, type ParkedShare } from '@/lib/sharePark';
 import {
   InlineShareDock,
@@ -1108,11 +1109,19 @@ function RoomInner({
   const focus = useStudentFocus(code, !isTeacher);
   const [fsHintOff, setFsHintOff] = useState(false);
   const [endAsk, setEndAsk] = useState(false);
-  // Dec 1: ask the teacher every time the class opens (start or re-enter).
-  const [fullAsk, setFullAsk] = useState(false);
+  // Dec 1: ask the teacher when the class opens. Dec 14: once per class in
+  // this tab (lib/fullscreenAsk), not again after every rejoin.
+  const [fullAsk, setFullAskState] = useState(false);
+  const setFullAsk = useCallback(
+    (on: boolean) => {
+      if (!on) rememberFullscreenAnswer(code);
+      setFullAskState(on);
+    },
+    [code]
+  );
   useEffect(() => {
-    if (isTeacher && fullscreenSupported() && !isFullscreenNow()) setFullAsk(true);
-  }, [isTeacher]);
+    if (isTeacher && fullscreenSupported() && !isFullscreenNow() && !fullscreenAskedBefore(code)) setFullAskState(true);
+  }, [isTeacher, code]);
   const [endingClass, setEndingClass] = useState(false);
   // No element fullscreen (iPhone Safari): same look, as a scroll-locked fixed page.
   usePseudoFullscreen(!isTeacher && focus.focusMode);
@@ -4677,8 +4686,8 @@ function RoomInner({
       </footer>
       )}
       {fullAsk && (
-        // Dec 1: every time the teacher starts or enters a class (browsers
-        // need this click to go full screen).
+        // Dec 1: when the teacher starts or enters a class (browsers need this
+        // click to go full screen). Dec 14: once per class in this tab.
         <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 px-4">
           <div
             role="dialog"

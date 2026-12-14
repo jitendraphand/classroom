@@ -40,7 +40,7 @@ This is how the product works **today**, area by area, in short.
 
 ## Teacher in class
 
-- **Full screen:** each time a class opens, the teacher is asked "Full screen / Not now". The choice is not remembered, and nothing is enforced.
+- **Full screen:** when a class opens, the teacher is asked "Full screen / Not now", once per class in that tab (Dec 14, `lib/fullscreenAsk`): a rejoin or reconnect does not ask again; a new tab, or the same tab 4 h later, does. Nothing is enforced. `tests/dec14fullask.test.ts`.
 - **Class home:**
   - The videos fill the stage as a grid: teacher plus this page's students (up to 5), with a pager in the header.
   - Tile order: speakers → raised hands (earliest first) → pinned → page order.
