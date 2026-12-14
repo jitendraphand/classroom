@@ -73,6 +73,8 @@ This is how the product works **today**, area by area, in short.
   - The To: picker searches by name or SID.
   - **Files up to 20 MB** (PDF, pictures, Office). Downloads follow the chat visibility rules, and the files are deleted when the class ends.
 - **YouTube watch together:** students play the teacher's video in step (embedded player; nothing goes through LiveKit).
+  - **Start and stalls (Dec 14):** a new video starts paused at its start (`cue`) and the class plays only once the teacher's own player plays; students load it paused meanwhile. When the teacher's player buffers for more than 1 s (`TEACHER_BUFFER_PAUSE_MS`), the class is paused at the teacher's point and resumes with the teacher. `tests/dec14yt.test.ts`.
+    - Why: in the Dec 13 live test students were seconds ahead: the class was set playing before the teacher's player had loaded, and the teacher's buffering was never reported.
 
 ## Screen share (teacher)
 

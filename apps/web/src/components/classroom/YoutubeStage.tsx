@@ -21,6 +21,7 @@ import {
   expectedPos,
   needsSeek,
   parseYoutubeUrl,
+  TEACHER_BUFFER_PAUSE_MS,
   ytErrorText,
   type YtView,
 } from '@/lib/youtubeLogic';
@@ -41,6 +42,7 @@ type YtPlayer = {
   getPlaybackRate(): number;
   setPlaybackRate(r: number): void;
   loadVideoById(o: { videoId: string; startSeconds?: number }): void;
+  cueVideoById(o: { videoId: string; startSeconds?: number }): void;
   getVideoData?(): { title?: string };
   destroy(): void;
 };
@@ -235,6 +237,8 @@ export function YoutubeStage({
   /** Teacher: what we last told the server, to spot seeks. */
   const lastSent = useRef<{ s: Sync; at: number } | null>(null);
   const startedAt = useRef(0);
+  /** Teacher: the player is buffering (Dec 14): the class is paused there after TEACHER_BUFFER_PAUSE_MS. */
+  const bufferTimer = useRef<number | null>(null);
   const n = held.view.n;
   const videoId = held.view.id;
 
@@ -263,7 +267,8 @@ export function YoutubeStage({
           width: '100%',
           height: '100%',
           playerVars: {
-            autoplay: h.view.playing ? 1 : 0,
+            // Dec 14: a video just started waits for the teacher's player (`cue`).
+            autoplay: h.view.playing || (isTeacher && h.view.cue) ? 1 : 0,
             start,
             controls: isTeacher ? 1 : 0,
             disablekb: isTeacher ? 0 : 1,
@@ -293,6 +298,20 @@ export function YoutubeStage({
                 if (t) setTitle(t);
               }
               if (!isTeacher) return;
+              if (bufferTimer.current !== null && e.data !== S_BUFFERING) {
+                window.clearTimeout(bufferTimer.current);
+                bufferTimer.current = null;
+              }
+              if (e.data === S_BUFFERING && lastSent.current?.s.playing && bufferTimer.current === null) {
+                // Dec 14: the teacher's player stalls; students kept playing and ran
+                // ahead. After a second, pause the class at the teacher's point;
+                // PLAYING resumes everyone from there.
+                bufferTimer.current = window.setTimeout(() => {
+                  bufferTimer.current = null;
+                  const q = playerRef.current;
+                  if (q && q.getPlayerState() === S_BUFFERING) send(false, q.getCurrentTime(), q.getPlaybackRate());
+                }, TEACHER_BUFFER_PAUSE_MS);
+              }
               if (e.data === S_PLAYING) send(true, p.getCurrentTime(), p.getPlaybackRate());
               else if (e.data === S_PAUSED) send(false, p.getCurrentTime(), p.getPlaybackRate());
               else if (e.data === S_ENDED) send(false, p.getDuration() || p.getCurrentTime(), p.getPlaybackRate());
@@ -309,6 +328,8 @@ export function YoutubeStage({
     return () => {
       gone = true;
       readyRef.current = false;
+      if (bufferTimer.current !== null) window.clearTimeout(bufferTimer.current);
+      bufferTimer.current = null;
       try {
         playerRef.current?.destroy();
       } catch {
@@ -331,7 +352,9 @@ export function YoutubeStage({
       loadedN.current = h.view.n;
       startedAt.current = Date.now();
       setError('');
-      p.loadVideoById({ videoId: h.view.id, startSeconds: expectedPos(h.view, since) });
+      // Students load a paused (just started) video without playing it (Dec 14).
+      if (!isTeacher && !h.view.playing) p.cueVideoById({ videoId: h.view.id, startSeconds: expectedPos(h.view, since) });
+      else p.loadVideoById({ videoId: h.view.id, startSeconds: expectedPos(h.view, since) });
       return;
     }
     const state = p.getPlayerState();

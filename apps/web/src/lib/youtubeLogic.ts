@@ -80,10 +80,16 @@ export type YtState = {
   rate: number;
   /** Bumped on every start, so a new video (or the same one again) reloads. */
   n: number;
+  /**
+   * Dec 14: just started, waiting for the teacher's player to play. Students
+   * load the video paused at the start, so nobody runs ahead of the teacher
+   * (before, the class was set playing before the teacher's player started).
+   */
+  cue?: boolean;
 };
 
 /** What a device gets: the state with `pos` as of the moment it was sent. */
-export type YtView = { id: string; playing: boolean; pos: number; rate: number; n: number };
+export type YtView = { id: string; playing: boolean; pos: number; rate: number; n: number; cue?: boolean };
 
 export const RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 export const clampRate = (r: unknown) => (typeof r === 'number' && RATES.includes(r) ? r : 1);
@@ -92,7 +98,9 @@ export const clampPos = (p: unknown) => (typeof p === 'number' && Number.isFinit
 export function ytViewAt(s: YtState | null, now: number): YtView | null {
   if (!s) return null;
   const pos = s.playing ? s.pos + (Math.max(0, now - s.at) / 1000) * s.rate : s.pos;
-  return { id: s.id, playing: s.playing, pos: Math.round(clampPos(pos) * 100) / 100, rate: s.rate, n: s.n };
+  const v: YtView = { id: s.id, playing: s.playing, pos: Math.round(clampPos(pos) * 100) / 100, rate: s.rate, n: s.n };
+  if (s.cue && !s.playing) v.cue = true;
+  return v;
 }
 
 export function decodeYtState(raw: string | null | undefined): YtState | null {
@@ -108,6 +116,7 @@ export function decodeYtState(raw: string | null | undefined): YtState | null {
       at: typeof o.at === 'number' ? o.at : 0,
       rate: clampRate(o.rate),
       n: typeof o.n === 'number' ? o.n : 1,
+      ...(o.cue === true ? { cue: true } : {}),
     };
   } catch {
     return null;
@@ -123,7 +132,17 @@ export function decodeYtPacket(raw: unknown): YtPacket | null {
   if (o.v === null) return { t: 'yt', v: null };
   const v = o.v as Partial<YtView> | undefined;
   if (!v || typeof v.id !== 'string' || !ID_RE.test(v.id)) return null;
-  return { t: 'yt', v: { id: v.id, playing: v.playing === true, pos: clampPos(v.pos), rate: clampRate(v.rate), n: typeof v.n === 'number' ? v.n : 1 } };
+  return {
+    t: 'yt',
+    v: {
+      id: v.id,
+      playing: v.playing === true,
+      pos: clampPos(v.pos),
+      rate: clampRate(v.rate),
+      n: typeof v.n === 'number' ? v.n : 1,
+      ...(v.cue === true ? { cue: true } : {}),
+    },
+  };
 }
 
 /** Where a device's player should be now: `view` received `ms` ago. */
@@ -161,3 +180,6 @@ export const YT_EMBED_HOST = 'https://www.youtube-nocookie.com';
 
 /** Redis key of the class's video (lib/youtubeServer; read by lib/micRuleStore). */
 export const ytKey = (code: string) => `room:${code}:yt`;
+
+/** Teacher: how long the player may buffer before the class is paused at that point (Dec 14). */
+export const TEACHER_BUFFER_PAUSE_MS = 1000;

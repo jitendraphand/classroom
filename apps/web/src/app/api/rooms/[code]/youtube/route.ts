@@ -56,7 +56,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
     if (!link) return jsonError('Paste a YouTube video link (youtube.com/watch?v=…, youtu.be/…, or a Shorts link).');
     if (await overRateLimit(`ratelimit:yt:${code}`, 30, 300)) return jsonError('Too many videos at once. Wait a few minutes.', 429);
     const prev = await readYt(code, room.sessionId);
-    const s = { id: link.id, session: room.sessionId, playing: true, pos: link.start, at: Date.now(), rate: 1, n: (prev?.n ?? 0) + 1 };
+    // Dec 14: paused at the start until the teacher's player really plays
+    // (its first sync). Before, the class was set playing at once and ran
+    // ahead of the teacher by the teacher's own loading time.
+    const s = { id: link.id, session: room.sessionId, playing: false, pos: link.start, at: Date.now(), rate: 1, n: (prev?.n ?? 0) + 1, cue: true };
     await writeYt(code, s);
     if (!prev) await micsFollowVideo(true);
     return jsonOk({ video: ytViewAt(s, Date.now()) });
@@ -65,7 +68,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ code: s
   if (await overRateLimit(`ratelimit:ytsync:${code}`, 240, 60)) return jsonError('Too many updates', 429);
   const cur = await readYt(code, room.sessionId);
   if (!cur || cur.n !== body.n) return jsonOk({ video: ytViewAt(cur, Date.now()), stale: true });
-  const s = { ...cur, playing: body.playing, pos: clampPos(body.pos), rate: clampRate(body.rate ?? cur.rate), at: Date.now() };
+  const { cue: _cue, ...rest } = cur;
+  void _cue; // the teacher's player has reported: no longer waiting for it
+  const s = { ...rest, playing: body.playing, pos: clampPos(body.pos), rate: clampRate(body.rate ?? cur.rate), at: Date.now() };
   await writeYt(code, s);
   return jsonOk({ video: ytViewAt(s, Date.now()) });
 }
