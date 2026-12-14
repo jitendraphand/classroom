@@ -125,6 +125,32 @@ export function teacherTileOrder(input: {
   return all;
 }
 
+/**
+ * Dec 14 (live test of Dec 13: students with the camera off had no tile):
+ * free tiles after the cameras are filled with camera-off students, as named
+ * tiles with their mic, chat, hand and pin buttons. Pinned ones stay on every
+ * page; the rest are paged with their own Prev / Next when they do not fit.
+ */
+export function offCameraPage(input: {
+  /** Camera-off students in display order (not already in a tile). */
+  off: readonly string[];
+  /** Teacher pins (oldest first). */
+  pinned: readonly string[];
+  /** Tiles left after the cameras, speakers and hands. */
+  free: number;
+  page: number;
+}): { ids: string[]; page: number; pages: number } {
+  const free = Math.max(0, Math.floor(input.free));
+  const offSet = new Set(input.off);
+  const pins = input.pinned.filter((id) => offSet.has(id)).slice(0, free);
+  const rest = input.off.filter((id) => !pins.includes(id));
+  const size = free - pins.length;
+  if (size <= 0 || !rest.length) return { ids: pins, page: 0, pages: 1 };
+  const pages = Math.max(1, Math.ceil(rest.length / size));
+  const page = Math.min(Math.max(0, Math.floor(input.page)), pages - 1);
+  return { ids: [...pins, ...rest.slice(page * size, page * size + size)], page, pages };
+}
+
 export type RosterPerson = {
   id: string;
   displayName: string;

@@ -4537,11 +4537,9 @@ function RoomInner({
         keepIdentities={speakers.map((s) => s.identity)}
         handIdentities={rosterStudents.filter((p) => p.handRaised).map((p) => p.livekitIdentity)}
         firstIdentities={state?.staffMeeting ? rosterStudents.filter((p) => p.id === state?.coPresenterId).map((p) => p.livekitIdentity) : undefined}
-        afterIdentities={
-          state?.staffMeeting
-            ? naturalSortBy(rosterStudents.filter((p) => !p.camOn), (p) => p.displayName).map((p) => p.livekitIdentity)
-            : undefined
-        }
+        // Camera-off people fill the free tiles by name (staff meetings since
+        // Dec 11; classes since Dec 14, paged in the panel).
+        afterIdentities={naturalSortBy(rosterStudents.filter((p) => !p.camOn), (p) => p.displayName).map((p) => p.livekitIdentity)}
         spotlightIdentities={(state?.spotlights ?? [])
           .map((s) => s.identity)
           .filter((id) => !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster }))}

@@ -36,7 +36,7 @@ import {
 import { selectTeacherVideos, videoHidden } from '@/lib/droppedVideos';
 import { Avatar } from '@/components/ui/Avatar';
 import { IconPin } from '@/components/ui/Icons';
-import { teacherTileOrder, type PanelSlots } from '@/lib/classSlots';
+import { offCameraPage, teacherTileOrder, type PanelSlots } from '@/lib/classSlots';
 import { naturalCompare } from '@/lib/naturalSort';
 import { FILL_GRID_HEADER, fillGridLayout } from '@/lib/videoGrid';
 import { VideoBackdrop } from './FitVideo';
@@ -209,7 +209,7 @@ export function TeacherPeersFloat({
   handIdentities?: readonly string[];
   /** Staff meeting (Dec 11 Part 6): the co-presenter's tile comes first, camera or not. */
   firstIdentities?: readonly string[];
-  /** Staff meeting (Dec 11 Part 6): camera-off people get a name tile in the free slots. */
+  /** Camera-off people get a name tile in the free slots (staff meetings Dec 11; classes Dec 14, paged). */
   afterIdentities?: readonly string[];
   /**
    * Share / whiteboard window size (tiles, the teacher included), chosen by
@@ -550,7 +550,8 @@ export function TeacherPeersFloat({
   void tick;
   void stickyVersion;
 
-  const peerIds = useMemo(() => {
+  const [offPage, setOffPage] = useState(0);
+  const tileLayout = useMemo(() => {
     const tSet = new Set(teacherIdentities);
     const hasLiveCamera = (id: string) => {
       if (!room) return false;
@@ -591,16 +592,23 @@ export function TeacherPeersFloat({
       (id) => id.startsWith('student_') && !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster })
     );
     const shownOk = (id: string) => !videoHidden(id, { dropped: droppedStudents, now: Date.now(), liveRoster });
-    return teacherTileOrder({
+    const base = teacherTileOrder({
       speaking,
       hands,
       first: (firstIdentities ?? []).filter(shownOk),
-      after: (afterIdentities ?? []).filter(shownOk),
       pins,
       rotation: [...serverOrder, ...unordered],
       pool,
       studentSlots,
     });
+    // Dec 14: camera-off students fill the free tiles, paged (offCameraPage).
+    const off = offCameraPage({
+      off: (afterIdentities ?? []).filter((id) => shownOk(id) && !base.includes(id)),
+      pinned: pinnedIdentities,
+      free: studentSlots - base.length,
+      page: offPage,
+    });
+    return { ids: [...base, ...off.ids], offPage: off.page, offPages: off.pages };
     // `tick` is a recompute trigger (cameras appearing / going away).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -617,7 +625,9 @@ export function TeacherPeersFloat({
     pinnedIdentities,
     droppedStudents,
     liveRoster,
+    offPage,
   ]);
+  const peerIds = tileLayout.ids;
 
   // Bandwidth: subscribe to a student camera only while its tile is shown
   // and the panel is open, and at the lowest layer. A dropped student is
@@ -909,6 +919,45 @@ export function TeacherPeersFloat({
                 onClick={() => onVideoPage(1)}
                 aria-label={w('Next page of student videos')}
                 title={w('Next students')}
+              >
+                ›
+              </button>
+            </span>
+          )}
+          {tileLayout.offPages > 1 && (
+            // Dec 14: students with the camera off, paged on their own.
+            <span
+              className="inline-flex items-center gap-0.5"
+              role="group"
+              aria-label={w(`Students with camera off, page ${tileLayout.offPage + 1} of ${tileLayout.offPages}`)}
+              data-testid="offcam-pager"
+            >
+              <button
+                type="button"
+                className="peers-float-slot"
+                data-testid="offcam-prev"
+                disabled={tileLayout.offPage === 0}
+                onClick={() => setOffPage(Math.max(0, tileLayout.offPage - 1))}
+                aria-label={w('Previous students with camera off')}
+                title={w('Previous students with camera off')}
+              >
+                ‹
+              </button>
+              <span
+                className="min-w-[3.4rem] text-center text-[11px] font-semibold tabular-nums text-slate-300"
+                title={w(`Camera off: page ${tileLayout.offPage + 1} of ${tileLayout.offPages}`)}
+                aria-live="polite"
+              >
+                {w('Off')} {tileLayout.offPage + 1}/{tileLayout.offPages}
+              </span>
+              <button
+                type="button"
+                className="peers-float-slot"
+                data-testid="offcam-next"
+                disabled={tileLayout.offPage >= tileLayout.offPages - 1}
+                onClick={() => setOffPage(Math.min(tileLayout.offPages - 1, tileLayout.offPage + 1))}
+                aria-label={w('Next students with camera off')}
+                title={w('Next students with camera off')}
               >
                 ›
               </button>

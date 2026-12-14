@@ -48,3 +48,24 @@ export function galleryColumns(n: number, phone: boolean): number {
   if (n <= 4) return 2;
   return 3;
 }
+
+/**
+ * Dec 14: a person pinned in the gallery (this device only) keeps a tile on
+ * every page, first; the others are paged around them.
+ */
+export function galleryPage<T extends GalleryPerson>(input: {
+  ordered: readonly T[];
+  pinned: readonly string[];
+  /** Tiles per page (galleryPageSize). */
+  size: number;
+  page: number;
+}): { shown: T[]; page: number; pages: number } {
+  const size = Math.max(1, Math.floor(input.size));
+  const pinSet = new Set(input.pinned);
+  const pins = input.ordered.filter((p) => pinSet.has(p.identity)).slice(0, Math.max(0, size - 1));
+  const rest = input.ordered.filter((p) => !pins.includes(p));
+  const per = size - pins.length;
+  const pages = Math.max(1, Math.ceil(rest.length / per));
+  const page = Math.min(Math.max(0, Math.floor(input.page)), pages - 1);
+  return { shown: [...pins, ...rest.slice(page * per, page * per + per)], page, pages };
+}

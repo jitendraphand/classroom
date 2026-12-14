@@ -19,7 +19,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TileBar } from './TileControls';
 import { useFloatDrag, type FloatPos } from './FloatingPanel';
 import { cn } from '@/lib/cn';
-import { meetingGalleryOrder, galleryPageSize, galleryColumns, type GalleryPerson } from '@/lib/meetingGallery';
+import { meetingGalleryOrder, galleryPage, galleryPageSize, galleryColumns, type GalleryPerson } from '@/lib/meetingGallery';
+import { IconPin } from '@/components/ui/Icons';
 import { isStaffVoiceIdentity } from '@/lib/staffTalkLogic';
 import { isCoPresenterParticipant } from './participantRoles';
 import { useCameraChoice } from './CameraPicker';
@@ -109,12 +110,17 @@ function Tile({
   selfStream,
   camOn,
   large,
+  pinned = false,
+  onTogglePin,
 }: {
   person: Person;
   role: string | null;
   selfStream: MediaStream | null;
   camOn: boolean;
   large: boolean;
+  /** Dec 14: pinned on this device (a tile on every page). */
+  pinned?: boolean;
+  onTogglePin?: () => void;
 }) {
   const video = person.local ? (camOn && selfStream ? <SelfCam stream={selfStream} /> : null) : person.trackRef ? <RemoteCam trackRef={person.trackRef} /> : null;
   const initial = (person.name.trim()[0] || '?').toUpperCase();
@@ -140,6 +146,19 @@ function Tile({
         </span>
       </div>
       <TileBar identity={person.identity} large={large} />
+      {onTogglePin && (
+        <button
+          type="button"
+          className={cn('peer-pin-btn', pinned && 'is-pinned')}
+          onClick={onTogglePin}
+          aria-pressed={pinned}
+          aria-label={pinned ? `Unpin ${person.name}` : `Pin ${person.name} (keep on every page)`}
+          title={pinned ? 'Unpin' : 'Pin: keep on every page'}
+          data-testid="meeting-pin"
+        >
+          <IconPin size={12} />
+        </button>
+      )}
     </div>
   );
 }
@@ -162,10 +181,11 @@ export function MeetingGallery({
 }) {
   const { ordered, co } = useMeetingPeople(teacherIdentities);
   const size = galleryPageSize(mode, phone);
-  const pages = Math.max(1, Math.ceil(ordered.length / size));
   const [page, setPage] = useState(0);
-  const cur = Math.min(page, pages - 1);
-  const shown = ordered.slice(cur * size, cur * size + size);
+  // Dec 14: pins on this device keep a tile on every page.
+  const [pins, setPins] = useState<string[]>([]);
+  const togglePin = (id: string) => setPins((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const { shown, page: cur, pages } = galleryPage({ ordered, pinned: pins, size, page });
   const shownKey = shown
     .filter((p) => !p.local)
     .map((p) => p.identity)
@@ -238,7 +258,7 @@ export function MeetingGallery({
           style={tileW ? { gridTemplateColumns: `repeat(${cols}, ${tileW}px)`, gridAutoRows: `${Math.floor((tileW * 9) / 16)}px` } : undefined}
         >
           {shown.map((p) => (
-            <Tile key={p.identity} person={p} role={roleOf(p.identity)} selfStream={selfStream} camOn={camOn} large={shown.length <= 4} />
+            <Tile key={p.identity} person={p} role={roleOf(p.identity)} selfStream={selfStream} camOn={camOn} large={shown.length <= 4} pinned={pins.includes(p.identity)} onTogglePin={p.local ? undefined : () => togglePin(p.identity)} />
           ))}
         </div>
         {pager}
@@ -257,7 +277,7 @@ export function MeetingGallery({
       </div>
       <div className={cn('meeting-float-grid', phone && 'is-phone')}>
         {shown.map((p) => (
-          <Tile key={p.identity} person={p} role={roleOf(p.identity)} selfStream={selfStream} camOn={camOn} large={false} />
+          <Tile key={p.identity} person={p} role={roleOf(p.identity)} selfStream={selfStream} camOn={camOn} large={false} pinned={pins.includes(p.identity)} onTogglePin={p.local ? undefined : () => togglePin(p.identity)} />
         ))}
       </div>
     </div>
