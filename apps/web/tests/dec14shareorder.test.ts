@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 // The share toolbar (Document PiP) opens after the picker by default, so Chrome
 // can bring the shared tab forward (trial 14 Dec). ?shareOrder=before keeps the old order.
@@ -23,4 +24,12 @@ test('share toolbar opens after the picker by default', async () => {
   withWindow('', () => assert.equal(shareOrderAfter(), true));
   withWindow('?shareOrder=after', () => assert.equal(shareOrderAfter(), true));
   withWindow('?shareOrder=before', () => assert.equal(shareOrderAfter(), false));
+});
+
+test('the toolbar is always requested after the picker, also after a slow pick (no activation guard)', () => {
+  const src = fs.readFileSync(new URL('../src/components/classroom/ClassroomRoom.tsx', import.meta.url), 'utf8');
+  const start = src.indexOf('const controlsPromise =');
+  const block = src.slice(start, src.indexOf('let stream: MediaStream;', start));
+  assert.match(block, /streamPromise\.then\(\(\) => \{\s*shareLog\('opening toolbar after the picker'\);\s*return beginShareControls\(\);/);
+  assert.doesNotMatch(block, /activation expired|return null;/);
 });
