@@ -29,6 +29,10 @@ room:
   empty_timeout: 300
   departure_timeout: 10
   max_participants: 0
+limit:
+  # 8 MiB instead of LiveKit's default 2 MiB, as on the main server: a quick
+  # reconnect of a big session is one large message (infra/livekit.example.yaml).
+  signal_message_size_limit: 8388608
 # Webhooks go to the ONE web server (presence / attendance / mic lock).
 webhook:
   api_key: __LIVEKIT_API_KEY__

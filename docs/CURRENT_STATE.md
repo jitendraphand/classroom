@@ -149,7 +149,8 @@ This is how the product works **today**, area by area, in short.
 - **Video tiles** fit the whole picture over a blurred copy of it; nothing is cropped.
 - **Join tokens** last 90 minutes (`LIVEKIT_TOKEN_TTL_SECONDS`).
 - **Reconnects (Part G):**
-  - A short drop resumes the LiveKit session. A session too big to resume (≥200 m-lines, `lib/resumeGuard`) skips the resume and rejoins straight away; LiveKit refuses resume messages over 2 MiB.
+  - A short drop resumes the LiveKit session. A session too big to resume (≥200 m-lines, `lib/resumeGuard`) skips the resume and rejoins straight away.
+    - LiveKit's own limit for one resume message is raised from its default 2 MiB to 8 MiB (`limit.signal_message_size_limit` in the LiveKit templates, Jan 1). Why: Dec 9–11 logs had 17 resumes refused for size (11 teacher, 4 student, 2 admin), 9 of them after the Dec 10 byte guard went live. The guard and its 1.2 MB threshold are unchanged. **Not on the server yet:** it needs the config change and a LiveKit restart ([DEPLOY-VPS.md](DEPLOY-VPS.md#upgrading-an-existing-server-2027-01-log-review-fixes)).
     - Since Dec 10 "too big" is measured in bytes: the local and remote session descriptions of both connections, ≥1.2 MB (`RESUME_SDP_BYTE_LIMIT`). The m-line count (≥200) is only the fallback. Why: on Dec 9, 6 teacher and 2 admin resumes went over 2 MiB with only 66–159 tracks, so the m-line estimate never fired.
     - Telemetry `resume` logs `{phase: big|rejoin, mlines, kb}` when a session turns big and when a big drop rejoins (the rejoin counts as a problem in the admin timeline). `tests/dec10resume.test.ts`.
   - A rejoin restores the person's own mic and camera choice (`lib/mediaChoice`); a student's mic always comes back off.
