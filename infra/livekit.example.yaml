@@ -96,6 +96,13 @@ room:
   departure_timeout: 10
   # 0 = unlimited. Capacity is ports, CPU and egress, not this flag.
   max_participants: 0
+limit:
+  # Largest single signalling message LiveKit accepts from a browser, in bytes
+  # (8 MiB; LiveKit's default is 2 MiB). A quick reconnect ("resume") sends the
+  # whole session state in one message. Dec 9-11, 2026: 17 resumes were refused
+  # for size, 9 of them after the browser-side guard (lib/resumeGuard) went
+  # live, and each person had to rejoin from scratch.
+  signal_message_size_limit: 8388608
 # No other caps: livekit-server has no room-count limit, and limit.num_tracks /
 # limit.bytes_per_sec default to unlimited, so they are deliberately not set.
 

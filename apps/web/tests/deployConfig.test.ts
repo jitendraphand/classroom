@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
+// Jan 1: an 8 MiB signalling message limit, so a big session's resume is not
+// refused (LiveKit's default is 2 MiB; 17 refusals on Dec 9-11).
+const SIGNAL_LIMIT = /^limit:\n(?:  #.*\n)*  signal_message_size_limit: 8388608$/m;
+
 for (const mode of ['public-ip', 'domain-tls', 'sslip-tls']) {
   test(`${mode}: fresh configuration writes LiveKit keys, webhook and RTC address without deploying`, () => {
     const dir = mkdtempSync(join(tmpdir(), 'GROK-TEST-config-'));
@@ -29,6 +33,7 @@ for (const mode of ['public-ip', 'domain-tls', 'sslip-tls']) {
       assert.ok(yaml.includes('use_external_ip: true'));
       assert.ok(yaml.includes('node_ip: 203.0.113.10'));
       assert.ok(yaml.includes('http://127.0.0.1:3000/api/livekit/webhook'));
+      assert.match(yaml, SIGNAL_LIMIT);
       assert.ok(!yaml.includes('__LIVEKIT_'));
       assert.ok(!result.stdout.includes(secret) && !result.stdout.includes(key), 'credentials must never be printed');
       assert.equal(statSync(join(dir, '.env')).mode & 0o777, 0o600);
@@ -143,6 +148,7 @@ test('Part E: a media node is configured by script, with its own keys and option
     assert.ok(yaml.includes('https://class.school.example/api/livekit/webhook'));
     assert.ok(yaml.includes('  node_ip: 203.0.113.20\n'));
     assert.match(yaml, /ips:\n\s+excludes:\n\s+- 172\.17\.0\.0\/16/);
+    assert.match(yaml, SIGNAL_LIMIT);
     assert.match(yaml, /^turn:\n\s+enabled: true\n\s+domain: turn\.media2\.school\.example\n/m);
     assert.doesNotMatch(yaml, /__[A-Z_]+__/);
     const caddy = readFileSync(join(dir, 'infra/Caddyfile.media-turn443'), 'utf8');

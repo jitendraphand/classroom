@@ -203,6 +203,46 @@ docker compose down -v
 - [ ] Optional, TURN on 443: DNS for `TURN_DOMAIN`, 3478/udp open, 5349/tcp closed, `./scripts/check-turn443.sh` all PASS ([TURN-443.md](TURN-443.md))
 
 
+## Upgrading an existing server (2027-01: log review fixes)
+
+Do this **outside class hours**: LiveKit restarts, so anyone in a class drops
+and has to rejoin.
+
+| Change | Server step |
+|---|---|
+| LiveKit accepts signalling messages up to 8 MiB (was 2 MiB), so a quick reconnect of a big session is no longer refused | Add the setting to `infra/livekit.yaml` and recreate LiveKit (below) |
+
+`infra/livekit.yaml` is generated and not in git, so pulling the code does
+**not** change it. Save a copy, then check for a relay block added by hand:
+
+```bash
+cp -p infra/livekit.yaml ~/livekit.yaml.bak   # outside the repo; holds the API secret: delete it once all is well
+grep -n '^turn:' infra/livekit.yaml; grep -n '^TURN443=' .env
+```
+
+- **There is a `turn:` block, and `.env` has no `TURN443=1`** (the school's
+  server as of Dec 28): the block was added by hand. Do **not** run
+  `sync-livekit-keys.sh` or any `configure-*-tls.sh`: they rewrite the file
+  without it and the relay stops. Add the setting by hand instead, at the left
+  margin (if a `limit:` block exists, add only the second line to it):
+  ```yaml
+  limit:
+    signal_message_size_limit: 8388608
+  ```
+- **Otherwise:** `./scripts/sync-livekit-keys.sh` writes it from the template.
+  Media nodes: `./scripts/configure-media-node.sh`.
+
+Then recreate LiveKit only, and check:
+
+```bash
+docker compose --profile tls up -d --force-recreate --no-deps livekit
+grep -A8 '^limit:' infra/livekit.yaml               # shows signal_message_size_limit: 8388608
+docker compose logs --since 2m livekit | grep -i 'starting LiveKit server'
+```
+
+LiveKit refuses to start on a misspelt key, so a running container means the
+setting was read. Rollback: `cp -p ~/livekit.yaml.bak infra/livekit.yaml` and recreate LiveKit again.
+
 ## Upgrading an existing server (2026-12-09: Parts A–J)
 
 This release is the class-continuity work of Dec 8–9 (branch
